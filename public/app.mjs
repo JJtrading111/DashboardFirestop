@@ -23,7 +23,7 @@ let sourceLogbook=emptySourceLogbook();
 function clearSourceLogbook(){sourceLogbookVersion++;sourceLogbook=emptySourceLogbook();}
 let leadDraft=null,leadReturn=null;
 let adminNavigationVersion=0,adminNavigationBusy=false;
-const controlekamerState={companyId:'all',type:'all',showAll:false,nextAt:0,updatedUntil:0,busy:false,error:'',view:null,values:{},knownEvents:null,freshIds:[],mounted:false};
+const controlekamerState={companyId:'all',type:'all',showAll:false,actionsExpanded:true,nextAt:0,updatedUntil:0,busy:false,error:'',view:null,values:{},knownEvents:null,freshIds:[],mounted:false};
 Object.assign(ui,{adminCompany:'all',adminPeriod:'7d',adminType:'notes-status',adminActivityLimit:30,adminAttentionLimit:6,adminReturn:null,adminCallsPeriod:'today',adminCompanyDetails:false,deletedLeadQuery:''});
 function defaultCallReportDates(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));const to=parts.year+'-'+parts.month+'-'+parts.day;return{from:new Date(Date.parse(to+'T12:00:00Z')-29*86400000).toISOString().slice(0,10),to};}
 Object.assign(ui,{reportView:'calls',callReportCompany:'all',callReportSeller:'all',callReportGroupBy:'day',callReportFrom:defaultCallReportDates().from,callReportTo:defaultCallReportDates().to});
@@ -573,7 +573,7 @@ function disposeControlekamerView(){
  controlekamerState.values={...view.values};view.dispose();controlekamerState.view=null;
 }
 function resetControlekamerRuntime(){
- disposeControlekamerView();Object.assign(controlekamerState,{companyId:'all',type:'all',showAll:false,nextAt:0,updatedUntil:0,busy:false,error:'',values:{},knownEvents:null,freshIds:[],mounted:false});
+ disposeControlekamerView();Object.assign(controlekamerState,{companyId:'all',type:'all',showAll:false,actionsExpanded:true,nextAt:0,updatedUntil:0,busy:false,error:'',values:{},knownEvents:null,freshIds:[],mounted:false});
 }
 function controlekamerClock(){return{seconds:Math.max(0,Math.ceil((controlekamerState.nextAt-Date.now())/1000)),busy:controlekamerState.busy,updated:Date.now()<controlekamerState.updatedUntil,error:controlekamerState.error};}
 function controlekamerHTML(){
@@ -581,7 +581,7 @@ function controlekamerHTML(){
  controlekamerState.companyId=data.companyId;
  const allEvents=data.companyId==='all'?data.events:buildControlekamer(state,{companyId:'all'}).events;
  const ids=new Set(allEvents.map(event=>event.id));controlekamerState.freshIds=controlekamerState.knownEvents?[...ids].filter(id=>!controlekamerState.knownEvents.has(id)):[];controlekamerState.knownEvents=ids;
- return renderControlekamer(data,{type:controlekamerState.type,showAll:controlekamerState.showAll,...controlekamerClock(),freshIds:controlekamerState.freshIds});
+ return renderControlekamer(data,{type:controlekamerState.type,showAll:controlekamerState.showAll,actionsExpanded:controlekamerState.actionsExpanded,...controlekamerClock(),freshIds:controlekamerState.freshIds});
 }
 function controlekamerPage(){return '<div id="controlekamer-root">'+controlekamerHTML()+'</div>';}
 function mountControlekamerView(){
@@ -592,7 +592,7 @@ function renderControlekamerContent(focusTarget=document.activeElement){
  if(!isControlekamer())return;const root=$('#controlekamer-root');if(!root)return;
  const focus=root.contains(focusTarget)?{...focusTarget.dataset}:null,x=scrollX,y=scrollY,main=$('#main'),top=main?.scrollTop||0;
  disposeControlekamerView();root.innerHTML=controlekamerHTML();mountControlekamerView();
- if(focus){const target=[...root.querySelectorAll('button[data-action]')].find(button=>Object.entries(focus).every(([key,value])=>button.dataset[key]===value));target?.focus({preventScroll:true});}
+ if(focus){const target=[...root.querySelectorAll('button[data-action],summary[data-ck-actions-toggle]')].find(element=>Object.entries(focus).every(([key,value])=>element.dataset[key]===value));target?.focus({preventScroll:true});}
  if(main)main.scrollTop=top;window.scrollTo(x,y);
 }
 async function refreshControlekamer({manual=false}={}){
@@ -1242,7 +1242,11 @@ function updateLeadSearch(e){
 document.addEventListener('input',e=>{if(loggingOut)return;const activationForm=e.target.closest('#activation-form');if(activationForm)updateActivationPasswordFeedback(activationForm,{editedField:e.target.name});updateLeadSearch(e);updateDeletedLeadSearch(e);if(state&&ui.drawer&&e.target.isConnected&&leadContactFields.includes(e.target.dataset.work)&&e.target.closest('.workbook-drawer')?.dataset.drawerId===ui.drawer&&!leadDraft?.saving){const draft=getLeadDraft();draftLeadField(draft,e.target.dataset.work,e.target.value);draft.error='';updateLeadSaveUI();}if(e.target.hasAttribute('data-scraper-time'))editScraperScheduleTime(e.target);if(state&&ui.drawer&&e.target.isConnected&&e.target.matches('#note-form textarea[name="text"]')&&!leadDraft?.saving)draftLeadNote(getLeadDraft(),e.target.value);});
 document.addEventListener('compositionend',updateLeadSearch);
 document.addEventListener('compositionend',updateDeletedLeadSearch);
-document.addEventListener('toggle',event=>{if(state&&isAdminOverview()&&event.target.isConnected&&event.target.matches?.('.admin-company-details'))ui.adminCompanyDetails=event.target.open;},true);
+document.addEventListener('toggle',event=>{
+ const target=event.target;if(!state||!target.isConnected)return;
+ if(isAdminOverview()&&target.matches?.('.admin-company-details'))ui.adminCompanyDetails=target.open;
+ if(isControlekamer()&&target.matches?.('details[data-ck-section="actions"]'))controlekamerState.actionsExpanded=target.open;
+},true);
 document.addEventListener('paste',e=>{
  const input=e.target,form=input.closest('#activation-form');if(!form||!['password','passwordConfirm'].includes(input.name)||!e.clipboardData||authBusy)return;
  const text=e.clipboardData.getData('text'),start=input.selectionStart??input.value.length,end=input.selectionEnd??start,value=input.value.slice(0,start)+text+input.value.slice(end);

@@ -115,6 +115,19 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
+  const f=await fixture(t),card=section(f,'actions'),heading=card.locator('summary'),rows=card.locator('.ck-actions');
+  const count=await card.locator('.ck-action').count();assert.ok(count>0);
+  assert.equal(await rows.isVisible(),true);
+  await heading.click();assert.equal(await rows.isVisible(),false);
+  assert.match(await heading.innerText(),new RegExp('Nu doen\\s+'+count+' acties?'));
+  await f.page.waitForFunction(()=>document.activeElement?.matches('summary[data-ck-actions-toggle]'));
+  const before=f.reads();await f.tick(30000);await f.page.waitForFunction(()=>document.querySelector('[data-ck-seconds]')?.textContent.trim()==='30');
+  assert.equal(f.reads(),before+1);assert.equal(await rows.isVisible(),false);
+  assert.equal(await heading.evaluate(node=>node===document.activeElement),true);
+  await selectCompany(f,f.guard.id);assert.equal(await rows.isVisible(),false);
+  await heading.press('Enter');assert.equal(await rows.isVisible(),true);assert.deepEqual(f.errors,[]);
+ });
  await t.test('action buttons open the actual logbook, call report, lead planning and filtered company Kanban',async t=>{
   const f=await fixture(t);await section(f,'actions').locator('[data-kind="logbook"]').first().click();await f.page.waitForURL('**/#logbook');await back(f);
   const report=section(f,'actions').locator('[data-kind="report"]').first(),companyId=await report.getAttribute('data-company-id'),userId=await report.getAttribute('data-user-id');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('.call-report-page').count(),1);

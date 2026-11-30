@@ -23,12 +23,13 @@ function companyFilters(data){
  return '<div class="ck-company-filters ck-enter" role="group" aria-label="Filter op bedrijf">'+[{id:'all',name:'Alle bedrijven',color:'#245DE4',callsToday:total},...companies].map(company=>'<button type="button" class="ck-chip '+(selected===company.id?'is-selected':'')+'" data-action="ck-company" data-company-id="'+escape(company.id)+'" aria-pressed="'+(selected===company.id)+'"><span class="ck-company-dot" style="--company-color:'+color(company.color)+'" aria-hidden="true"></span><span>'+escape(company.name)+'</span><span class="ck-chip-count" aria-label="'+number(company.callsToday)+' belmomenten vandaag">'+numeric('chip-'+company.id,company.callsToday)+' '+(number(company.callsToday)===1?'belmoment':'belmomenten')+'</span></button>').join('')+'</div>';
 }
 
-function healthAndActions(data){
+function healthAndActions(data,options){
  const health=list(data.health),actions=list(data.actions);
+ const actionsHeading='<summary class="ck-card-heading ck-actions-heading" data-ck-actions-toggle><h2>Nu doen</h2><span class="ck-actions-meta"><span class="ck-muted">'+actions.length+(actions.length===1?' actie':' acties')+'</span><span class="ck-actions-chevron" aria-hidden="true"></span></span></summary>';
  return '<section class="ck-health-actions ck-grid" aria-label="Gezondheid en acties"><section class="ck-card ck-enter" data-ck-section="health">'+cardHeading('Gezondheid','Groen = op orde · Oranje = kijken')+'<div class="ck-health-grid">'+health.map(item=>{
   const hiddenSource=item.key==='sources'&&item.visible===false,status=hiddenSource?'neutral':['ok','warn','neutral'].includes(item.status)?item.status:'neutral';
   return '<div class="ck-health-tile ck-health-'+status+'" data-ck-health="'+escape(item.key)+'"><h3><span class="ck-dot ck-dot-'+status+'" aria-hidden="true"></span>'+escape(item.title)+'</h3><strong>'+escape(hiddenSource?'—':item.value)+'</strong><p>'+escape(hiddenSource?'Alleen zichtbaar bij Alle bedrijven.':item.text)+'</p></div>';
- }).join('')+'</div></section><section class="ck-card ck-enter" data-ck-section="actions">'+cardHeading('Nu doen',actions.length+' acties')+'<div class="ck-actions">'+(actions.map(item=>'<div class="ck-action" data-ck-action-id="'+escape(item.id)+'" style="--company-color:'+color(item.color)+'"><span class="ck-action-stripe" aria-hidden="true"></span><div><h3>'+escape(item.title)+'</h3><p>'+escape(item.text)+'</p></div>'+actionButton(item)+'</div>').join('')||empty('Geen aandachtspunten voor deze selectie.'))+'</div></section></section>';
+ }).join('')+'</div></section><details class="ck-card ck-enter" data-ck-section="actions"'+(options.actionsExpanded===false?'':' open')+'>'+actionsHeading+'<div class="ck-actions">'+(actions.map(item=>'<div class="ck-action" data-ck-action-id="'+escape(item.id)+'" style="--company-color:'+color(item.color)+'"><span class="ck-action-stripe" aria-hidden="true"></span><div><h3>'+escape(item.title)+'</h3><p>'+escape(item.text)+'</p></div>'+actionButton(item)+'</div>').join('')||empty('Geen aandachtspunten voor deze selectie.'))+'</div></details></section>';
 }
 
 function kpis(data){
@@ -61,7 +62,7 @@ function timeline(data,options){
 }
 
 export function renderControlekamer(data,options={}){
- return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+healthAndActions(data)+kpis(data)+companyTeamSignals(data)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
+ return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+healthAndActions(data,options)+kpis(data)+companyTeamSignals(data)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
 }
 
 export function updateControlekamerClock(root,{seconds=30,busy=false,updated=false,error=''}={}){

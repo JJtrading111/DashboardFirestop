@@ -508,6 +508,13 @@ body.ck-dashboard .sidebar{background:#101F32;overflow-y:auto}
 .ck-health-warn{background:#FFF7E8}.ck-health-warn>strong{color:#92400E}
 .ck-health-neutral>strong{color:#526277}
 .ck-actions{display:flex;flex-direction:column;gap:0}
+.ck-actions-heading{cursor:pointer;list-style:none;margin-bottom:0}
+.ck-actions-heading::-webkit-details-marker{display:none}
+.ck-actions-heading:focus-visible{outline:2px solid var(--ck-blue);outline-offset:4px;border-radius:4px}
+.ck-actions-meta{display:inline-flex;align-items:center;gap:10px}
+.ck-actions-chevron{width:7px;height:7px;border:solid var(--ck-muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+details[open]>.ck-actions-heading{margin-bottom:16px}
+details[open]>.ck-actions-heading .ck-actions-chevron{transform:rotate(225deg)}
 .ck-action{display:flex;align-items:center;gap:11px;padding:12px 0;border-top:1px solid #E8EDF4;min-width:0}
 .ck-action-stripe{width:5px;height:35px;border-radius:5px;background:var(--company-color,#245DE4);flex:0 0 5px}
 .ck-action>div{flex:1 1 auto;min-width:0}
