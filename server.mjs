@@ -611,7 +611,7 @@ export function createApp(options={}){
     requireCompany(readState(),companyId);const logo=db.prepare('SELECT mime,bytes FROM company_logos WHERE company_id=?').get(companyId);if(!logo)fail(404,'Dit bedrijf heeft nog geen logo.');
     const bytes=Buffer.from(logo.bytes);headers(res,true);res.setHeader('Cache-Control','private, no-store');res.writeHead(200,{'Content-Type':logo.mime,'Content-Length':bytes.length});res.end(req.method==='HEAD'?undefined:bytes);return;
    }
-   if((req.method==='GET'&&url.pathname==='/api/calculator')||(req.method==='POST'&&['/api/calculator/activity','/api/calculator/members','/api/calculator/project','/api/calculator/catalog'].includes(url.pathname))){
+   if((req.method==='GET'&&['/api/calculator','/api/calculator/ontwerp'].includes(url.pathname))||(req.method==='POST'&&['/api/calculator/activity','/api/calculator/members','/api/calculator/project','/api/calculator/catalog'].includes(url.pathname))){
     const session=authorized(req),user=session.user;
     if(user.role!=='hoofdbeheerder')fail(403,'Deze pagina is alleen beschikbaar voor de hoofdbeheerder.');
     const activity=req.method==='POST';
@@ -624,6 +624,14 @@ export function createApp(options={}){
     }
     if(!active)db.prepare('INSERT INTO calculator_sessions(token_hash,last_active) VALUES(?,?)').run(session.token_hash,now);
     else if(activity)db.prepare('UPDATE calculator_sessions SET last_active=? WHERE token_hash=?').run(now,session.token_hash);
+    if(url.pathname==='/api/calculator/ontwerp'){
+     const html=readFileSync(path.join(ROOT,'calculator-ontwerp.html'),'utf8');
+     const script=html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n/g,'\n');
+     const hash=createHash('sha256').update(script).digest('base64');
+     headers(res,true);
+     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'sha256-"+hash+"'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
+    }
     if(url.pathname==='/api/calculator/catalog')return json(res,200,catalogAction(await body(req),user));
     if(url.pathname==='/api/calculator/project')return json(res,200,calculatorProjects.act(await body(req)));
     if(url.pathname==='/api/calculator/members'){

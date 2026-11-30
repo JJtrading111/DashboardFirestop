@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FireStop Calculator · Catalogusontwerp</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F3F2EE;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#17171A;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit}
+.app{display:flex;width:100%;height:900px;overflow:hidden;background:#F3F2EE}
+.side{flex:0 0 240px;width:240px;background:#17171A;color:#CFCCC6;display:flex;flex-direction:column;padding:18px 12px;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px}
+.mark{width:32px;height:32px;border-radius:8px;background:#E8741E;color:#fff;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center;flex:0 0 32px}
+.bname{color:#fff;font-weight:700;font-size:15px;letter-spacing:-.01em;line-height:1.1}
+.bsub{color:#8E8C87;font-size:11.5px;margin-top:2px}
+.grp{font-size:10.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:#77756F;padding:16px 10px 6px}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;font-size:13.5px;color:#CFCCC6}
+.nav:hover{background:#26262B;color:#fff}
+.nav.on{background:#2A2A30;color:#fff;box-shadow:inset 3px 0 0 #E8741E}
+.cnt{font-size:11px;color:#9A978F;background:#26262B;border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sidefoot{margin-top:auto;padding:12px 10px 4px;font-size:11.5px;color:#8E8C87;border-top:1px solid #2A2A30}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.top{flex:0 0 60px;height:60px;background:#fff;border-bottom:1px solid #E6E4DF;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 26px}
+.crumb{font-size:13px;color:#7A7872}
+.crumb b{color:#17171A;font-weight:600}
+.topr{display:flex;align-items:center;gap:8px}
+.scroll{flex:1;overflow:auto;padding:24px 26px 36px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.h1{font-size:24px;font-weight:750;letter-spacing:-.02em;margin:0;line-height:1.2}
+.h2{font-size:15px;font-weight:700;letter-spacing:-.01em;margin:0}
+.sub{font-size:13.5px;color:#6B6A64;margin:4px 0 0;max-width:760px}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#A24F0B}
+.lbl{font-size:12px;font-weight:600;color:#6B6A64}
+.muted{color:#7A7872}
+.small{font-size:12px}
+.card{background:#fff;border:1px solid #E6E4DF;border-radius:12px;min-width:0}
+.pad{padding:18px}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #EFEDE8;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.between{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stack{display:flex;flex-direction:column;gap:10px}
+.kpi{font-size:26px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 13px;border-radius:8px;border:1px solid #D6D3CC;background:#fff;color:#17171A;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#F7F6F3}
+.btn.pri{background:#E8741E;border-color:#E8741E;color:#fff}
+.btn.pri:hover{background:#D9671A}
+.btn.dark{background:#17171A;border-color:#17171A;color:#fff}
+.btn.ghost{background:transparent;border-color:transparent;color:#4A4944}
+.btn.ghost:hover{background:#ECEAE5}
+.btn.sm{height:28px;padding:0 9px;font-size:12px}
+.btn.off{opacity:.4;cursor:not-allowed}
+.btn.off:hover{background:#fff}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:#EFEDE8;color:#4A4944;white-space:nowrap}
+.chip.ok{background:#E3F3EA;color:#1D6B47}
+.chip.warn{background:#FCF0D6;color:#7D5300}
+.chip.bad{background:#FBE4DF;color:#A0321E}
+.chip.info{background:#E2ECFB;color:#1F4FA3}
+.chip.acc{background:#FDEBDB;color:#A24F0B}
+.chip.dark{background:#17171A;color:#fff}
+.seg{display:inline-flex;background:#EFEDE8;border-radius:9px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:7px;background:transparent;font-size:13px;font-weight:600;color:#6B6A64;cursor:pointer}
+.seg button.on{background:#fff;color:#17171A;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.opt{display:flex;align-items:flex-start;gap:12px;padding:12px 13px;border:1px solid #E0DDD6;border-radius:10px;background:#fff;cursor:pointer;text-align:left;width:100%;font-family:inherit;color:#17171A}
+.opt:hover{border-color:#CFCBC2}
+.opt.on{border-color:#E8741E;box-shadow:0 0 0 3px #FDEBDB}
+.opt-t{font-weight:650;font-size:13.5px}
+.opt-d{font-size:12.5px;color:#6B6A64;margin-top:2px}
+.radio{width:16px;height:16px;border-radius:50%;border:1.5px solid #B9B6AE;flex:0 0 16px;margin-top:2px;background:#fff}
+.radio.on{border:5px solid #E8741E}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.input{height:36px;border:1px solid #D6D3CC;border-radius:8px;padding:0 11px;font-size:13.5px;background:#fff;display:flex;align-items:center;color:#17171A;justify-content:space-between;gap:8px;min-width:0}
+.input.ph{color:#9A978F}
+.input.tall{height:auto;min-height:96px;align-items:flex-start;padding:10px 11px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-size:11.5px;font-weight:600;color:#7A7872;padding:9px 12px;border-bottom:1px solid #E6E4DF;background:#FAF9F7;white-space:nowrap}
+.tbl td{padding:10px 12px;border-bottom:1px solid #F0EEEA;vertical-align:middle}
+.tbl tr.on td{background:#FFF6EE}
+.tbl tr:hover td{background:#FAF9F7}
+.tbl .r{text-align:right;font-variant-numeric:tabular-nums}
+.tbl .c{text-align:center}
+.lnk{color:#17171A;font-weight:650}
+.lnk:hover{color:#D9671A;text-decoration:underline}
+.cb{width:18px;height:18px;border-radius:5px;border:1.5px solid #B9B6AE;background:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;font-size:11px;color:#fff;font-weight:800;line-height:1}
+.cb.on{background:#E8741E;border-color:#E8741E}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#17171A;color:#fff;border-radius:10px;padding:10px 14px;flex-wrap:wrap}
+.cell{display:flex;align-items:center;justify-content:center;width:100%;height:42px;border-radius:7px;font-weight:650;font-variant-numeric:tabular-nums;font-size:13.5px;border:1px solid transparent;cursor:pointer;background:#fff;font-family:inherit;color:#17171A;padding:0}
+.cell.val{background:#F2F8F4;color:#17402C;border-color:#D3E8DB}
+.cell.miss{background:#FBF3F1;color:#A0321E;border:1px dashed #E3B1A6;font-weight:600;font-size:12px}
+.cell.conf{background:#FFF6DF;color:#7D5300;border-color:#EBD393}
+.cell.sel{box-shadow:0 0 0 2px #17171A}
+.cell.val:hover,.cell.conf:hover{filter:brightness(.97)}
+.stepper{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:9px;font-size:13px;color:#7A7872;font-weight:500}
+.no{width:26px;height:26px;border-radius:50%;background:#EFEDE8;color:#6B6A64;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex:0 0 26px}
+.step.on{color:#17171A;font-weight:650}
+.step.on .no{background:#E8741E;color:#fff}
+.step.done .no{background:#17171A;color:#fff}
+.line{flex:1;height:2px;background:#E6E4DF;min-width:20px}
+.toast{background:#E3F3EA;color:#1D6B47;border:1px solid #BFE3CE;border-radius:9px;padding:9px 12px;font-size:13px;font-weight:600}
+.warnbox{background:#FFF7E3;border:1px solid #EFD9A6;color:#6B4700;border-radius:10px;padding:11px 13px;font-size:13px}
+.infobox{background:#F1F5FC;border:1px solid #D5E1F5;color:#1F3F78;border-radius:10px;padding:11px 13px;font-size:13px}
+.note{font-size:12px;color:#6F6D66;background:#FAF9F7;border:1px dashed #DCD9D1;border-radius:8px;padding:9px 11px}
+.dl{display:grid;grid-template-columns:140px minmax(0,1fr);gap:9px 14px;font-size:13px;margin:0}
+.dl dt{color:#7A7872}
+.dl dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;min-width:0}
+.sum{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #F0EEEA;font-size:13px}
+.sum.tot{font-weight:750;font-size:14.5px;border-bottom:0;padding-top:12px}
+.num{font-variant-numeric:tabular-nums}
+.avatar{width:30px;height:30px;border-radius:50%;background:#EFEDE8;display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:700;color:#4A4944;flex:0 0 30px}
+.drop{border:1.5px dashed #CFCBC2;border-radius:10px;padding:22px;text-align:center;color:#6B6A64;font-size:13px;background:#FBFAF8}
+.mono{font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;font-size:12px;background:#FAF9F7;border:1px solid #E6E4DF;border-radius:8px;padding:12px;white-space:pre;overflow:hidden;color:#3A3935;line-height:1.6}
+.flow{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap}
+.fbox{flex:1 1 150px;background:#fff;border:1px solid #E6E4DF;border-radius:10px;padding:12px 13px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.fbox:hover{border-color:#E8741E}
+.fn{font-size:11px;font-weight:700;color:#D9671A;letter-spacing:.04em}
+.ft{font-size:13.5px;font-weight:650}
+.fd{font-size:12px;color:#6B6A64}
+.farr{align-self:center;color:#B5B2AA;font-size:16px}
+.dot{width:10px;height:10px;border-radius:50%;background:#D6D3CC;flex:0 0 10px;display:inline-block}
+.dot.ok{background:#2E9A66}
+.dot.warn{background:#D99A1E}
+.dot.bad{background:#D0493A}
+.dot.info{background:#3D74D6}
+.dot.on{background:#E8741E}
+.vrow{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid #F0EEEA}
+.vrow:last-child{border-bottom:0}
+.tag{display:inline-block;font-size:11px;color:#6B6A64;background:#F1EFEA;border-radius:5px;padding:1px 6px}
+.prof{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:9px;border:1px solid #E0DDD6;background:#fff;cursor:pointer;width:100%;text-align:left;font-family:inherit;color:#17171A;font-size:13px}
+.prof.on{border-color:#E8741E;box-shadow:0 0 0 3px #FDEBDB}
+.canvasbox{position:relative;border:1px solid #E6E4DF;border-radius:12px;overflow:hidden;background-color:#FBFAF7;background-image:linear-gradient(#EFEDE8 1px,transparent 1px),linear-gradient(90deg,#EFEDE8 1px,transparent 1px);background-size:24px 24px}
+.kolom{position:absolute;width:34px;height:34px;border:2px solid #17171A;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#17171A;border-radius:3px}
+.kolom.hi{background:#E8741E;border-color:#E8741E;color:#fff}
+.liggerl{position:absolute;height:0;border-top:4px solid #3D74D6}
+.tool{width:44px;height:44px;border-radius:10px;border:1px solid #E0DDD6;background:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:650;color:#4A4944;cursor:pointer;padding:0;font-family:inherit;flex-direction:column;gap:2px}
+.tool.on{background:#17171A;border-color:#17171A;color:#fff}
+.tool .ti{font-size:15px;line-height:1}
+.ok-t{color:#1D6B47}
+.bad-t{color:#A0321E}
+.warn-t{color:#7D5300}
+.acc-t{color:#A24F0B}
+.w-full{width:100%}
+.hidden{display:none}
+
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side" id="zijbalk"></aside>
+  <div class="main">
+    <header class="top">
+      <div><a href="/#calculator">Terug naar Calculator</a> · <span id="kruimels"></span></div>
+      <div class="topr" id="versiestatus"><span class="chip ok">Actief · v13</span><span class="chip acc">Concept · v14</span><span class="avatar">IK</span></div>
+    </header>
+    <div class="scroll" id="beeld"></div>
+  </div>
+</div>
+<style>
+.app{height:100dvh}.side,.scroll{overflow:auto}.card{margin:14px 0;padding:20px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:15px}.fields label{display:grid;gap:5px}.fields input,.fields select,textarea{padding:9px;border:1px solid #c9c6bf;border-radius:6px;font:inherit;width:100%}.actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.topr{flex-wrap:wrap}.tbl button{cursor:pointer}.side .nav{min-height:30px}.scroll{flex:1}.toast{position:static}.card .tbl{width:100%}@media(max-width:780px){.app{display:block;height:auto}.side{position:static;width:100%;max-height:185px}.main,.scroll{width:100%;overflow:auto}.scroll{padding:15px}.top{height:auto}}
+</style>
+<script>
+'use strict';
+const routes={overzicht:'Overzicht',dashboard:'Catalogus',profielen:'Profielen',profiel:'Profiel detail','profiel-toevoegen':'Profiel toevoegen',producten:'Producten','product-toevoegen':'Product toevoegen',matrix:'Plaatdikte-matrix','regel-toevoegen':'Regel toevoegen',import:'Import',controle:'Controle',versies:'Versies & publiceren'};
+const types=['Kolom','Ligger','Beide'],products=['Plaatsysteem','Coating','Primer','Topcoat'],ratings=[30,60,90,120];
+const state={profiles:[{id:'P-1',name:'HE 100 A',category:'HE',type:'Beide',height:96,width:100,factors:[0.1,0.2,0.3,0.4]}],products:[{id:'M-1',name:'Voorbeeldplaat',type:'Plaatsysteem',unit:'m²'}],rules:[{id:'R-1',profile:'P-1',product:'M-1',type:'Kolom',sides:4,minutes:60,temp:500,thickness:15,second:0,source:'Voorbeeld'}],version:1,history:[],pending:0,checked:false,profile:'P-1',category:'Alle',productType:'Alle',matrix:{product:'M-1',type:'Kolom',sides:4,temp:500},wizard:null,preview:null,raw:'',notice:'',detail:'Gegevens'};
+const view=document.querySelector('#beeld');
+const safe=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const route=()=>Object.hasOwn(routes,location.hash.slice(2))?location.hash.slice(2):'overzicht';
+const link=(r,label=routes[r])=>'<a class="btn ghost" href="#/'+r+'">'+safe(label)+'</a>';
+const btn=(a,title,val='',primary=false)=>'<button type="button" class="btn '+(primary?'pri':'ghost')+'" data-act="'+a+'" data-val="'+safe(val)+'">'+safe(title)+'</button>';
+const card=(title,body)=>'<section class="card"><h2>'+safe(title)+'</h2>'+body+'</section>';
+const table=(heads,rows)=>'<table class="tbl"><thead><tr>'+heads.map(h=>'<th>'+safe(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const pick=(key,label,values,current)=>'<label>'+safe(label)+'<select name="'+key+'">'+values.map(v=>{const [id,name]=Array.isArray(v)?v:[v,v];return '<option value="'+safe(id)+'" '+(String(id)===String(current)?'selected':'')+'>'+safe(name)+'</option>';}).join('')+'</select></label>';
+const field=(key,label,value='',numeric=false,required=true)=>'<label>'+safe(label)+'<input name="'+key+'" value="'+safe(value)+'" '+(numeric?'type="number" step="any" min="0.000001"':'maxlength="160"')+(required?' required':'')+'></label>';
+const profileName=id=>state.profiles.find(p=>p.id===id)?.name||'';
+const productName=id=>state.products.find(p=>p.id===id)?.name||'';
+const ruleKey=r=>JSON.stringify([r.product,r.profile,r.type,+r.sides,+r.minutes,+r.temp]);
+const matched=r=>state.rules.filter(x=>ruleKey(x)===ruleKey(r));
+function changed(message){state.pending++;state.checked=false;state.notice=message;}
+function overview(){return '<p>Beheer profielen, producten en plaatdiktes in één catalogus.</p>'+card('Catalogus', '<div class="actions">'+link('profielen',state.profiles.length+' profielen')+link('producten',state.products.length+' producten')+link('matrix',state.rules.length+' plaatdikteregels')+'</div>')+card('Van invoer naar publicatie','<div class="actions">'+['profiel-toevoegen','product-toevoegen','regel-toevoegen','import','controle','versies'].map(r=>link(r)).join('')+'</div>')+card('Concept','<p>'+state.pending+' wijzigingen sinds versie '+state.version+'.</p>'+link('controle','Concept controleren'));}
+function profiles(){const cats=['Alle',...new Set(state.profiles.map(p=>p.category))];return link('profiel-toevoegen','+ Profiel toevoegen')+'<div class="actions">'+cats.map(c=>btn('category',c,c)).join('')+'</div>'+card(state.category,table(['Profiel','Categorie','Toepassing','h × b (mm)','Regels'],state.profiles.filter(p=>state.category==='Alle'||p.category===state.category).map(p=>[btn('profile',p.name,p.id),safe(p.category),safe(p.type),safe(p.height)+' × '+safe(p.width),state.rules.filter(r=>r.profile===p.id).length])));}
+function detail(){const p=state.profiles.find(x=>x.id===state.profile);if(!p)return link('profielen');return '<div class="actions">'+['Gegevens','Factoren','Regels'].map(x=>btn('detail',x,x)).join('')+'</div>'+card(p.name,state.detail==='Gegevens'?table(['Eigenschap','Waarde'],[['Profiel-ID',safe(p.id)],['Type',safe(p.type)],['Hoogte × breedte',safe(p.height)+' × '+safe(p.width)+' mm']]):state.detail==='Factoren'?table(['Zijden','Factor'],p.factors.map((v,i)=>[i+1,safe(v)||'Ontbreekt'])):table(['Product','Regel','Dikte'],state.rules.filter(r=>r.profile===p.id).map(r=>[safe(productName(r.product)),safe(r.id),safe(r.thickness)+' mm'])))+link('profielen');}
+function productList(){return link('product-toevoegen','+ Product toevoegen')+'<div class="actions">'+['Alle',...products].map(t=>btn('product-type',t,t)).join('')+'</div>'+card(state.productType,table(['Product','Type','Eenheid','Toepassing'],state.products.filter(p=>state.productType==='Alle'||p.type===state.productType).map(p=>[safe(p.name),safe(p.type),safe(p.unit),safe(p.use)])));}
+function matrix(){const m=state.matrix,plates=state.products.filter(p=>p.type==='Plaatsysteem');return '<div class="actions">'+link('regel-toevoegen','+ Regel toevoegen')+link('import')+'</div><div data-filter class="fields">'+pick('product','Plaatsysteem',plates.map(p=>[p.id,p.name]),m.product)+pick('type','Objecttype',types.slice(0,2),m.type)+pick('sides','Zijden',[1,2,3,4],m.sides)+field('temp','Kritieke temperatuur (°C)',m.temp,true)+'</div>'+card('Plaatdiktes in mm',table(['Profiel',...ratings.map(n=>'R'+n)],state.profiles.filter(p=>p.type==='Beide'||p.type===m.type).map(p=>[safe(p.name),...ratings.map(minutes=>{const hits=matched({...m,profile:p.id,minutes});const label=hits.length>1?'Conflict':hits.length?hits[0].thickness+' mm · '+hits[0].id+' · '+hits[0].source:'Ontbreekt';return btn('cell',label,p.id+'|'+minutes);})])));}
+function startWizard(id,values={}){return {id,step:0,values};}
+function wizard(id){const w=state.wizard?.id===id?state.wizard:(state.wizard=startWizard(id));const v=w.values,steps=id==='profiel-toevoegen'?['Gegevens','Factoren','Controleren']:id==='product-toevoegen'?['Product','Toepassing','Controleren']:['Profiel en product','Brandwerendheid en dikte','Controleren'];let fields='';
+ if(w.step===2){fields=table(['Veld','Waarde'],Object.entries(v).filter(([k])=>k!=='editId').map(([k,x])=>[safe(k),safe(k==='profile'?profileName(x):k==='product'?productName(x):x)]));if(id==='regel-toevoegen'&&matched(v).some(r=>r.id!==v.editId))fields+='<p class="warnbox">Conflict met een bestaande regel. Pas de combinatie aan.</p>';}
+ else if(id==='profiel-toevoegen'){fields=w.step===0?field('name','Profielnaam',v.name)+field('category','Categorie',v.category)+pick('type','Toepassing',types,v.type)+field('height','Hoogte (mm)',v.height,true)+field('width','Breedte (mm)',v.width,true):[1,2,3,4].map(i=>field('f'+i,'Factor voor '+i+' zijde(n)',v['f'+i],true,false)).join('');}
+ else if(id==='product-toevoegen'){fields=w.step===0?field('name','Productnaam',v.name)+pick('type','Producttype',products,v.type):field('unit','Eenheid',v.unit)+field('use','Toepassing',v.use)+field('sheet','Specificatieblad (referentie)',v.sheet,false,false);}
+ else{fields=w.step===0?pick('profile','Profiel',state.profiles.map(p=>[p.id,p.name]),v.profile)+pick('product','Plaatsysteem',state.products.filter(p=>p.type==='Plaatsysteem').map(p=>[p.id,p.name]),v.product)+pick('type','Objecttype',types.slice(0,2),v.type)+pick('sides','Zijden',[1,2,3,4],v.sides):pick('minutes','Brandwerendheid (min)',ratings,v.minutes)+field('temp','Kritieke temperatuur (°C)',v.temp,true)+field('thickness','Dikte (mm)',v.thickness,true)+field('second','Tweede plaat (mm, optioneel)',+v.second||'',true,false);}
+ return '<form id="wizard">'+card('Stap '+(w.step+1)+' van 3 · '+steps[w.step],'<div class="fields">'+fields+'</div>')+'<div class="actions">'+(w.step?btn('back','Vorige'):'')+'<button class="btn pri">'+(w.step===2?'Opslaan in concept':'Volgende')+'</button></div></form>';}
+const headers=['Profiel','ObjectType','Zijden','Brandwerendheid_min','KritischeTemp_C','Dikte_mm','Dikte_2e_plaat','Product'];
+function preview(raw){const lines=raw.replace(/^\uFEFF/,'').trim().split(/\r?\n/);const sep=lines[0].includes('\t')?'\t':';',keys=lines.shift().split(sep).map(s=>s.trim());if(headers.some(h=>!keys.includes(h)))throw Error('De kolomkoppen komen niet overeen.');const seen=new Set(),repeated=new Set();const parsed=lines.map((line,i)=>{const cells=line.split(sep),get=h=>(cells[keys.indexOf(h)]||'').trim(),num=h=>Number(get(h).replace(',','.'));const r={profile:state.profiles.find(p=>p.name.toLowerCase()===get('Profiel').toLowerCase())?.id,product:state.products.find(p=>p.type==='Plaatsysteem'&&p.name.toLowerCase()===get('Product').toLowerCase())?.id,type:get('ObjectType'),sides:num('Zijden'),minutes:num('Brandwerendheid_min'),temp:num('KritischeTemp_C'),thickness:num('Dikte_mm'),second:num('Dikte_2e_plaat'),source:'Import'};const key=ruleKey(r);if(seen.has(key))repeated.add(key);seen.add(key);return {i:i+2,r,key,valid:cells.length===keys.length&&r.profile&&r.product&&types.slice(0,2).includes(r.type)&&[1,2,3,4].includes(r.sides)&&ratings.includes(r.minutes)&&[r.temp,r.thickness].every(x=>Number.isFinite(x)&&x>0)&&Number.isFinite(r.second)&&r.second>=0};});return parsed.map(x=>({...x,status:!x.valid?'Fout':repeated.has(x.key)||matched(x.r).length>1?'Conflict':matched(x.r).length?'Bijwerken':'Nieuw'}));}
+function importer(){return card('Excel of CSV','<p>'+headers.join(';')+'</p><label>Bestand kiezen <input id="bestand" type="file" accept=".csv,.tsv,.txt"></label><label>Of plak tabelgegevens<textarea id="raw" rows="7">'+safe(state.raw)+'</textarea></label>'+btn('preview','Voorbeeld tonen'))+(state.preview?card('Importvoorbeeld',table(['Rij','Profiel','Status'],state.preview.map(x=>[x.i,safe(profileName(x.r.profile)),x.status]))+(state.preview.length&&state.preview.every(x=>x.valid&&!['Conflict','Fout'].includes(x.status))?btn('apply','Toepassen op concept') : '')):'');}
+function issues(){return state.profiles.flatMap(p=>[...p.factors.some(v=>!Number(v))?['Ontbrekende factoren bij '+p.name]:[],...state.rules.some(r=>r.profile===p.id)?[]:['Geen regels bij '+p.name]]);}
+function quality(){const list=issues();return card('Cataloguscontrole',list.length?'<ul>'+list.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ul>':'<p>Geen open punten.</p>')+btn('check','Controle uitvoeren',null,true)+link('versies');}
+function versions(){return card('Concept v'+(state.version+1),'<p>'+state.pending+' wijzigingen · '+(state.checked?'Gecontroleerd':'Controle vereist')+'</p>'+link('controle')+(state.pending&&state.checked?'<form id="publish">'+(issues().length?field('reason','Reden voor publiceren met open punten'):'')+'<button class="btn pri">Concept publiceren</button></form>':''))+card('Logboek',table(['Versie','Datum','Toelichting'],state.history.map(x=>[x.v,safe(x.date),safe(x.reason)])));}
+function render(){const id=route();document.querySelector('#zijbalk').innerHTML='<div class="brand"><div class="mark">F</div><div><b>FireStop</b><div class="bsub">Calculator · herontwerp</div></div></div>'+Object.entries(routes).map(([r,title],i)=>(i<2?'<div class="grp">'+(i?'Catalogus':'Start')+'</div>':'')+'<a class="nav '+(r===id?'on':'')+'" href="#/'+r+'">'+safe(title)+'</a>').join('')+'<div class="sidefoot">Klikbaar prototype · voorbeeldgegevens</div>';document.querySelector('#kruimels').textContent='Calculator / '+routes[id];document.querySelector('#versiestatus').innerHTML='<span class="chip warn">Voorbeelddata</span><span class="chip ok">Actief · v'+state.version+'</span><span class="chip acc">Concept · v'+(state.version+1)+'</span>';const screens={overzicht:overview,dashboard:overview,profielen:profiles,profiel:detail,producten:productList,matrix,import:importer,controle:quality,versies:versions};view.innerHTML='<h1 class="h1">'+safe(routes[id])+'</h1>'+(state.notice?'<p class="infobox" role="status">'+safe(state.notice)+'</p>':'')+(screens[id]?screens[id]():wizard(id));}
+function go(id){if(route()===id)render();else location.hash='/'+id;}
+view.addEventListener('input',e=>{if(e.target.id==='raw'){state.raw=e.target.value;state.preview=null;const sections=view.querySelectorAll('section');sections[1]?.remove();}});
+view.addEventListener('change',async e=>{if(e.target.id==='bestand'&&e.target.files[0]){state.raw=await e.target.files[0].text();state.preview=null;render();}else if(e.target.closest('[data-filter]')){state.matrix[e.target.name]=e.target.value;render();}});
+view.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b)return;const v=b.dataset.val;state.notice='';switch(b.dataset.act){
+case 'category':state.category=v;break;case 'product-type':state.productType=v;break;case 'detail':state.detail=v;break;case 'profile':state.profile=v;go('profiel');return;
+case 'cell':{const [profile,min]=v.split('|'),values={...state.matrix,profile,minutes:+min};const [rule]=matched(values);state.wizard=startWizard('regel-toevoegen',rule?{...values,thickness:rule.thickness,second:rule.second,editId:rule.id}:values);go('regel-toevoegen');return;}
+case 'back':Object.assign(state.wizard.values,Object.fromEntries(new FormData(view.querySelector('form'))));state.wizard.step--;break;
+case 'preview':try{state.preview=preview(state.raw);}catch(err){state.preview=null;state.notice=err.message;}break;
+case 'apply':if(!state.preview?.length||state.preview.some(x=>['Conflict','Fout'].includes(x.status)))return;for(const {r} of state.preview){const old=matched(r)[0];if(old)Object.assign(old,r);else state.rules.push({...r,id:'R-'+(state.rules.length+1)});}changed('Import toegepast op het voorbeeldconcept.');state.preview=null;break;
+case 'check':state.checked=true;state.notice='Controle voltooid · '+issues().length+' open punten.';break;
+}render();});
+view.addEventListener('submit',e=>{e.preventDefault();const values=Object.fromEntries(new FormData(e.target));
+ if(e.target.id==='publish'){if(!state.checked||!state.pending||issues().length&&!values.reason?.trim())return;state.version++;state.history.unshift({v:state.version,date:new Date().toLocaleDateString('nl-NL'),reason:values.reason||'Controle afgerond'});state.pending=0;state.checked=false;state.notice='Voorbeeldversie gepubliceerd.';render();return;}
+ const w=state.wizard;Object.assign(w.values,values);if(w.step<2){w.step++;render();return;}const v=w.values;
+ if(w.id==='regel-toevoegen'){if(matched(v).some(r=>r.id!==v.editId)){state.notice='Deze regel bestaat al.';render();return;}const rule={...v,id:v.editId||'R-'+(state.rules.length+1),source:'Handmatig'};const old=state.rules.find(r=>r.id===v.editId);if(old)Object.assign(old,rule);else state.rules.push(rule);}
+ else {const isProfile=w.id==='profiel-toevoegen',items=isProfile?state.profiles:state.products;if(items.some(p=>p.name.toLowerCase()===v.name.trim().toLowerCase())){state.notice='Deze naam bestaat al.';render();return;}items.push({...v,id:(isProfile?'P-':'M-')+(items.length+1),factors:[1,2,3,4].map(i=>v['f'+i]||'')});}
+ const target=w.id==='profiel-toevoegen'?'profielen':w.id==='product-toevoegen'?'producten':'matrix';state.wizard=null;changed('Opgeslagen in het voorbeeldconcept.');go(target);});
+window.addEventListener('hashchange',()=>{if(state.wizard?.id!==route())state.wizard=null;render();view.scrollTop=0;});render();
+</script>
+</body></html>

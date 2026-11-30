@@ -131,3 +131,25 @@ test('calculator navigation and direct links respect the signed-in role',{
   }finally{await context.close();}
  }
 });
+test('catalogusontwerp is alleen voor hoofdbeheerder en de conceptworkflow werkt',async t=>{
+ const f=await fixture(t),path='/api/calculator/ontwerp';
+ assert.equal((await f.request(path)).status,401);
+ for(const headers of [f.seller,f.manager])assert.equal((await f.request(path,{headers})).status,403);
+ const response=await f.request(path,{headers:f.owner});assert.equal(response.status,200);
+ assert.match(response.headers['content-security-policy'],/sha256-/);
+ if(!chromium||!executablePath)return;
+ const browser=await chromium.launch({executablePath,headless:true});t.after(()=>browser.close());
+ const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route(origin+'/**',r=>r.fulfill({status:200,headers:response.headers,body:response.body}));
+ await page.goto(origin+path);
+ const menu=page.locator('#zijbalk a');assert.equal(await menu.count(),12);
+ for(const a of await menu.all()){await a.click();await page.locator('h1').waitFor();}
+ await menu.filter({hasText:'Product toevoegen'}).click();
+ await page.getByLabel('Productnaam').fill('Testplaat');await page.getByRole('button',{name:'Volgende'}).click();
+ await page.getByLabel('Eenheid').fill('m²');await page.getByLabel('Toepassing').fill('Test');
+ await page.getByRole('button',{name:'Volgende'}).click();await page.getByRole('button',{name:'Opslaan in concept'}).click();
+ await page.getByRole('cell',{name:'Testplaat'}).waitFor();
+ await menu.filter({hasText:'Controle'}).click();await page.getByRole('button',{name:'Controle uitvoeren'}).click();
+ await menu.filter({hasText:'Versies'}).click();await page.getByRole('button',{name:'Concept publiceren'}).click();
+ await page.getByText('Actief · v2',{exact:true}).waitFor();assert.deepEqual(errors,[]);
+});
