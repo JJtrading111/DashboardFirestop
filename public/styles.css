@@ -458,6 +458,14 @@
 @media(max-width:620px){.admin-priority-grid,.admin-call-grid{gap:16px}.admin-priority-grid .admin-attention-list{grid-template-columns:minmax(0,1fr)}.admin-priority-grid .admin-attention-item:nth-child(2n+1){border-right:0}.admin-staff-table th,.admin-staff-table td,.admin-company-calls-table th,.admin-company-calls-table td{padding:10px}.admin-staff-table th:last-child,.admin-staff-table td:last-child,.admin-company-calls-table th:nth-child(2),.admin-company-calls-table td:nth-child(2){width:80px}.admin-company-calls-table th:last-child,.admin-company-calls-table td:last-child{width:75px}.admin-call-period{width:100%}.admin-call-period select{flex:1 1 auto}}
 
 @font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url('/inter-latin.woff2') format('woff2')}
+.kanban-companies{display:grid;gap:22px;margin-top:18px}
+.kanban-company{min-width:0}
+.kanban-company-heading,.kanban-company-heading>div{display:flex;align-items:center;gap:12px}
+.kanban-company-heading{justify-content:space-between;flex-wrap:wrap;margin:0 0 9px}
+.kanban-company-heading h2{margin:0;font-size:18px}
+.kanban-company .kanban{min-height:0}
+.kanban-company .kanban-column{min-height:160px}
+
 /* Controlekamer: isolated from company workspaces and existing modal styles. */
 body.ck-dashboard,body.ck-dashboard .workspace{background:#F4F6FA}
 body.ck-dashboard .sidebar{background:#101F32;overflow-y:auto}

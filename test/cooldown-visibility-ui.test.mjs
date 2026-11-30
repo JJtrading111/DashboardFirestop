@@ -124,7 +124,7 @@ test('foreign cooldown projects disappear from company worklists while personal 
  await t.test('chief oversight remains complete while company worklists follow the selected firm visibility',async t=>{
   const f=await fixture(t,{actor:'owner'}),all=await f.snapshot(f.people.owner);assert.ok(all.leads.some(lead=>lead.id===f.lead.id));
   await f.navigate('dashboard');assert.equal(await f.page.locator('.controlekamer').count(),1);assert.ok((await f.page.locator('#main').innerText()).includes(hiddenTitle));
-  for(const route of ['leads','kanban','calls']){await f.navigate(route);await f.page.locator('#company-switch').selectOption(f.companyB.id);await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);assert.equal(await hasLead(f),0,route);assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false,route);}
+  for(const route of ['leads','kanban','calls']){await f.navigate(route);if(route==='kanban'){const board=f.page.locator('[data-kanban-board="'+f.companyB.id+'"]');assert.ok(await board.locator('[data-id="'+f.lead.id+'"]').count(),'The head administrator can see the lead on the company board during the lock');await f.page.locator('[data-action="admin-open-company"][data-company-id="'+f.companyB.id+'"]').click();await f.page.locator('#company-switch').waitFor();}else await f.page.locator('#company-switch').selectOption(f.companyB.id);await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);assert.equal(await hasLead(f),0,route);assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false,route);}
   assert.deepEqual(f.errors,[]);
  });
 

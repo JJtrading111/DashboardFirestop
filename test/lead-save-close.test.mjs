@@ -63,6 +63,10 @@ test('save and close persists the complete lead draft and restores its overview 
    await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});
   });
   await page.goto(origin+'/#'+route);await page.locator('#lead-search').waitFor({state:'visible'});
+  if(route==='kanban'){
+   await page.locator('[data-action="admin-open-company"][data-company-id="c-noord"]').click();
+   await page.locator('#company-switch').waitFor({state:'visible'});
+  }
   await page.locator('#lead-search').fill('Testproject');await page.waitForTimeout(240);
   await page.locator('[data-field="source"]').selectOption('bouw');
   if(route!=='kanban')for(const [field,value]of Object.entries({constructionFrom:'2026-01-01',constructionTo:'2026-12-31',deliveryFrom:'2027-01-01',deliveryTo:'2027-12-31'}))await page.locator('[data-field="'+field+'"]').fill(value);

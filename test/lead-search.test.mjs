@@ -55,9 +55,10 @@ test('lead search preserves native typing, selection and filtering in a real bro
   });
   await page.goto(origin+'/#'+route);
   const input=page.locator('#lead-search');await input.waitFor({state:'visible'});
-  assert.equal(await page.locator('#main .lead-title').count(),4);
+  const boardCount=route==='kanban'?state.companies.length:1;
+  assert.equal(await page.locator('#main .lead-title').count(),4*boardCount);
   await page.evaluate(()=>{window.__leadSearchOriginal=document.querySelector('#lead-search');});
-  return{page,input,errors,get stateRequests(){return stateRequests;},
+  return{page,input,errors,boardCount,get stateRequests(){return stateRequests;},
    holdNextState(){let start,release;const started=new Promise(resolve=>start=resolve),released=new Promise(resolve=>release=resolve);nextHeld={started:start,released};return{started,release};}};
  }
  async function assertPreserved(page,value,selection){
@@ -70,23 +71,23 @@ test('lead search preserves native typing, selection and filtering in a real bro
  }
  async function settle(page){await page.waitForTimeout(260);}
  for(const route of ['calls','leads','kanban'])await t.test(route+': continuous slow and fast typing, paste and mid-query selection',async t=>{
-  const {page,input,errors}=await fixture(t,route);
+  const {page,input,errors,boardCount}=await fixture(t,route);
   await input.focus();
   await page.keyboard.type('Park',{delay:260});await settle(page);
   await assertPreserved(page,'Park');
-  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),[targetTitle]);
+  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),Array(boardCount).fill(targetTitle));
   await page.keyboard.press('ControlOrMeta+A');await page.keyboard.type('Bouwgroep Noord',{delay:5});await settle(page);
   await assertPreserved(page,'Bouwgroep Noord');
-  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),[targetTitle]);
+  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),Array(boardCount).fill(targetTitle));
   await page.keyboard.press('ControlOrMeta+A');
   // insertText exercises native multi-character input as produced by paste/IME,
   // without reading or modifying the user's system clipboard.
   await page.keyboard.insertText('232259');await settle(page);
   await assertPreserved(page,'232259');
-  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),[targetTitle],'Bouwberichten ID must match even though the number is absent from all display text');
+  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),Array(boardCount).fill(targetTitle),'Bouwberichten ID must match even though the number is absent from all display text');
   await page.keyboard.press('ControlOrMeta+A');await page.keyboard.insertText('565432');await settle(page);
   await assertPreserved(page,'565432');
-  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),[fallbackTitle],'Official source URL path supplies an ID when the import ID is absent');
+  assert.deepEqual(await page.locator('#main .lead-title').allTextContents(),Array(boardCount).fill(fallbackTitle),'Official source URL path supplies an ID when the import ID is absent');
   await page.keyboard.press('ControlOrMeta+A');await page.keyboard.insertText('232259');await settle(page);
   await page.evaluate(()=>document.querySelector('#lead-search').setSelectionRange(2,5,'backward'));
   await input.dispatchEvent('change');await settle(page);

@@ -137,6 +137,45 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const kanban=section(f,'actions').locator('[data-kind="kanban"]').first(),columnId=await kanban.getAttribute('data-column-id');await kanban.click();await f.page.waitForURL('**/#kanban');if(columnId)assert.equal(await f.page.locator('[data-field="status"]').inputValue(),columnId);await back(f);assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('head administrators see every Kanban board and edit the company shown on the card',async t=>{
+  const f=await fixture(t);
+  const key=(await f.action('source.import.rotate',{id:'bouw'})).result.importToken;
+  const items=Array.from({length:8},(_,index)=>({externalId:'kanban-extra-'+index,title:'Project Kanban '+index}));
+  const imported=await f.dispatch('/api/import/sources/bouw/leads',{method:'POST',headers:{authorization:'Bearer '+key},body:{runId:'kanban-extra',items}});
+  assert.equal(imported.status,200);await f.page.goto(origin+'/#kanban');await f.page.reload();
+  await f.page.locator('[data-kanban-board]').first().waitFor();
+  assert.deepEqual(await f.page.locator('.kanban-company-heading h2').allTextContents(),['Flamestop','Flameguard','Flameseal']);
+  assert.equal(await f.page.locator('#company-switch').count(),0);
+  const board=id=>f.page.locator('[data-kanban-board="'+id+'"]');
+  const column=(id,status)=>board(id).locator('[data-column="'+status+'"]');
+  const alpha=id=>board(id).locator('[data-id="'+f.alpha.id+'"]');
+  assert.equal(await alpha('c-noord').locator('xpath=..').getAttribute('data-column'),'opvolgen');
+  const guardNew=column(f.guard.id,'nieuw'),expanded=guardNew.locator('.kanban-card');
+  const count=Number(await guardNew.locator('.column-count').innerText());assert.ok(count>6);
+  assert.equal(await expanded.count(),6);await guardNew.locator('[data-action="kanban-more"]').click();assert.equal(await expanded.count(),Math.min(count,12));
+  const search=f.page.getByRole('searchbox',{name:'Zoek leads'});await search.fill('Project Alpha');
+  await f.page.waitForFunction(()=>document.querySelectorAll('.kanban-card').length===3);
+  assert.equal(await alpha(f.guard.id).locator('xpath=..').getAttribute('data-column'),'nieuw');
+  await alpha(f.guard.id).click();
+  const drawer=f.page.locator('.workbook-drawer');await drawer.waitFor();
+  assert.match(await drawer.locator('.workbook-badges').innerText(),/Flameguard/);
+  const status=drawer.locator('[data-work="status"]');await status.selectOption('offerte');
+  await drawer.locator('[data-action="save-close-lead"]').click();
+  await drawer.waitFor({state:'hidden'});
+  assert.equal(await alpha(f.guard.id).locator('xpath=..').getAttribute('data-column'),'offerte');
+  assert.equal(await alpha('c-noord').locator('xpath=..').getAttribute('data-column'),'opvolgen');
+  assert.equal(await alpha(f.seal.id).locator('xpath=..').getAttribute('data-column'),'nieuw');
+  const dragData=await f.page.evaluateHandle(()=>new DataTransfer());
+  await alpha(f.guard.id).dispatchEvent('dragstart',{dataTransfer:dragData});
+  await column(f.seal.id,'opvolgen').dispatchEvent('drop',{dataTransfer:dragData});
+  await column(f.guard.id,'opvolgen').dispatchEvent('drop',{dataTransfer:dragData});
+  await column(f.guard.id,'opvolgen').locator('[data-id="'+f.alpha.id+'"]').waitFor();
+  assert.equal(await alpha(f.seal.id).locator('xpath=..').getAttribute('data-column'),'nieuw');
+  const saved=await f.snapshot();assert.equal(saved.workspaces[f.guard.id][f.alpha.id].status,'opvolgen');
+  assert.equal(saved.workspaces[f.seal.id]?.[f.alpha.id]?.status??'nieuw','nieuw');
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('the countdown and manual refresh share one request schedule and failures are never reported as a successful live update',async t=>{
   const f=await fixture(t),before=f.reads();await f.tick(5000);assert.match(await f.page.locator('[data-ck-seconds]').innerText(),/25/);assert.equal(f.reads(),before);
   await f.tick(25000);await f.page.waitForFunction(()=>document.querySelector('[data-ck-seconds]')?.textContent.trim()==='30');assert.equal(f.reads(),before+1);
