@@ -629,7 +629,7 @@ export function createApp(options={}){
      const script=html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n/g,'\n');
      const hash=createHash('sha256').update(script).digest('base64');
      headers(res,true);
-     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'sha256-"+hash+"'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'sha256-"+hash+"'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;
     }
     if(url.pathname==='/api/calculator/catalog')return json(res,200,catalogAction(await body(req),user));

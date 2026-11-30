@@ -142,7 +142,7 @@ test('catalogusontwerp is alleen voor hoofdbeheerder en de conceptworkflow werkt
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route(origin+'/**',r=>r.fulfill({status:200,headers:response.headers,body:response.body}));
  await page.goto(origin+path);
- const menu=page.locator('#zijbalk a');assert.equal(await menu.count(),12);
+ const menu=page.locator('#zijbalk a');assert.equal(await menu.count(),22);
  for(const a of await menu.all()){await a.click();await page.locator('h1').waitFor();}
  await menu.filter({hasText:'Product toevoegen'}).click();
  await page.getByLabel('Productnaam').fill('Testplaat');await page.getByRole('button',{name:'Volgende'}).click();
@@ -151,5 +151,22 @@ test('catalogusontwerp is alleen voor hoofdbeheerder en de conceptworkflow werkt
  await page.getByRole('cell',{name:'Testplaat'}).waitFor();
  await menu.filter({hasText:'Controle'}).click();await page.getByRole('button',{name:'Controle uitvoeren'}).click();
  await menu.filter({hasText:'Versies'}).click();await page.getByRole('button',{name:'Concept publiceren'}).click();
- await page.getByText('Actief · v2',{exact:true}).waitFor();assert.deepEqual(errors,[]);
+ await page.getByText('Actief · v2',{exact:true}).waitFor();
+ await menu.getByText('Nieuw project',{exact:true}).click();
+ await page.getByLabel('Projectnaam').fill('Fase twee');
+ await page.getByLabel('Bouwadres').fill('Testadres');
+ await page.getByRole('button',{name:'Volgende'}).click();
+ await page.getByRole('button',{name:'Volgende'}).click();
+ await page.getByRole('button',{name:'Project aanmaken'}).click();
+ await page.getByText('Catalogus v2 · vastgezet').waitFor();
+ await menu.getByText('Tekening & objecten',{exact:true}).click();
+ await page.locator('[data-board]').click({position:{x:35,y:35}});
+ await menu.getByText('Objectenlijst',{exact:true}).click();
+ await page.getByText('15 mm · R-1').waitFor();
+ await menu.getByText('Calculatie & export',{exact:true}).click();
+ await page.getByRole('button',{name:'Export',exact:true}).click();
+ await page.getByLabel('Document').selectOption('Offerte');
+ await page.getByRole('button',{name:'Offerte opmaken'}).click();
+ await page.getByRole('heading',{name:'Voorbeeldofferte · Fase twee'}).waitFor();
+ assert.deepEqual(errors,[]);
 });
