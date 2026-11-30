@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {brotliDecompressSync} from 'node:zlib';
-import {createCatalog,catalogSummary,initializeProductionCatalog} from './calculator-catalog.mjs';
+import {loadDesignSource,designData} from "./calculator-design-data.mjs";
+import {readCatalog,createCatalog,catalogSummary,initializeProductionCatalog} from './calculator-catalog.mjs';
 import {createCalculatorProjects} from './calculator-projects.mjs';
 import {createCalculatorAdmin} from './calculator-admin.mjs';
 import {DatabaseSync} from 'node:sqlite';
@@ -279,6 +280,7 @@ export function createApp(options={}){
   const entries=Object.entries(columns);
   initializeProductionCatalog(db,columns.id.map((_,i)=>Object.fromEntries(entries.map(([field,values])=>[field,values[i]]))));
  }
+ const designSource=loadDesignSource(dataDir,process.env);
  const calculatorProjects=createCalculatorProjects(db,{fail,transaction,prices:calculatorPrices});
  const calculatorAdmin=createCalculatorAdmin(db,{fail,readState,transaction});
  const limits=new Map();let hashing=0;
@@ -625,7 +627,12 @@ export function createApp(options={}){
     if(!active)db.prepare('INSERT INTO calculator_sessions(token_hash,last_active) VALUES(?,?)').run(session.token_hash,now);
     else if(activity)db.prepare('UPDATE calculator_sessions SET last_active=? WHERE token_hash=?').run(now,session.token_hash);
     if(url.pathname==='/api/calculator/ontwerp'){
-     const html=readFileSync(path.join(ROOT,'calculator-ontwerp.html'),'utf8');
+     let html=readFileSync(path.join(ROOT,'calculator-ontwerp.html'),'utf8');
+     if(designSource){
+      const data=designData(designSource,readCatalog(db),calculatorPrices);
+      const encoded=JSON.stringify(data).replace(/</g,'\\u003c');
+      html=html.replace('id="catalog-data">null',()=>'id="catalog-data">'+encoded);
+     }else if(calculatorPrices||process.env.NODE_ENV==='production'){fail(503,'Productiecatalogus is niet beschikbaar.');}
      const script=html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n/g,'\n');
      const hash=createHash('sha256').update(script).digest('base64');
      headers(res,true);
