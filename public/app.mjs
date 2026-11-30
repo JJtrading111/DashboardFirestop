@@ -546,7 +546,7 @@ function renderPage(){if(!state.companies.length&&['leads','kanban','calls','cal
 function calculatorPage(){
  if(!isChief())return heading('Geen toegang','Deze pagina is alleen beschikbaar voor beheerders.');
  return heading('Calculator','','','Beheer')+
-  '<section class="panel"><div class="panel-body"><h2>Herontwerp calculator</h2><p>Test de catalogus of doorloop een voorbeeldproject van tekening tot offerte.</p><a class="button primary" href="/api/calculator/ontwerp">Open het herontwerp</a></div></section>'+
+  '<section class="panel"><div class="panel-body"><h2>Herontwerp calculator</h2><p>Test de catalogus, projecten, offertes en het gebruikersbeheer met voorbeeldgegevens.</p><a class="button primary" href="/api/calculator/ontwerp">Open het herontwerp</a></div></section>'+
   '<section class="panel"><div class="panel-body"><div id="calculator-status" aria-live="polite">Pagina laden…</div></div></section>';
 }
 let calculatorActivitySent=0;

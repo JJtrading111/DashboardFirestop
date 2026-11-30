@@ -142,7 +142,7 @@ test('catalogusontwerp is alleen voor hoofdbeheerder en de conceptworkflow werkt
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route(origin+'/**',r=>r.fulfill({status:200,headers:response.headers,body:response.body}));
  await page.goto(origin+path);
- const menu=page.locator('#zijbalk a');assert.equal(await menu.count(),22);
+ const menu=page.locator('#zijbalk a');assert.equal(await menu.count(),25);
  for(const a of await menu.all()){await a.click();await page.locator('h1').waitFor();}
  await menu.filter({hasText:'Product toevoegen'}).click();
  await page.getByLabel('Productnaam').fill('Testplaat');await page.getByRole('button',{name:'Volgende'}).click();
@@ -168,5 +168,35 @@ test('catalogusontwerp is alleen voor hoofdbeheerder en de conceptworkflow werkt
  await page.getByLabel('Document').selectOption('Offerte');
  await page.getByRole('button',{name:'Offerte opmaken'}).click();
  await page.getByRole('heading',{name:'Voorbeeldofferte · Fase twee'}).waitFor();
+ 
+ await menu.getByText('Gebruikers & rollen',{exact:true}).click();
+ await page.getByLabel('Naam',{exact:true}).fill('Voorbeeldcollega');
+ await page.getByLabel('E-mail',{exact:true}).fill('collega@example.test');
+ await page.getByLabel('Publicatierecht voor calculator').check();
+ await page.getByRole('button',{name:'Voorbeelduitnodiging aanmaken'}).click();
+ await page.getByRole('row',{name:/Voorbeeldcollega.*Calculator.*Ja/}).waitFor();
+ await page.getByRole('button',{name:'Wijzigen',exact:true}).click();
+ await page.getByLabel('Rol',{exact:true}).selectOption('Alleen lezen');
+ await page.getByRole('button',{name:'Wijzigingen opslaan'}).click();
+ await page.getByRole('row',{name:/Voorbeeldcollega.*Alleen lezen.*Nee/}).waitFor();
+ await menu.getByText('Bedrijf & account').click();
+ await page.getByLabel('Bedrijfsnaam').fill('Testbedrijf');
+ await page.getByRole('button',{name:'Bedrijfsgegevens opslaan'}).click();
+ await menu.getByText('Offertes',{exact:true}).click();
+ await page.getByRole('button',{name:'Offerte voor Fase twee'}).click();
+ await page.getByLabel('Bedrijfsgegevens',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel('Bedrijfsgegevens',{exact:true}).inputValue(),'Testbedrijf');
+ await menu.getByText('Bedrijf & account').click();
+ await page.getByRole('button',{name:'Voorbeeldsessie uitloggen'}).click();
+ await page.getByRole('heading',{name:'Voorbeeldaanmelding'}).waitFor();
+ await page.evaluate(()=>{location.hash='/projecten';});
+ await page.waitForURL('**/ontwerp#/inloggen');
+ await page.getByRole('button',{name:'Wachtwoord vergeten?'}).click();
+ await page.getByRole('button',{name:'Herstelverzoek simuleren'}).click();
+ await page.getByRole('heading',{name:'Herstelverzoek afgerond'}).waitFor();
+ await page.getByRole('button',{name:'Terug naar inloggen'}).click();
+ await page.getByLabel('Testcode').fill('DEMO');
+ await page.getByRole('button',{name:'Voorbeeldsessie starten'}).click();
+ await page.getByRole('heading',{name:'Overzicht',exact:true}).waitFor();
  assert.deepEqual(errors,[]);
 });
