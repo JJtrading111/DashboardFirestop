@@ -62,7 +62,7 @@ function timeline(data,options){
 }
 
 export function renderControlekamer(data,options={}){
- return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+healthAndActions(data,options)+kpis(data)+companyTeamSignals(data)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
+ return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+kpis(data)+companyTeamSignals(data)+healthAndActions(data,options)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
 }
 
 export function updateControlekamerClock(root,{seconds=30,busy=false,updated=false,error=''}={}){
