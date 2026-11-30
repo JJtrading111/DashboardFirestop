@@ -2,7 +2,7 @@ import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID,createHash,scrypt as scryptCallback,scryptSync,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
-import {mkdirSync,readFileSync,rmSync} from 'node:fs';
+import {mkdirSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany} from './public/model.mjs';
@@ -260,14 +260,14 @@ export function createApp(options={}){
   if(maintenanceResult)console.log('Demo cleanup complete: '+JSON.stringify(maintenanceResult));
  }
  // Retire the former calculator from existing dashboard volumes.
- if(!db.prepare('SELECT id FROM app_migrations WHERE id=?').get('retire-calculator-v1')){
+ const retiredFiles=["calculator-prices.json","calculator-catalog.br","design.br","production-defaults.json","production-plate-rules.json","production-pricing-rules.json","production-primers.json","production-products.json","production-profiles.json","production-sc803-products.json","production-sc803-rules.json","production-topcoatings.json"];
+ if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('calc_hours','calc_scenarios','calc_projects','calc_catalog','calculator_sessions','calculator_audit','calculator_members') LIMIT 1").get() || (dataDir!==':memory:' && retiredFiles.some(name=>existsSync(path.join(dataDir,name))))){
   db.exec('PRAGMA secure_delete=ON');
   transaction(()=>{
    db.exec('DROP TABLE IF EXISTS calc_hours; DROP TABLE IF EXISTS calc_scenarios; DROP TABLE IF EXISTS calc_projects; DROP TABLE IF EXISTS calc_catalog; DROP TABLE IF EXISTS calculator_sessions; DROP TABLE IF EXISTS calculator_audit; DROP TABLE IF EXISTS calculator_members;');
    if(dataDir!==':memory:'){
-    for(const name of ["calculator-prices.json","calculator-catalog.br","design.br","production-defaults.json","production-plate-rules.json","production-pricing-rules.json","production-primers.json","production-products.json","production-profiles.json","production-sc803-products.json","production-sc803-rules.json","production-topcoatings.json"])rmSync(path.join(dataDir,name),{force:true});
+    for(const name of retiredFiles)rmSync(path.join(dataDir,name),{force:true});
    }
-   db.prepare('INSERT INTO app_migrations(id,applied_at,result_json) VALUES(?,?,?)').run('retire-calculator-v1',new Date().toISOString(),'{}');
   });
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
  }
