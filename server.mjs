@@ -1,4 +1,8 @@
 import http from 'node:http';
+import {brotliDecompressSync} from 'node:zlib';
+import {createCatalog,catalogSummary,initializeProductionCatalog} from './calculator-catalog.mjs';
+import {createCalculatorProjects} from './calculator-projects.mjs';
+import {createCalculatorAdmin} from './calculator-admin.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID,createHash,scrypt as scryptCallback,scryptSync,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -159,6 +163,7 @@ export function createApp(options={}){
  CREATE TABLE IF NOT EXISTS credentials(user_id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,email TEXT NOT NULL,name TEXT NOT NULL,company_id TEXT NOT NULL,role TEXT NOT NULL,user_id TEXT,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,status TEXT NOT NULL,creator_id TEXT);
  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,csrf TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS calculator_sessions(token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,last_active INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS demo_lead_archives(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,actor_id TEXT NOT NULL,json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS app_migrations(id TEXT PRIMARY KEY,applied_at TEXT NOT NULL,result_json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS company_logos(company_id TEXT PRIMARY KEY,mime TEXT NOT NULL,bytes BLOB NOT NULL,version TEXT NOT NULL);
@@ -259,6 +264,23 @@ export function createApp(options={}){
   }catch(error){db.close();throw error;}
   if(maintenanceResult)console.log('Demo cleanup complete: '+JSON.stringify(maintenanceResult));
  }
+ const pricePath=path.join(dataDir,'calculator-prices.json');
+ const storedPrices=process.env.CALCULATOR_PRICES_JSON || (dataDir!==':memory:'&&existsSync(pricePath)?readFileSync(pricePath,'utf8'):null);
+ const calculatorPrices=storedPrices?JSON.parse(storedPrices):null;
+ const catalogAction=createCatalog(db,{fail,transaction});
+ const plateRulesPath=path.join(dataDir,'production-plate-rules.json');
+ if(!catalogSummary(db).version&&existsSync(plateRulesPath))initializeProductionCatalog(db,JSON.parse(readFileSync(plateRulesPath,'utf8')));
+ if(!catalogSummary(db).version&&process.env.CALCULATOR_CATALOG_PARTS){
+  const count=Number(process.env.CALCULATOR_CATALOG_PARTS);
+  if(!Number.isInteger(count)||count<1||count>128)throw Error('Ongeldig aantal catalogusdelen');
+  const parts=Array.from({length:count},(_,index)=>process.env['CALCULATOR_CATALOG_PART_'+index]);
+  if(parts.some(part=>!part))throw Error('Catalogusdeel ontbreekt');
+  const columns=JSON.parse(brotliDecompressSync(Buffer.from(parts.join(''),'base64')));
+  const entries=Object.entries(columns);
+  initializeProductionCatalog(db,columns.id.map((_,i)=>Object.fromEntries(entries.map(([field,values])=>[field,values[i]]))));
+ }
+ const calculatorProjects=createCalculatorProjects(db,{fail,transaction,prices:calculatorPrices});
+ const calculatorAdmin=createCalculatorAdmin(db,{fail,readState,transaction});
  const limits=new Map();let hashing=0;
  function rate(key,maximum,period=15*60000){const now=Date.now();let hit=limits.get(key);if(!hit||hit.until<now){hit={count:0,until:now+period};limits.set(key,hit);}if(++hit.count>maximum)fail(429,'Te veel pogingen. Probeer het later opnieuw.');if(limits.size>5000)for(const [k,v]of limits)if(v.until<now)limits.delete(k);}
  async function hashWork(fn){if(hashing>=8)fail(429,'Er zijn veel aanmeldpogingen. Probeer het over een moment opnieuw.');hashing++;try{return await fn();}finally{hashing--;}}
@@ -266,7 +288,7 @@ export function createApp(options={}){
  function invitationByToken(raw){const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');return row;}
  function cookieSession(req){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=readState().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
  function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf};}
- function newSession(user,{rememberMe=false}={}){const raw=token(),csrf=token(),now=Date.now(),duration=rememberMe?REMEMBERED_SESSION_AGE:SESSION_AGE;db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);db.prepare('INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at) VALUES(?,?,?,?,?)').run(digest(raw),user.id,csrf,now,now+duration);return{raw,csrf,user,cookieMaxAge:rememberMe?duration/1000:null};}
+ function newSession(user,{rememberMe=false}={}){calculatorAdmin.record(user.id,"Aangemeld");const raw=token(),csrf=token(),now=Date.now(),duration=rememberMe?REMEMBERED_SESSION_AGE:SESSION_AGE;db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);db.prepare('INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at) VALUES(?,?,?,?,?)').run(digest(raw),user.id,csrf,now,now+duration);return{raw,csrf,user,cookieMaxAge:rememberMe?duration/1000:null};}
  function setCookie(res,raw,{maxAge=null,remove=false}={}){const persistence=remove?'; Max-Age=0':maxAge===null?'':`; Max-Age=${maxAge}`;res.setHeader('Set-Cookie',`bouw_session=${raw}; Path=/; HttpOnly; SameSite=Lax${persistence}${secureCookies?'; Secure':''}`);}
  function authorized(req){const session=cookieSession(req);if(!session)fail(401,'Meld je aan om verder te gaan.');return session;}
  function checkOrigin(req){const origin=req.headers.origin;if(!origin){if(req.headers['sec-fetch-site']==='cross-site')fail(403,'Dit verzoek is niet toegestaan.');return;}const expected=canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`,host=req.headers.host?.toLowerCase(),aliasHost=aliasOrigins.get(origin);
@@ -549,7 +571,7 @@ export function createApp(options={}){
   }
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
- const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
+ const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/calculator-work.mjs','calculator-work.mjs'],['/calculator-model.mjs','calculator-model.mjs'],['/app.mjs','app.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
@@ -588,6 +610,28 @@ export function createApp(options={}){
     if(session.user.role!=='hoofdbeheerder'&&session.user.companyId!==companyId)fail(403,'Je kunt alleen het logo van je eigen bedrijf openen.');
     requireCompany(readState(),companyId);const logo=db.prepare('SELECT mime,bytes FROM company_logos WHERE company_id=?').get(companyId);if(!logo)fail(404,'Dit bedrijf heeft nog geen logo.');
     const bytes=Buffer.from(logo.bytes);headers(res,true);res.setHeader('Cache-Control','private, no-store');res.writeHead(200,{'Content-Type':logo.mime,'Content-Length':bytes.length});res.end(req.method==='HEAD'?undefined:bytes);return;
+   }
+   if((req.method==='GET'&&url.pathname==='/api/calculator')||(req.method==='POST'&&['/api/calculator/activity','/api/calculator/members','/api/calculator/project','/api/calculator/catalog'].includes(url.pathname))){
+    const session=authorized(req),user=session.user;
+    if(user.role!=='hoofdbeheerder')fail(403,'Deze pagina is alleen beschikbaar voor de hoofdbeheerder.');
+    const activity=req.method==='POST';
+    if(activity)csrf(req,session);
+    const now=Date.now();
+    const active=db.prepare('SELECT last_active FROM calculator_sessions WHERE token_hash=?').get(session.token_hash);
+    if(active && now-active.last_active>=3600000){
+     db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session.token_hash);
+     fail(401,'Je calculatorsessie is na een uur inactiviteit verlopen. Meld je opnieuw aan.');
+    }
+    if(!active)db.prepare('INSERT INTO calculator_sessions(token_hash,last_active) VALUES(?,?)').run(session.token_hash,now);
+    else if(activity)db.prepare('UPDATE calculator_sessions SET last_active=? WHERE token_hash=?').run(now,session.token_hash);
+    if(url.pathname==='/api/calculator/catalog')return json(res,200,catalogAction(await body(req),user));
+    if(url.pathname==='/api/calculator/project')return json(res,200,calculatorProjects.act(await body(req)));
+    if(url.pathname==='/api/calculator/members'){
+     calculatorAdmin.save(user,await body(req));
+     return json(res,200,{ok:true});
+    }
+    if(!active)calculatorAdmin.record(user.id,'Calculator geopend');
+    return json(res,200,activity?{ok:true}:{...calculatorAdmin.overview(),prices:calculatorPrices,projects:calculatorProjects.list(),catalog:catalogSummary(db)});
    }
    if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();return json(res,200,scoped(s,session.user,url.searchParams.get('companyId')||session.user.companyId));}
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){
