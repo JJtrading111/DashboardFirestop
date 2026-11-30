@@ -466,6 +466,14 @@
 .kanban-company .kanban{min-height:0}
 .kanban-company .kanban-column{min-height:160px}
 
+.callback-card-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.callback-grid-all{grid-template-columns:minmax(0,1fr)}
+.callback-notes{margin:8px 0;padding-top:9px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.callback-notes ul{list-style:none;padding:0;margin:6px 0 0;display:grid;gap:8px}
+.callback-notes li{padding-left:10px;border-left:2px solid var(--line)}
+.callback-notes p,.callback-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.callback-notes .muted{font-size:12px}
+
 /* Controlekamer: isolated from company workspaces and existing modal styles. */
 body.ck-dashboard,body.ck-dashboard .workspace{background:#F4F6FA}
 body.ck-dashboard .sidebar{background:#101F32;overflow-y:auto}

@@ -176,6 +176,60 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('callback planning merges companies by due date and keeps notes, edits and completion in the right workspace',async t=>{
+  const f=await fixture(t),due=offset=>new Date(Date.now()+offset*86400000).toISOString();
+  const add=async(companyId,assigneeId,description,offset)=>(await f.action('callback.add',{leadId:f.beta.id,assigneeId,dueAt:due(offset),description},companyId)).result.callback;
+  const late=await add(f.guard.id,f.jacco.user.id,'Later bij Flameguard',4);
+  const early=await add(f.seal.id,f.jan.user.id,'Eerder bij Flameseal',2);
+  const completed=await add(f.seal.id,f.jan.user.id,'Afgeronde afspraak',3);
+  await f.action('callback.complete',{leadId:f.beta.id,callbackId:completed.id},f.seal.id);
+  await f.action('note.add',{leadId:f.beta.id,text:'Eerste seal-notitie\ntweede regel'},f.seal.id);
+  await f.action('note.add',{leadId:f.beta.id,text:'Tweede seal-notitie'},f.seal.id);
+  await f.page.goto(origin+'/#callbacks');await f.page.reload();
+  const cards=f.page.locator('[data-callback-id]');await cards.first().waitFor();
+  const card=id=>f.page.locator('[data-callback-id="'+id+'"]');
+  assert.equal(await f.page.locator('#company-switch').count(),0);
+  assert.match(await f.page.locator('.panel-head h2').innerText(),/Planning van alle bedrijven/);
+  const order=await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.callbackId));
+  assert.deepEqual(order.slice(1),[early.id,completed.id,late.id]);
+  assert.match(await card(early.id).innerText(),/Flameseal[\s\S]*Eerder bij Flameseal/);
+  assert.deepEqual(await card(early.id).locator('.callback-notes li p').allTextContents(),['Eerste seal-notitie\ntweede regel','Tweede seal-notitie']);
+  assert.match(await card(late.id).locator('.callback-notes').innerText(),/Alles is al geregeld/);
+  assert.equal(await card(early.id).getByText(noteB,{exact:true}).count(),0);
+  assert.equal(await cards.getByRole('button',{name:'Open lead',exact:true}).count(),4);
+  assert.match(await card(completed.id).innerText(),/Afgehandeld/);
+  assert.equal(await card(completed.id).locator('[data-action="complete-callback"]').count(),0);
+  await card(early.id).getByRole('button',{name:'Wijzigen',exact:true}).click();
+  let form=f.page.locator('#callback-form');assert.equal(await form.locator('[name="assigneeId"]').inputValue(),f.jan.user.id);
+  await form.locator('[name="description"]').fill('Aangepast bij Flameseal');
+  await form.getByRole('button',{name:'Afspraak opslaan',exact:true}).click();
+  await card(early.id).getByText('Aangepast bij Flameseal',{exact:true}).waitFor();
+  await card(early.id).getByRole('button',{name:'Afgehandeld',exact:true}).click();
+  await card(early.id).locator('.badge.green').waitFor();
+  let saved=await f.snapshot();assert.equal(saved.workspaces[f.seal.id][f.beta.id].callbacks.find(c=>c.id===early.id).done,true);
+  assert.equal(saved.workspaces[f.guard.id][f.beta.id].callbacks.find(c=>c.id===late.id).done,false);
+  await card(late.id).getByRole('button',{name:'Open lead',exact:true}).click();
+  await f.page.locator('.workbook-badges').getByText('Flameguard',{exact:true}).waitFor();
+  await f.page.locator('.workbook-drawer [data-action="close-drawer"]').click();
+  await f.page.getByRole('button',{name:'Terugbelafspraak',exact:true}).click();
+  form=f.page.locator('#callback-form');
+  assert.equal(await form.locator('[name="companyId"]').inputValue(),'');
+  await form.locator('[name="description"]').fill('Nieuw bij Flameseal');
+  await form.locator('[name="companyId"]').selectOption(f.seal.id);
+  assert.equal(await form.locator('[name="description"]').inputValue(),'Nieuw bij Flameseal');
+  await form.locator('[name="leadId"]').selectOption(f.beta.id);
+  await form.locator('[name="assigneeId"]').selectOption(f.jan.user.id);
+  await form.getByRole('button',{name:'Afspraak opslaan',exact:true}).click();
+  await cards.getByText('Nieuw bij Flameseal',{exact:true}).waitFor();
+  saved=await f.snapshot();assert.ok(saved.workspaces[f.seal.id][f.beta.id].callbacks.some(c=>c.description==='Nieuw bij Flameseal'));
+  assert.deepEqual(f.errors,[]);
+  for(const role of ['bedrijfsbeheerder','verkoper']){
+   const scoped=await fixture(t,{role});await scoped.page.goto(origin+'/#callbacks');
+   await scoped.page.getByRole('heading',{name:'Planning van Flamestop'}).waitFor();
+   assert.equal(await scoped.page.locator('[data-callback-id],.callback-notes').count(),0);
+  }
+ });
+
  await t.test('the countdown and manual refresh share one request schedule and failures are never reported as a successful live update',async t=>{
   const f=await fixture(t),before=f.reads();await f.tick(5000);assert.match(await f.page.locator('[data-ck-seconds]').innerText(),/25/);assert.equal(f.reads(),before);
   await f.tick(25000);await f.page.waitForFunction(()=>document.querySelector('[data-ck-seconds]')?.textContent.trim()==='30');assert.equal(f.reads(),before+1);
