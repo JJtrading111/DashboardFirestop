@@ -119,6 +119,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Sales',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
   const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
   assert.ok((await rail.boundingBox()).width<100);
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Sales');
   assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
@@ -129,10 +130,12 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await f.page.keyboard.press('Escape');await managementPanel.waitFor({state:'hidden'});
   await management.click();await managementPanel.getByRole('button',{name:'Bedrijven & gebruikers'}).click();
   await f.page.waitForURL('**/#team');assert.equal(await managementPanel.isVisible(),false);
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Beheer');
   assert.equal(await f.page.evaluate(()=>document.activeElement?.id),'main');
   assert.equal(await management.evaluate(button=>button.classList.contains('is-current')),true);
   await sales.click();await salesPanel.getByRole('button',{name:'Controlekamer'}).click();
   await f.page.locator('.controlekamer').waitFor();
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Sales');
   assert.equal(await salesPanel.isVisible(),false);assert.deepEqual(f.errors,[]);
  });
 
