@@ -115,26 +115,25 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('Sales and Beheer collapse independently and persist across navigation and reload',async t=>{
-  const f=await fixture(t),sales=f.page.locator('[data-sidebar-section="sales"]'),management=f.page.locator('[data-sidebar-section="management"]');
-  const menu=group=>group.locator('nav');
-  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),true);
-  await sales.locator('summary').press('Enter');
-  assert.equal(await menu(sales).isVisible(),false);assert.equal(await menu(management).isVisible(),true);
-  await management.locator('[data-route="team"]').click();
-  await f.page.waitForURL('**/#team');
-  assert.equal(await menu(sales).isVisible(),false);
-  await management.locator('summary').click();
-  assert.equal(await menu(management).isVisible(),false);
-  await f.page.waitForFunction(()=>{const prefs=JSON.parse(localStorage.getItem('bouwberichten-live-preferences-v1'));return prefs?.sidebarSections?.sales===false&&prefs?.sidebarSections?.management===false;});
-  await f.page.reload();await sales.locator('summary').waitFor();
-  assert.equal(await menu(sales).isVisible(),false);assert.equal(await menu(management).isVisible(),false);
-  await sales.locator('summary').click();
-  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),false);
-  await sales.locator('[data-route="dashboard"]').click();
+ await t.test('the desktop navigation rail opens one panel at a time and closes on selection or Escape',async t=>{
+  const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Sales',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
+  const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
+  assert.ok((await rail.boundingBox()).width<100);
+  assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
+  assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
+  await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
+  assert.equal(await salesPanel.locator('[aria-current="page"]').innerText(),'Controlekamer');
+  const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
+  assert.ok(panelBox.x>=railBox.x+railBox.width&&panelBox.x+panelBox.width<=f.page.viewportSize().width);
+  await management.click();await managementPanel.waitFor({state:'visible'});assert.equal(await salesPanel.isVisible(),false);
+  await f.page.keyboard.press('Escape');await managementPanel.waitFor({state:'hidden'});
+  await management.click();await managementPanel.getByRole('button',{name:'Bedrijven & gebruikers'}).click();
+  await f.page.waitForURL('**/#team');assert.equal(await managementPanel.isVisible(),false);
+  assert.equal(await f.page.evaluate(()=>document.activeElement?.id),'main');
+  assert.equal(await management.evaluate(button=>button.classList.contains('is-current')),true);
+  await sales.click();await salesPanel.getByRole('button',{name:'Controlekamer'}).click();
   await f.page.locator('.controlekamer').waitFor();
-  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),false);
-  assert.deepEqual(f.errors,[]);
+  assert.equal(await salesPanel.isVisible(),false);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
@@ -291,7 +290,17 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   for(const card of await f.page.locator('[data-ck-section]').all()){const box=await card.boundingBox();assert.ok(box&&box.x>=-1&&box.x+box.width<=f.page.viewportSize().width+1,JSON.stringify(box));}
   assert.equal(await f.page.evaluate(()=>[...document.querySelectorAll('.controlekamer,.controlekamer *')].every(node=>{const style=getComputedStyle(node);return style.animationName==='none'&&style.transitionDuration.split(',').every(value=>Number.parseFloat(value)===0);})),true);
   assert.equal(await section(f,'actions').locator('.ck-actions').evaluate(node=>node.scrollHeight<=node.clientHeight+1),true,'Every action remains visible rather than being clipped inside a hidden inner list');
-  if(mobile){const sidebar=await f.page.locator('.sidebar').boundingBox(),main=await f.page.locator('#main').boundingBox();assert.ok(sidebar&&main&&sidebar.x>=0&&sidebar.width>=f.page.viewportSize().width-2&&main.y>=sidebar.y+sidebar.height-1,'Mobile navigation and cards stack vertically');}
+  if(mobile){
+   const menu=f.page.getByRole('button',{name:'Menu openen',exact:true}),sidebar=f.page.locator('.rail-sidebar');
+   assert.equal(await sidebar.isVisible(),false);
+   await menu.click();await sidebar.waitFor({state:'visible'});
+   await sidebar.getByRole('button',{name:'Sales',exact:true}).click();
+   const panel=sidebar.getByRole('navigation',{name:'Sales',exact:true});await panel.waitFor();
+   const box=await panel.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=f.page.viewportSize().width&&box.y>=0&&box.y+box.height<=f.page.viewportSize().height);
+   await f.page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
+   await f.page.getByRole('button',{name:'Menu sluiten',exact:true}).click();
+   await sidebar.waitFor({state:'hidden'});
+  }
   while(await f.page.locator('[data-action="dismiss-callback"]').count())await f.page.locator('[data-action="dismiss-callback"]').first().click();
   await f.page.screenshot({path:fileURLToPath(new URL('../work/controlekamer-'+(mobile?'mobile':'desktop')+'.png',import.meta.url)),fullPage:true});assert.deepEqual(f.errors,[]);
  });

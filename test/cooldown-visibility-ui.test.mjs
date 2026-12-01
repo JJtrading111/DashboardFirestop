@@ -130,13 +130,13 @@ test('foreign cooldown projects disappear from company worklists while personal 
 
  await t.test('the chief can open the seller overview from the management menu and switch the company context without losing global oversight',async t=>{
   const f=await fixture(t,{actor:'owner'}),menu=f.page.locator('.sidebar [data-route="seller-overview"]');
-  assert.equal(await menu.count(),1);await menu.click();await f.page.waitForURL('**/#seller-overview');assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
+  assert.equal(await menu.count(),1);await f.page.getByRole('button',{name:'Beheer',exact:true}).click();await menu.click();await f.page.waitForURL('**/#seller-overview');assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
   assert.ok(await hasLead(f)>0,'The calling company keeps its project in the seller layout');assert.equal(await f.page.locator('.controlekamer').count(),0);
   await f.page.locator('#company-switch').selectOption(f.companyB.id);await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);
   assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false);assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
   await f.page.locator('#company-switch').selectOption('c-noord');await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').first().waitFor({state:'visible'});
   assert.equal((await f.snapshot(f.people.owner)).users.find(user=>user.id===f.people.owner.user.id).role,'hoofdbeheerder');
-  await f.page.locator('.sidebar button[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');assert.deepEqual(f.errors,[]);
+  await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('.sidebar button[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');assert.deepEqual(f.errors,[]);
  });
 
  await t.test('sellers and company managers cannot see or directly open the chief seller-overview route',async t=>{

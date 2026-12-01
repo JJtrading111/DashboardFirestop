@@ -77,7 +77,7 @@ test('global lead deletion is confirmed, preserves reporting and restores the ov
   const after=await f.snapshot();assert.equal(after.leads.some(lead=>lead.id===f.lead.id),false);assert.equal((await f.snapshot(f.second.id)).leads.some(lead=>lead.id===f.lead.id),false);assert.deepEqual(buildCallReport(after),calls);assert.deepEqual(reportRows(after),results);assert.deepEqual(after.workspaces,before.workspaces);assert.equal(f.actions.some(action=>action.type==='workspace.save'),false);
   assert.deepEqual(await f.page.evaluate(()=>({y:scrollY,hash:location.hash,query:document.querySelector('#lead-search').value,source:document.querySelector('[data-field="source"]').value})),f.before);
   const result=await f.importItems('after-delete',[{externalId:f.lead.importExternalId,title:'Gewijzigd project'}]);assert.equal(result.counts.excluded,1);assert.equal((await f.snapshot()).leads.some(lead=>lead.id===f.lead.id),false);
-  await f.page.reload();await f.page.locator('#lead-search').waitFor({state:'visible'});await f.page.locator('[data-route="sources"]').first().click();assert.match(await f.page.locator('#main').innerText(),/1 uitgesloten na verwijderen/);assert.deepEqual(f.errors,[]);
+  await f.page.reload();await f.page.locator('#lead-search').waitFor({state:'visible'});await f.page.getByRole('button',{name:'Beheer',exact:true}).click();await f.page.locator('[data-route="sources"]').first().click();assert.match(await f.page.locator('#main').innerText(),/1 uitgesloten na verwijderen/);assert.deepEqual(f.errors,[]);
  });
  await t.test('failed deletion keeps the reason and draft available for retry',async t=>{
   const f=await fixture(t);await f.page.locator('#note-form textarea').fill('Concept blijft staan.');await openConfirm(f);await f.page.locator('[data-lead-delete-reason]').fill('Geen passend werk');f.rejectNext();await confirm(f).click();await f.page.locator('[data-lead-delete-error]').waitFor({state:'visible'});
@@ -90,7 +90,7 @@ test('global lead deletion is confirmed, preserves reporting and restores the ov
  await t.test('background removal closes another user popup and historical feed links stay unavailable',async t=>{
   const f=await fixture(t,{role:'verkoper'});await f.page.locator('#note-form textarea').fill('Open concept bij collega.');await f.action('lead.delete',{leadId:f.lead.id,confirmed:true});
   await f.page.evaluate(async()=>{for(const timer of window.__leadTimers.filter(timer=>timer.ms===30000))await timer.callback();});await f.page.locator('.workbook-drawer').waitFor({state:'hidden'});assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);
-  await f.page.locator('[data-route="feed"]').first().click();assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);assert.deepEqual(f.errors,[]);
+  await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('[data-route="feed"]').first().click();assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);assert.deepEqual(f.errors,[]);
  });
  for(const mobile of [false,true])await t.test((mobile?'mobile':'desktop')+': footer controls and confirmation fit the viewport',async t=>{
   const f=await fixture(t,{mobile}),buttons=f.page.locator('.workbook-footer>.button');assert.equal(await buttons.count(),2);

@@ -15,7 +15,7 @@ let state=null,session=null,authError='',authBusy=false,authRemember=false,activ
 const initialFragment=new URLSearchParams(location.hash.slice(1));
 if(initialFragment.has('activate')){activationToken=initialFragment.get('activate');initialFragment.delete('activate');history.replaceState(null,'',location.pathname+location.search);}
 let pref;try{pref=JSON.parse(localStorage.getItem(PREF));}catch{}pref||={};
-const ui={route:routes.some(r=>r[0]===location.hash.slice(1))?location.hash.slice(1):'dashboard',userId:null,companyId:pref.companyId||null,query:'',source:'all',priority:'all',status:'all',owner:'all',availability:'all',constructionFrom:'',constructionTo:'',deliveryFrom:'',deliveryTo:'',projectDateSort:null,drawer:null,modal:null,feedFilter:'all',reportCompany:'current',reportSeller:'all',reportSource:'all',reportFrom:'',reportTo:'',dismissed:pref.dismissed||[],sidebarSections:{sales:pref.sidebarSections?.sales!==false,management:pref.sidebarSections?.management!==false},mobile:false};
+const ui={route:routes.some(r=>r[0]===location.hash.slice(1))?location.hash.slice(1):'dashboard',userId:null,companyId:pref.companyId||null,query:'',source:'all',priority:'all',status:'all',owner:'all',availability:'all',constructionFrom:'',constructionTo:'',deliveryFrom:'',deliveryTo:'',projectDateSort:null,drawer:null,modal:null,feedFilter:'all',reportCompany:'current',reportSeller:'all',reportSource:'all',reportFrom:'',reportTo:'',dismissed:pref.dismissed||[],mobile:false};
 let transient=[],lastFocus=null,drawerScroll=0;
 let sourceLogbookVersion=0;
 const emptySourceLogbook=()=>({viewerId:null,entries:[],status:'failed',source:'all',loaded:false,loading:false,error:'',total:0,hasMore:false,workerOnline:true,busyJobId:null});
@@ -47,7 +47,7 @@ const companyName=id=>reportingCompanies().find(c=>c.id===id)?.name||'Onbekend b
 const accountCompanyName=account=>!account.companyId&&account.role==='hoofdbeheerder'?'Alle bedrijven':companyName(account.companyId);
 const companyLogoSource=c=>typeof c?.logoUrl==='string'&&c.logoUrl.startsWith('/api/company-logos/')?c.logoUrl:null;
 function companyLogoMarkup(c){const src=companyLogoSource(c);return src?`<span class="company-logo has-image"><img class="company-logo-image" src="${esc(src)}" alt="Logo van ${esc(c.name)}" loading="lazy"></span>`:`<span class="company-logo" style="background:${esc(c.color||'#dce8ff')}">${esc(c.initials||c.name.slice(0,2))}</span>`;}
-function dashboardBrand(){const c=company(),src=companyLogoSource(c);return `<span class="brand-mark ${src?'has-company-logo':''}">${src?`<img class="dashboard-company-logo" src="${esc(src)}" alt="Logo van ${esc(c.name)}">`:icon('building')}</span><span>${esc(c.name)}<small>Dashboard</small></span>`;}
+function dashboardBrand(){const c=company(),src=companyLogoSource(c);return `<span class="brand-mark ${src?'has-company-logo':''}">${src?`<img class="dashboard-company-logo" src="${esc(src)}" alt="Logo van ${esc(c.name)}">`:icon('building')}</span><span class="sr-only">${esc(c.name)} Dashboard</span>`;}
 function mobileCompanyLogo(){const c=company(),src=companyLogoSource(c);return src?`<img class="mobile-company-logo" src="${esc(src)}" alt="Logo van ${esc(c.name)}">`:'';}
 function companyEditorHTML(c){return modalShell('Bedrijf bewerken',`<form id="company-edit-form"><input type="hidden" name="companyId" value="${esc(c.id)}"><label class="field"><span>Bedrijfsnaam</span><input name="name" required maxlength="120" value="${esc(c.name)}" autocomplete="organization"></label><div class="company-logo-editor"><div class="company-logo-preview" aria-label="Voorbeeld bedrijfslogo"></div><div class="company-logo-controls"><label class="field"><span>Bedrijfslogo</span><input class="logo-file-input" type="file" accept="image/png,image/jpeg,image/webp" data-company-logo aria-describedby="logo-upload-note"></label><p class="logo-upload-note" id="logo-upload-note">PNG, JPG of WebP, maximaal 5 MB. We verkleinen het bestand automatisch.</p>${btn('Logo verwijderen','remove-company-logo','ghost small')}<p class="company-logo-status" aria-live="polite"></p></div></div><p class="muted help-text">Het logo verschijnt linksboven in het dashboard van dit bedrijf, ook wanneer gebruikers opnieuw inloggen.</p>${formButtons('Wijzigingen opslaan')}</form>`);}
 function updateCompanyLogoPreview(){
@@ -76,7 +76,7 @@ async function prepareCompanyLogo(file){
  throw Error('Het logo blijft te groot. Kies een kleinere afbeelding.');
 }
 const statusName=id=>company().columns.find(c=>c.id===id)?.name||'Nieuw';
-function save(){try{localStorage.setItem(PREF,JSON.stringify({companyId:ui.companyId,dismissed:ui.dismissed,sidebarSections:ui.sidebarSections}));}catch{}}
+function save(){try{localStorage.setItem(PREF,JSON.stringify({companyId:ui.companyId,dismissed:ui.dismissed}));}catch{}}
 let mutationQueue=Promise.resolve(),pendingMutations=0,refreshVersion=0,lastSync=null;
 async function api(path,{method='GET',body,publicRequest=false,csrfToken=session?.csrfToken,signal}={}){
  const requestSession=session,requestGeneration=authGeneration;
@@ -100,7 +100,7 @@ async function refreshState(companyId=ui.companyId,{renderPage=true,force=false,
  if(recoveredCompany){ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;ui.adminReturn=null;resetFilters();if(ui.adminCompany===companyId)ui.adminCompany='all';}
  if(closeUnavailableLead())return result;
  if(ui.modal&&['callback','call-outcome','project-photo','select-party-contact','delete-lead'].includes(ui.modal.type)&&ui.modal.id&&!workspaceLeadAvailable(ui.modal.id)){ui.modal=null;render();return result;}
- const editing=ui.modal||ui.drawer||document.activeElement?.matches('input,select,textarea');
+ const editing=ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
  if(recoveredCompany||renderPage&&!(preserveEditing&&editing))render();else{if(ui.route==='deleted-leads')renderDeletedLeadResults();if(preserveEditing&&ui.modal?.type==='source-scraper')renderOverlay();renderToasts();}
  return result;
 }
@@ -542,9 +542,19 @@ function updateDeletedLeadSearch(event){
 function heading(title,subtitle,actions='',eyebrow=company().name){return `<div class="page-heading"><div><div class="eyebrow">${esc(eyebrow)}</div><h1>${title}</h1><p>${subtitle}</p></div><div class="heading-actions">${actions}</div></div>`;}
 function empty(message='Geen leads gevonden.',action=''){return `<div class="empty-state">${icon('layers')}<h3>${message}</h3><p>Pas je filters aan of voeg een nieuwe lead toe.</p>${action}</div>`;}
 function resetFilters(){kanbanLimits.clear();Object.assign(ui,{query:'',source:'all',priority:'all',status:'all',owner:'all',availability:'all',constructionFrom:'',constructionTo:'',deliveryFrom:'',deliveryTo:''});}
-function sidebarSection(key,title,items,navLabel=title,due=0){
- const links=items.map(([id,label,shape])=>`<button class="nav-item ${ui.route===id?'active':''}" data-route="${id}" ${ui.route===id?'aria-current="page"':''}>${icon(shape)}<span>${id==='dashboard'&&isChief()?'Controlekamer':label}</span>${id==='callbacks'&&due?`<span class="nav-count">${due}</span>`:''}</button>`).join('');
- return `<details class="sidebar-section" data-sidebar-section="${key}"${ui.sidebarSections[key]?' open':''}><summary class="nav-label"><span>${title}</span>${icon('chevron')}</summary><nav class="nav-group" aria-label="${navLabel}">${links}</nav></details>`;
+function sidebarSection(key,title,shape,items,due=0){
+ const panelId='nav-panel-'+key,active=items.some(([id])=>ui.route===id);
+ const links=items.map(([id,label,linkIcon])=>`<button type="button" class="nav-item ${ui.route===id?'active':''}" data-route="${id}" ${ui.route===id?'aria-current="page"':''}>${icon(linkIcon)}<span>${id==='dashboard'&&isChief()?'Controlekamer':label}</span>${id==='callbacks'&&due?`<span class="nav-count">${due}</span>`:''}</button>`).join('');
+ return `<div class="rail-section"><button type="button" class="rail-trigger${active?' is-current':''}" data-nav-section="${key}" popovertarget="${panelId}">${icon(shape)}<span>${title}</span></button><nav class="nav-group nav-panel" id="${panelId}" popover="auto" aria-label="${title}"><h2>${title}</h2>${links}</nav></div>`;
+}
+function setMobileMenu(open){
+ const sidebar=$('.rail-sidebar'),toggle=$('.menu-toggle');if(!sidebar||!toggle)return;
+ ui.mobile=open;sidebar.classList.toggle('open',open);toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Menu sluiten':'Menu openen');
+ if(open)(sidebar.querySelector('.rail-trigger.is-current')||sidebar.querySelector('.rail-trigger'))?.focus({preventScroll:true});
+ else{
+  sidebar.querySelector('.nav-panel:popover-open')?.hidePopover();
+  toggle.focus({preventScroll:true});
+ }
 }
 function render(){
  if(loggingOut)return;
@@ -553,7 +563,7 @@ function render(){
  if(!isChief())ui.companyId=currentUser().companyId;if(!state.companies.some(c=>c.id===ui.companyId))ui.companyId=state.companies[0]?.id||null;
  const page=routes.find(r=>r[0]===ui.route)||routes[0],due=(isAllCallbacks()?allOpenCompanyCallbacks():callbacks()).filter(c=>Date.parse(c.dueAt)<=Date.now()).length;
  const allKanban=isAllKanban(),globalWorkspace=allKanban||isAllCallbacks(),allCompanies=isAdminOverview()||globalWorkspace;
- $('#app').innerHTML=`<div class="app-shell"><aside class="sidebar ${ui.mobile?'open':''}"><a href="#dashboard" class="brand" data-route="dashboard">${dashboardBrand()}</a>${sidebarSection('sales','Sales',routes.slice(0,7),'Hoofdnavigatie',due)}${sidebarSection('management','Beheer',routes.slice(7).filter(([id])=>!['seller-overview','logbook','all-companies','deleted-leads'].includes(id)||isChief()))}<div class="sidebar-footer"><button class="profile-button" data-action="account"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span><span><strong>${esc(currentUser().name)}</strong><small>${esc(currentUser().role)}</small></span>${icon('settings')}</button></div></aside><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-label="Menu openen">${icon('menu')}</button>${mobileCompanyLogo()}<div class="breadcrumbs"><span>Werkplek</span>${icon('chevron')}<strong>${isControlekamer()?'Controlekamer':isAdminOverview()?'Alle bedrijven':esc(page[1])}</strong></div><div class="top-actions"><span class="badge green hide-mobile">${allCompanies?'Hoofdbeheer · Alle bedrijven':'Gedeelde werkplek'}</span>${!globalWorkspace&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="Logo van ${esc(company().name)}">`:''}${globalWorkspace?'':`<label class="sr-only" for="company-switch">${isAdminOverview()?'Open een bedrijfswerkplek':'Actief bedrijf'}</label><select id="company-switch" class="company-switch" data-field="company" ${!isChief()?'disabled':''}>${isAdminOverview()?'<option value="" selected>Open een bedrijf…</option>':''}${state.companies.filter(c=>isChief()||c.id===ui.companyId).map(c=>`<option value="${c.id}" ${!isAdminOverview()&&c.id===ui.companyId?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen">${icon('bell')}${due?'<span class="notification-dot"></span>':''}</button></div></header><main id="main" class="main${ui.route==='calls'||ui.route==='leads'||allKanban?' main-full-width':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}<footer class="page-footer"><span>Bouwberichten Dashboard</span><span>Gedeeld opgeslagen · ${allCompanies?'Alle bedrijven':esc(company().name)} · tijdzone Amsterdam</span></footer></main></div></div>`;
+ $('#app').innerHTML=`<div class="app-shell"><div class="rail-backdrop" data-action="menu" aria-hidden="true"></div><aside id="dashboard-sidebar" aria-label="Dashboardmenu" class="sidebar rail-sidebar ${ui.mobile?'open':''}"><a href="#dashboard" class="brand" data-route="dashboard">${dashboardBrand()}</a>${sidebarSection('sales','Sales','activity',routes.slice(0,7),due)}${sidebarSection('management','Beheer','settings',routes.slice(7).filter(([id])=>!['seller-overview','logbook','all-companies','deleted-leads'].includes(id)||isChief()))}<div class="sidebar-footer"><button type="button" class="profile-button" data-action="account" aria-label="Account van ${esc(currentUser().name)}, ${esc(currentUser().role)}" title="${esc(currentUser().name)} · ${esc(currentUser().role)}"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span></button></div></aside><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-controls="dashboard-sidebar" aria-expanded="${String(ui.mobile)}" aria-label="${ui.mobile?'Menu sluiten':'Menu openen'}">${icon('menu')}</button>${mobileCompanyLogo()}<div class="breadcrumbs"><span>Werkplek</span>${icon('chevron')}<strong>${isControlekamer()?'Controlekamer':isAdminOverview()?'Alle bedrijven':esc(page[1])}</strong></div><div class="top-actions"><span class="badge green hide-mobile">${allCompanies?'Hoofdbeheer · Alle bedrijven':'Gedeelde werkplek'}</span>${!globalWorkspace&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="Logo van ${esc(company().name)}">`:''}${globalWorkspace?'':`<label class="sr-only" for="company-switch">${isAdminOverview()?'Open een bedrijfswerkplek':'Actief bedrijf'}</label><select id="company-switch" class="company-switch" data-field="company" ${!isChief()?'disabled':''}>${isAdminOverview()?'<option value="" selected>Open een bedrijf…</option>':''}${state.companies.filter(c=>isChief()||c.id===ui.companyId).map(c=>`<option value="${c.id}" ${!isAdminOverview()&&c.id===ui.companyId?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`}<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen">${icon('bell')}${due?'<span class="notification-dot"></span>':''}</button></div></header><main id="main" class="main${ui.route==='calls'||ui.route==='leads'||allKanban?' main-full-width':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}<footer class="page-footer"><span>Bouwberichten Dashboard</span><span>Gedeeld opgeslagen · ${allCompanies?'Alle bedrijven':esc(company().name)} · tijdzone Amsterdam</span></footer></main></div></div>`;
  renderOverlay();renderToasts();save();mountControlekamerView();
  if(ui.route==='logbook'&&isChief()&&!sourceLogbook.loaded&&!sourceLogbook.loading)void refreshSourceLogbook();
 }
@@ -1163,7 +1173,7 @@ document.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action],[data-route]');if(!target||target.disabled||loggingOut)return;
  const a=target.dataset.action,id=target.dataset.id;if(target.matches('.kanban-card')&&Date.now()<suppressCardClickUntil){e.preventDefault();return;}
  if((leadDraft?.saving||leadDraft?.contactSelectionSaving)&&(target.closest('.workbook-drawer')||a==='open-lead'||a==='close-drawer'||target.dataset.route)){e.preventDefault();return;}
- if(target.dataset.route){e.preventDefault();if(!state)return;if(['leads','calls','kanban'].includes(target.dataset.route))resetFilters();navTo(target.dataset.route);return;}
+ if(target.dataset.route){e.preventDefault();if(!state)return;const fromMenu=!!target.closest('.nav-panel');if(['leads','calls','kanban'].includes(target.dataset.route))resetFilters();navTo(target.dataset.route);if(fromMenu)$('#main')?.focus({preventScroll:true});return;}
  e.preventDefault();
  try{
   if(a==='show-login'){activationToken=null;activation=null;activationInvalid=false;authError='';await initialize();return;}
@@ -1187,7 +1197,7 @@ document.addEventListener('click',async e=>{
    case'admin-reset-filters':Object.assign(ui,{adminCompany:'all',adminPeriod:'7d',adminType:'notes-status',adminActivityLimit:30,adminAttentionLimit:6});render();break;
    case'admin-more-activity':ui.adminActivityLimit=Math.min(500,ui.adminActivityLimit+30);render();break;
    case'admin-more-attention':ui.adminAttentionLimit=Math.min(500,ui.adminAttentionLimit+6);render();break;
-   case'menu':ui.mobile=!ui.mobile;$('.sidebar')?.classList.toggle('open',ui.mobile);break;
+   case'menu':setMobileMenu(!ui.mobile);break;
    case'open-lead':if((isAllKanban()||isAllCallbacks())&&target.dataset.companyId)await openAdminLead(target.dataset.companyId,id,target);else openLeadDrawer(id,target);break;
     case'kanban-more':showMoreKanbanCards(target);break;
    case'close-drawer':closeLeadDrawer();break;
@@ -1318,11 +1328,6 @@ document.addEventListener('compositionend',updateLeadSearch);
 document.addEventListener('compositionend',updateDeletedLeadSearch);
 document.addEventListener('toggle',event=>{
  const target=event.target;if(!state||!target.isConnected)return;
- const section=target.dataset?.sidebarSection;
- if(section==='sales'||section==='management'){
-  if(ui.sidebarSections[section]!==target.open){ui.sidebarSections[section]=target.open;save();}
-  return;
- }
  if(isAdminOverview()&&target.matches?.('.admin-company-details'))ui.adminCompanyDetails=target.open;
  if(isControlekamer()&&target.matches?.('details[data-ck-section="actions"]'))controlekamerState.actionsExpanded=target.open;
 },true);
@@ -1386,7 +1391,7 @@ document.addEventListener('drop',async e=>{
  catch(error){if(state){render();toast(error.message,'amber');}}
 });
 document.addEventListener('dragend',()=>{suppressCardClickUntil=Date.now()+250;dragged=null;document.querySelectorAll('[data-drag-over]').forEach(e=>delete e.dataset.dragOver);});
-document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
+document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile&&!$('.nav-panel:popover-open'))setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
 window.addEventListener('hashchange',()=>{if(loggingOut)return;const r=location.hash.slice(1);if(routes.some(x=>x[0]===r)&&r!==ui.route){adminNavigationVersion++;ui.route=r;ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;render();}});
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
@@ -1400,4 +1405,4 @@ function exportReport(){const cid=isChief()?(ui.reportCompany==='current'?compan
 initialize();
 setInterval(refreshScraperModal,10000);
 setInterval(tickControlekamer,1000);
-setInterval(async()=>{if(loggingOut||adminNavigationBusy||!session?.authenticated||pendingMutations||document.hidden||isControlekamer())return;try{const editing=!!(ui.modal||ui.drawer||document.activeElement?.matches('input,select,textarea'));await refreshState(ui.companyId,{renderPage:!editing,preserveEditing:true});if(ui.route==='logbook'&&isChief()&&!sourceLogbook.loading&&!sourceLogbook.busyJobId)await refreshSourceLogbook({quiet:true});}catch(error){if(state)toast(error.message,'amber');}},30000);
+setInterval(async()=>{if(loggingOut||adminNavigationBusy||!session?.authenticated||pendingMutations||document.hidden||isControlekamer())return;try{const editing=!!(ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea'));await refreshState(ui.companyId,{renderPage:!editing,preserveEditing:true});if(ui.route==='logbook'&&isChief()&&!sourceLogbook.loading&&!sourceLogbook.busyJobId)await refreshSourceLogbook({quiet:true});}catch(error){if(state)toast(error.message,'amber');}},30000);
