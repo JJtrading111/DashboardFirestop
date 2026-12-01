@@ -115,6 +115,28 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('Sales and Beheer collapse independently and persist across navigation and reload',async t=>{
+  const f=await fixture(t),sales=f.page.locator('[data-sidebar-section="sales"]'),management=f.page.locator('[data-sidebar-section="management"]');
+  const menu=group=>group.locator('nav');
+  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),true);
+  await sales.locator('summary').press('Enter');
+  assert.equal(await menu(sales).isVisible(),false);assert.equal(await menu(management).isVisible(),true);
+  await management.locator('[data-route="team"]').click();
+  await f.page.waitForURL('**/#team');
+  assert.equal(await menu(sales).isVisible(),false);
+  await management.locator('summary').click();
+  assert.equal(await menu(management).isVisible(),false);
+  await f.page.waitForFunction(()=>{const prefs=JSON.parse(localStorage.getItem('bouwberichten-live-preferences-v1'));return prefs?.sidebarSections?.sales===false&&prefs?.sidebarSections?.management===false;});
+  await f.page.reload();await sales.locator('summary').waitFor();
+  assert.equal(await menu(sales).isVisible(),false);assert.equal(await menu(management).isVisible(),false);
+  await sales.locator('summary').click();
+  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),false);
+  await sales.locator('[data-route="dashboard"]').click();
+  await f.page.locator('.controlekamer').waitFor();
+  assert.equal(await menu(sales).isVisible(),true);assert.equal(await menu(management).isVisible(),false);
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
   const f=await fixture(t),card=section(f,'actions'),heading=card.locator('summary'),rows=card.locator('.ck-actions');
   const count=await card.locator('.ck-action').count();assert.ok(count>0);

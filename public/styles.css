@@ -474,6 +474,15 @@
 .callback-notes p,.callback-description{white-space:pre-wrap;overflow-wrap:anywhere}
 .callback-notes .muted{font-size:12px}
 
+.sidebar-section{min-width:0}
+.sidebar-section:not([open]){margin-bottom:10px}
+.sidebar-section>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding-top:5px;border-radius:6px;cursor:pointer;list-style:none}
+.sidebar-section>summary::-webkit-details-marker{display:none}
+.sidebar-section>summary:hover{background:#ffffff0b}
+.sidebar-section>summary:focus-visible{outline:2px solid #9bbdf8;outline-offset:-2px}
+.sidebar-section>summary svg{width:14px;height:14px;flex:0 0 14px}
+.sidebar-section[open]>summary svg{transform:rotate(90deg)}
+
 /* Controlekamer: isolated from company workspaces and existing modal styles. */
 body.ck-dashboard,body.ck-dashboard .workspace{background:#F4F6FA}
 body.ck-dashboard .sidebar{background:#101F32;overflow-y:auto}
