@@ -124,11 +124,11 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
   const calculator=rail.getByRole('button',{name:'Calculator',exact:true});await calculator.click();
   await f.page.waitForURL('**/#calculator');
-  await f.page.locator('iframe[title="FireStop Calculator"]').waitFor({state:'visible'});
+  await f.page.locator('iframe[title="Calculator"]').waitFor({state:'visible'});
   assert.equal(await rail.locator('#nav-panel-calculator').count(),0);
   assert.equal(await calculator.getAttribute('aria-current'),'page');
   await rail.locator('.brand').click();await f.page.waitForURL('**/#dashboard');
-  await f.page.locator('iframe[title="FireStop Calculator"]').waitFor({state:'hidden'});
+  await f.page.locator('iframe[title="Calculator"]').waitFor({state:'hidden'});
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
   assert.equal(await salesPanel.locator('[aria-current="page"]').innerText(),'Controlekamer');
   const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
