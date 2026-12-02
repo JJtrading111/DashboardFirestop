@@ -143,6 +143,23 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await salesPanel.isVisible(),false);assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('the original administrator can hide menu sections for a colleague',async t=>{
+  const f=await fixture(t);await f.page.goto(origin+'/#team');
+  const access=f.page.locator('[data-action="edit-access"][data-id="'+f.jacco.user.id+'"]');
+  await access.click();const form=f.page.locator('#user-access-form');
+  assert.equal(await form.getByRole('checkbox',{name:'Leads, opvolging en rapportages'}).isChecked(),true);
+  await form.getByRole('checkbox',{name:'Leads, opvolging en rapportages'}).uncheck();
+  await form.getByRole('button',{name:'Toegang opslaan'}).click();await form.waitFor({state:'detached'});
+  assert.equal((await f.snapshot()).users.find(user=>user.id===f.jacco.user.id).sectionAccess.leads,false);
+  const seller=await fixture(t,{role:'verkoper'});
+  await seller.action('user.access',{userId:seller.current.user.id,sections:{leads:false}});
+  await seller.page.goto(origin+'/#leads');await seller.page.reload();
+  await seller.page.getByRole('heading',{name:'Geen toegang'}).waitFor();
+  assert.equal(await seller.page.locator('[data-nav-section="sales"]').count(),0);
+  assert.equal(await seller.page.locator('.lead-title').count(),0);
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
   const f=await fixture(t),card=section(f,'actions'),heading=card.locator('summary'),rows=card.locator('.ck-actions');
   const count=await card.locator('.ck-action').count();assert.ok(count>0);

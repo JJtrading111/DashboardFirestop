@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {mkdirSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany} from './public/model.mjs';
+import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner} from './public/model.mjs';
 import {normalizeBouwberichtenFilterUrl} from './public/bouwberichten-filters.mjs';
 import {createScraperBroker} from './scraper/broker.mjs';
 import {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './public/selected-contact.mjs';
@@ -23,6 +23,23 @@ const text=(v,label,max=200,min=1)=>{if(typeof v!=='string'||v.trim().length<min
 const emailValue=v=>{const email=text(v,'E-mailadres',254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail(400,'Vul een geldig e-mailadres in.');return email;};
 const tokenValue=v=>{if(typeof v!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(v))fail(400,'Deze uitnodigingslink is ongeldig.');return v;};
 const publicUser=u=>({id:u.id,name:u.name,email:u.email,companyId:u.companyId,role:u.role,status:u.status});
+const accountForViewer=(user,viewer)=>({
+ ...publicUser(user),
+ ...(!hasSectionAccess(viewer,'people')&&user.id!==viewer.id?{email:''}:{}),
+ ...(user.sectionAccess&&(user.id===viewer.id||isAccessOwner(viewer))?{sectionAccess:user.sectionAccess}:{})
+});
+function scopedAccessState(state,actor){
+ const leads=hasSectionAccess(actor,'leads'),sources=hasSectionAccess(actor,'sources'),people=hasSectionAccess(actor,'people'),settings=hasSectionAccess(actor,'settings');
+ if(leads&&sources&&people&&settings)return state;
+ return {
+  ...state,
+  ...(!leads?{leads:[],archivedLeads:[],reportLeads:[],archivedCompanies:[],workspaces:{},callLog:[]}:{}),
+  feed:leads?state.feed.filter(item=>item.leadId||(sources&&people&&settings)):[],
+  ...(!sources?{sources:leads?state.sources.map(({id,name,kind,provider,deleted})=>({id,name,kind,provider,deleted})):[]}:{}),
+  ...(!people?{invitations:[]}:{}),
+  ...(!settings?{settings:leads?{cooldownHours:state.settings.cooldownHours}:{} }:{})
+ };
+}
 const isLeadSource=source=>!!source&&!source.deleted&&source.id!=='outlook'&&(!source.kind||source.kind==='lead');
 const sourceProvider=source=>['generic','bouwberichten'].includes(source?.provider)?source.provider:source?.id==='bouw'?'bouwberichten':'generic';
 const canonicalJson=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
@@ -275,7 +292,7 @@ export function createApp(options={}){
  function rate(key,maximum,period=15*60000){const now=Date.now();let hit=limits.get(key);if(!hit||hit.until<now){hit={count:0,until:now+period};limits.set(key,hit);}if(++hit.count>maximum)fail(429,'Te veel pogingen. Probeer het later opnieuw.');if(limits.size>5000)for(const [k,v]of limits)if(v.until<now)limits.delete(k);}
  async function hashWork(fn){if(hashing>=8)fail(429,'Er zijn veel aanmeldpogingen. Probeer het over een moment opnieuw.');hashing++;try{return await fn();}finally{hashing--;}}
  function invitationPublic(row,s){return{id:row.id,name:row.name,email:row.email,companyId:row.company_id||null,companyName:row.company_id?[...s.companies,...(s.archivedCompanies||[])].find(c=>c.id===row.company_id)?.name||'Bedrijf':'Alle bedrijven',role:row.role,createdAt:iso(row.created_at),expiresAt:iso(row.expires_at),status:row.status==='pending'&&row.expires_at<=Date.now()?'expired':row.status,creatorId:row.creator_id};}
- function invitationByToken(raw){const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');return row;}
+ function invitationByToken(raw){const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');const creator=readState().users.find(user=>user.id===row.creator_id);if(creator&&hasAccessRestrictions(creator))fail(410,'Vraag het beheeraccount om een nieuwe uitnodigingslink.');return row;}
  function cookieSession(req){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=readState().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
  function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf};}
  function newSession(user,{rememberMe=false}={}){const raw=token(),csrf=token(),now=Date.now(),duration=rememberMe?REMEMBERED_SESSION_AGE:SESSION_AGE;db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);db.prepare('INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at) VALUES(?,?,?,?,?)').run(digest(raw),user.id,csrf,now,now+duration);return{raw,csrf,user,cookieMaxAge:rememberMe?duration/1000:null};}
@@ -288,9 +305,9 @@ export function createApp(options={}){
  function csrf(req,session){checkOrigin(req);const value=req.headers['x-csrf-token'],actual=typeof value==='string'?Buffer.from(value):Buffer.alloc(0),expected=Buffer.from(session.csrf);if(actual.length!==expected.length||!timingSafeEqual(actual,expected))fail(403,'Je sessie is gewijzigd. Vernieuw de pagina en probeer opnieuw.');}
  function scoped(s,actor,cid){
   const chief=actor.role==='hoofdbeheerder';if(!chief&&cid!==actor.companyId)fail(403,'Je kunt alleen je eigen bedrijf openen.');if(chief&&!cid)cid=actor.companyId||s.companies[0]?.id||null;if(!s.companies.some(c=>c.id===cid)&&!(chief&&!cid&&!s.companies.length))fail(404,'Dit bedrijf bestaat niet.');
-  const invitations=db.prepare('SELECT * FROM invitations ORDER BY created_at DESC').all().filter(i=>chief||i.company_id===actor.companyId).map(i=>invitationPublic(i,s));
-  if(chief)return{state:{...s,sources:s.sources.map(source=>({...source,...(sourceProvider(source)==='bouwberichten'?{scraper:scraperBroker.sourceSummary(source.id)}:{})})),users:s.users.map(publicUser),invitations},userId:actor.id,companyId:cid};
-  const own=s.users.filter(u=>u.companyId===actor.companyId).map(publicUser);
+  const invitations=hasSectionAccess(actor,'people')?db.prepare('SELECT * FROM invitations ORDER BY created_at DESC').all().filter(i=>chief||i.company_id===actor.companyId).map(i=>invitationPublic(i,s)):[];
+  if(chief)return{state:scopedAccessState({...s,sources:s.sources.map(source=>({...source,...(hasSectionAccess(actor,'sources')&&sourceProvider(source)==='bouwberichten'?{scraper:scraperBroker.sourceSummary(source.id)}:{})})),users:s.users.map(user=>accountForViewer(user,actor)),invitations},actor),userId:actor.id,companyId:cid};
+  const own=s.users.filter(u=>u.companyId===actor.companyId).map(u=>accountForViewer(u,actor));
   const referenced=new Set();for(const w of Object.values(s.workspaces[actor.companyId]||{})){if(w.ownerId)referenced.add(w.ownerId);}
   // Transferred owners remain as anonymous historical labels; never expose their new company or email.
   for(const historicId of referenced)if(!own.some(u=>u.id===historicId)){const original=s.users.find(u=>u.id===historicId);own.push({id:historicId,name:original?.name||'Voormalige medewerker',email:'',companyId:null,role:'verkoper',status:'historisch'});}
@@ -307,7 +324,7 @@ export function createApp(options={}){
   for(const call of s.callLog)if(hiddenIds.has(call.leadId)&&call.companyId===cid)scopedCalls.push({...callSummary(call),companyId:cid,leadId:call.leadId});
   // Hidden projects retain only their own company's numerical reporting context.
   // The underlying shared lead and full follow-up remain intact for expiry.
-  return{state:{...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},userId:actor.id,companyId:cid};
+  return{state:scopedAccessState({...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},actor),userId:actor.id,companyId:cid};
  }
  function requireCompany(s,cid){const c=s.companies.find(c=>c.id===cid);if(!c)fail(404,'Dit bedrijf bestaat niet.');return c;}
  function accountCompany(s,role,value){
@@ -318,6 +335,15 @@ export function createApp(options={}){
  function requireVisibleLead(s,lid,actor,cid=actor.companyId){const lead=requireLead(s,lid);if(actor.role!=='hoofdbeheerder'&&!isLeadVisibleToCompany(s,lid,cid,actor.id))fail(404,'Deze lead is momenteel niet beschikbaar.');return lead;}
  function requireMember(s,uid,cid){const u=s.users.find(u=>u.id===uid&&u.companyId===cid&&u.status==='actief');if(!u)fail(400,'Kies een actieve gebruiker van dit bedrijf.');return u;}
  function requireChief(actor){if(actor.role!=='hoofdbeheerder')fail(403,'Alleen de hoofdbeheerder kan dit wijzigen.');}
+ function requireSection(actor,section){if(!hasSectionAccess(actor,section))fail(403,'Je hebt geen toegang tot dit onderdeel.');}
+ function requireAccountEditor(actor){if(hasAccessRestrictions(actor))fail(403,'Met aangepaste toegang kun je geen rollen of uitnodigingen beheren.');}
+ function requireActionAccess(actor,type){
+  if(/^(?:lead\.|workspace\.|note\.|call\.|callback\.|columns\.|demo\.)/.test(type)||type==='company.delete')requireSection(actor,'leads');
+  if(type.startsWith('source.'))requireSection(actor,'sources');
+  if(/^(?:company\.|user\.|invitation\.)/.test(type))requireSection(actor,'people');
+  if(type.startsWith('settings.'))requireSection(actor,'settings');
+  if(type==='user.update'||type.startsWith('invitation.'))requireAccountEditor(actor);
+ }
  function requireManager(actor,cid){if(actor.role==='verkoper'||actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je hebt geen beheerrechten voor dit bedrijf.');}
  function sourceConnection(p){let url='';if(p.url!==undefined&&p.url!==''){try{const parsed=new URL(text(p.url,'Bron-URL',500));if(!['https:','http:'].includes(parsed.protocol)||parsed.username||parsed.password||parsed.search||parsed.hash)throw Error();url=parsed.href;}catch{fail(400,'Gebruik een http(s)-URL zonder inloggegevens, tokens of queryparameters.');}}const username=p.username===undefined?'':text(p.username,'Gebruikersnaam',160,0);return{url,username};}
  function sourceName(s,value,excludedId=null){const name=text(value,'Bronnaam',120);if(s.sources.some(source=>!source.deleted&&source.id!==excludedId&&source.name.toLowerCase()===name.toLowerCase()))fail(409,'Deze bronnaam bestaat al.');return name;}
@@ -412,7 +438,7 @@ export function createApp(options={}){
   const raw=token(),now=Date.now(),iid=id('invite');db.prepare('INSERT INTO invitations(id,token_hash,email,name,company_id,role,user_id,created_at,expires_at,status,creator_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(iid,digest(raw),email,name,cid??'',role,null,now,now+INVITE_AGE,'pending',actor.id);const invitation=invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(iid),s);addFeed(s,actor,cid,`Uitnodiging voorbereid voor ${name}`);return{invitation,token:raw};
  }
  function action(actor,type,cid,p,requestOrigin){return transaction(()=>{
-  const s=readState(),fresh=s.users.find(u=>u.id===actor.id&&u.status==='actief');if(!fresh)fail(401,'Meld je opnieuw aan.');actor=fresh;const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.update$|source\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
+  const s=readState(),fresh=s.users.find(u=>u.id===actor.id&&u.status==='actief');if(!fresh)fail(401,'Meld je opnieuw aan.');actor=fresh;requireActionAccess(actor,type);const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.|source\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
   if(actor.role!=='hoofdbeheerder'&&/^(?:workspace\.|note\.add$|call\.record$|callback\.)/.test(type))requireVisibleLead(s,p.leadId,actor,cid);
   switch(type){
    case'lead.delete':{
@@ -544,7 +570,17 @@ export function createApp(options={}){
     }
     addFeed(s,actor,targetId,`Bedrijfsgegevens bijgewerkt: ${target.name}`);result={company:target};break;
    }
-   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(adminPassword&&target.id==='u-admin'&&p.role!=='hoofdbeheerder')fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
+   case'user.access':{
+    if(!isAccessOwner(actor))fail(403,'Alleen het oorspronkelijke beheeraccount kan toegang aanpassen.');
+    const target=s.users.find(user=>user.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');
+    if(isAccessOwner(target))fail(403,'Het oorspronkelijke beheeraccount behoudt toegang.');
+    if(!p.sections||typeof p.sections!=='object'||Array.isArray(p.sections))fail(400,'Kies geldige onderdelen.');
+    const entries=Object.entries(p.sections);
+    if(entries.some(([key,allowed])=>typeof allowed!=='boolean'||!accessAreas.some(area=>area.key===key)))fail(400,'Kies geldige onderdelen.');
+    target.sectionAccess={...target.sectionAccess,...Object.fromEntries(entries)};
+    break;
+   }
+   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
    case'source.create':{requireChief(actor);const name=sourceName(s,p.name),connection=sourceConnection(p),definition=sourceDefinition(p),source={id:id('source'),name,kind:'lead',...connection,...definition,enabled:false,importConfigured:false,importEnabled:false,lastImportAt:null,lastImportCounts:null,lastImportError:null};s.sources.push(source);addFeed(s,actor,null,`Bron toegevoegd: ${source.name}`);result={source};break;}
    case'source.update':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');if(source.id==='outlook')fail(400,'Deze bron kan niet worden aangepast.');const name=p.name===undefined?source.name:sourceName(s,p.name,source.id),connection=sourceConnection(p),definition=sourceDefinition(p,source);if(definition.filterUrl!==source.filterUrl||definition.provider!==source.provider)scraperBroker.invalidate(source.id,{disconnect:definition.provider!=='bouwberichten'});Object.assign(source,{name,...connection,...definition,enabled:source.importEnabled&&!!source.lastImportAt});addFeed(s,actor,null,`Bron bijgewerkt: ${source.name}`);result={source};break;}
    case'source.delete':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');scraperBroker.invalidate(source.id,{disconnect:true});db.prepare('DELETE FROM source_import_credentials WHERE source_id=?').run(source.id);Object.assign(source,{deleted:true,url:'',username:'',filterUrl:'',filterParameters:[],filterSummary:'',enabled:false,importConfigured:false,importEnabled:false});addFeed(s,actor,null,`Bron verwijderd: ${source.name}`);result={source};break;}
@@ -554,7 +590,7 @@ export function createApp(options={}){
    case'source.scraper.configure':case'source.scraper.test':case'source.scraper.run':case'source.scraper.schedule':case'source.scraper.disconnect':case'source.scraper.retry':{requireChief(actor);const source=managedImportSource(s,p.id);result=scraperBroker.manage(type,p,source.id);if(type==='source.scraper.configure')Object.assign(source,{importConfigured:true,importEnabled:true,enabled:!!source.lastImportAt});if(type!=='source.scraper.retry'||!result.alreadyQueued)addFeed(s,actor,null,type==='source.scraper.retry'?`Ophaalpoging opnieuw ingepland voor ${source.name}`:`Automatisch ophalen ingesteld voor ${source.name}`);break;}
    case'settings.update':{requireChief(actor);if(!Number.isInteger(p.cooldownHours)||p.cooldownHours<0||p.cooldownHours>8760)fail(400,'Gebruik een geheel aantal uren tussen 0 en 8760.');if(p.cooldownUnit!==undefined&&!['hours','days'].includes(p.cooldownUnit))fail(400,'Kies uren of dagen voor de belwachttijd.');const unit=p.cooldownUnit??s.settings.cooldownUnit;s.settings.cooldownHours=p.cooldownHours;s.settings.cooldownUnit=unit;addFeed(s,actor,cid,`Globale belwachttijd ingesteld op ${unit==='days'?Number(p.cooldownHours/24)+' dagen':p.cooldownHours+' uur'}`);break;}
    case'invitation.create':{result=invite(s,actor,p);break;}
-   case'invitation.rotate':{const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(p.invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(row.company_id)requireCompany(s,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');if(row.status==='accepted')fail(409,'Deze uitnodiging is al gebruikt.');if(s.users.some(u=>u.email.toLowerCase()===row.email&&u.status==='actief'))fail(409,'Dit account is al actief.');const raw=token();db.prepare("UPDATE invitations SET token_hash=?,status='pending',created_at=?,expires_at=? WHERE id=?").run(digest(raw),Date.now(),Date.now()+INVITE_AGE,row.id);result={invitation:invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(row.id),s),token:raw};break;}
+   case'invitation.rotate':{const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(p.invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(row.company_id)requireCompany(s,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');if(row.status==='accepted')fail(409,'Deze uitnodiging is al gebruikt.');if(s.users.some(u=>u.email.toLowerCase()===row.email&&u.status==='actief'))fail(409,'Dit account is al actief.');const raw=token();db.prepare("UPDATE invitations SET token_hash=?,status='pending',created_at=?,expires_at=?,creator_id=? WHERE id=?").run(digest(raw),Date.now(),Date.now()+INVITE_AGE,actor.id,row.id);result={invitation:invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(row.id),s),token:raw};break;}
    case'invitation.revoke':{const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(p.invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');if(row.status==='accepted')fail(409,'Dit account is al geactiveerd.');db.prepare("UPDATE invitations SET status='revoked' WHERE id=?").run(row.id);break;}
    case'invitation.delete':{requireManager(actor,cid);const invitationId=text(p.invitationId,'Uitnodiging',100),row=db.prepare('SELECT * FROM invitations WHERE id=?').get(invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');db.prepare('DELETE FROM invitations WHERE id=?').run(row.id);addFeed(s,actor,row.company_id||null,`Uitnodigingslink verwijderd voor ${row.name}`);break;}
    default:fail(400,'Onbekende actie.');
@@ -588,7 +624,7 @@ export function createApp(options={}){
    if(req.method==='GET'&&url.pathname==='/api/session'){const session=cookieSession(req);return json(res,200,session?sessionBody(session):{authenticated:false});}
    const leadImageRoute=/^\/api\/lead-images\/(lead-[0-9a-f-]{36})$/.exec(url.pathname);
    if(leadImageRoute&&['GET','HEAD'].includes(req.method)){
-    const session=authorized(req);requireVisibleLead(readState(),leadImageRoute[1],session.user);const image=db.prepare('SELECT mime,bytes,version FROM lead_images WHERE lead_id=?').get(leadImageRoute[1]);
+    const session=authorized(req);requireSection(session.user,'leads');requireVisibleLead(readState(),leadImageRoute[1],session.user);const image=db.prepare('SELECT mime,bytes,version FROM lead_images WHERE lead_id=?').get(leadImageRoute[1]);
     if(!image||url.searchParams.get('v')!==image.version)fail(404,'Deze projectimpressie bestaat niet.');
     const bytes=Buffer.from(image.bytes);
     res.writeHead(200,{'Content-Type':image.mime,'Content-Length':bytes.length,'Cache-Control':'private, no-store'});
@@ -603,7 +639,7 @@ export function createApp(options={}){
    }
    if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();return json(res,200,scoped(s,session.user,url.searchParams.get('companyId')||session.user.companyId));}
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){
-    const session=authorized(req);requireChief(session.user);rate(`source-logbook:${session.user.id}`,120,60000);
+    const session=authorized(req);requireChief(session.user);requireSection(session.user,'sources');rate(`source-logbook:${session.user.id}`,120,60000);
     return json(res,200,scraperBroker.logbook({status:url.searchParams.get('status')||'all',sourceId:url.searchParams.get('sourceId')||'',limit:Number(url.searchParams.get('limit')||20),offset:Number(url.searchParams.get('offset')||0)}));
    }
    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');checkOrigin(req);

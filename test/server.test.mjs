@@ -87,6 +87,35 @@ function assertNoSecrets(state) {
   assert.doesNotMatch(serialized, /"(?:passwordHash|password_hash|tokenHash|token_hash|csrfToken|sessionHash|session_hash|salt)"\s*:/i);
 }
 
+test('only the original administrator can change section access and restrictions apply to live data and actions',async t=>{
+  const env=await fixture();t.after(()=>env.close());
+  const owner=env.client(),chief=env.client(),editor=env.client();
+  accepted(await owner.activate(env.bootstrapToken,'Original administrator'));
+  const add=async(client,role,email)=>{const invite=accepted(await owner.action('invitation.create','c-noord',{role,companyId:'c-noord',name:email,email}));accepted(await client.activate(invite.result.token));};
+  await add(chief,'hoofdbeheerder','limited-chief@example.test');
+  await add(editor,'hoofdbeheerder','other-chief@example.test');
+  const current=accepted(await chief.state()).state,lead=current.leads[0];
+  assert.ok(lead);
+  assert.equal((await editor.action('user.access','c-noord',{userId:chief.user.id,sections:{leads:false}})).status,403);
+  assert.equal((await owner.action('user.access','c-noord',{userId:owner.user.id,sections:{leads:false}})).status,403);
+  assert.equal((await owner.action('user.access','c-noord',{userId:chief.user.id,sections:{unknown:false}})).status,400);
+  const blocks={leads:false,sources:false,people:false,settings:false,calculator:false};
+  accepted(await owner.action('user.access','c-noord',{userId:chief.user.id,sections:blocks}));
+  const restricted=accepted(await chief.state()).state;
+  assert.deepEqual(restricted.users.find(u=>u.id===chief.user.id).sectionAccess,blocks);
+  for(const field of ['leads','archivedLeads','reportLeads','callLog','feed','sources','invitations'])assert.deepEqual(restricted[field],[],field);
+  assert.deepEqual(restricted.workspaces,{});assert.deepEqual(restricted.settings,{});
+  assert.equal(restricted.users.find(u=>u.id===owner.user.id).email,'');
+  assert.equal((await chief.request('/api/source-logbook')).status,403);
+  for(const [type,payload] of [['note.add',{leadId:lead.id,text:'Denied'}],['source.import.rotate',{id:'bouw'}],['settings.update',{cooldownHours:12}],['user.update',{userId:editor.user.id,role:'hoofdbeheerder',companyId:'c-noord'}],['user.access',{userId:chief.user.id,sections:{leads:true}}]])assert.equal((await chief.action(type,'c-noord',payload)).status,403,type);
+  accepted(await owner.action('user.access','c-noord',{userId:chief.user.id,sections:{leads:true,people:true}}));
+  const amended=accepted(await chief.state()).state;
+  assert.ok(amended.leads.some(item=>item.id===lead.id));
+  assert.equal(amended.sources.some(source=>source.url||source.filterUrl||source.scraper),false);
+  assert.equal((await chief.action('invitation.create','c-noord',{role:'hoofdbeheerder',companyId:'c-noord',name:'Denied',email:'denied@example.test'})).status,403);
+  assert.ok(accepted(await owner.state()).state.leads.some(item=>item.id===lead.id));
+});
+
 function databaseSnapshot(dataDir) {
   const db = new DatabaseSync(path.join(dataDir, 'dashboard.sqlite'));
   try {
@@ -393,7 +422,7 @@ test('a head administrator without a company can open all workspaces and manage 
   assert.equal(accepted(await head.state('c-delta')).state.workspaces['c-delta']['l-01'].notes.at(-1).text,'Opvolging voor Delta');
 });
 
-test('changing your own role keeps a head administrator and immediately invalidates the old session', async t => {
+test('the original administrator keeps access and a colleague role change immediately invalidates the old session', async t => {
   const env = await fixture();
   t.after(() => env.close());
   const first = env.client(), second = env.client();
@@ -402,13 +431,16 @@ test('changing your own role keeps a head administrator and immediately invalida
   denied(await first.action('user.update', 'c-noord', {userId: firstId, companyId: 'c-noord', role: 'verkoper'}));
   const invite = accepted(await first.action('invitation.create', 'c-noord', {name: 'Tweede hoofdbeheerder', email: 'second-head@example.test', companyId: 'c-noord', role: 'hoofdbeheerder'})).result;
   accepted(await second.activate(invite.token, 'Tweede hoofdbeheerder'));
-  const changed = accepted(await first.action('user.update', 'c-noord', {userId: firstId, companyId: 'c-noord', role: 'verkoper'}));
-  assert.equal(changed.state.users.find(u => u.id === firstId).role, 'verkoper');
-  assert.equal((await first.state()).status, 401);
-  accepted(await first.login());
-  assert.equal(first.user.role, 'verkoper');
-  assert.equal((await first.action('settings.update', 'c-noord', {cooldownHours: 0})).status, 403);
-  accepted(await second.action('settings.update', 'c-noord', {cooldownHours: 24}));
+  denied(await first.action('user.update','c-noord',{userId:firstId,companyId:'c-noord',role:'verkoper'}));
+  denied(await second.action('user.update','c-noord',{userId:firstId,companyId:'c-noord',role:'verkoper'}));
+  const secondId=second.user.id;
+  const changed=accepted(await second.action('user.update','c-noord',{userId:secondId,companyId:'c-noord',role:'verkoper'}));
+  assert.equal(changed.state.users.find(u=>u.id===secondId).role,'verkoper');
+  assert.equal((await second.state()).status,401);
+  accepted(await second.login('second-head@example.test'));
+  assert.equal(second.user.role,'verkoper');
+  assert.equal((await second.action('settings.update','c-noord',{cooldownHours:0})).status,403);
+  accepted(await first.action('settings.update','c-noord',{cooldownHours:24}));
 });
 
 test('a configured administrator password enables direct login without a bootstrap link', async t => {

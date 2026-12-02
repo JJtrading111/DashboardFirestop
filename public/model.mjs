@@ -2,6 +2,43 @@ export {buildAdminOverview,buildControlekamer,renderControlekamer,enhanceControl
 export {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './selected-contact.mjs';
 export {buildCallReport} from './call-report.mjs';
 
+export const navigationSections=[
+ {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
+ {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings']]},
+ {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,items:[]}
+];
+export const accessAreas=[
+ {key:'leads',title:'Leads, opvolging en rapportages',description:'Projecten, notities, terugbelafspraken, Kanban en overzichten.',enabled:true},
+ {key:'sources',title:'Bronnen en logboek',description:'Bronkoppelingen, importbeheer en het logboek.',enabled:true},
+ {key:'people',title:'Bedrijven en gebruikers',description:'Bedrijfsbeheer, gebruikersgegevens en uitnodigingen.',enabled:true},
+ {key:'settings',title:'Instellingen',description:'De pagina voor dashboardinstellingen.',enabled:true},
+ ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:false}))
+];
+
+const routeAccess={
+ 'seller-overview':'leads','all-companies':'leads','deleted-leads':'leads',
+ sources:'sources',logbook:'sources',team:'people',settings:'settings'
+};
+export function accessAreaForRoute(route){
+ const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
+ return routeAccess[route]||(section?.access??section?.key);
+}
+export const isAccessOwner=user=>user?.id==='u-admin'&&user.role==='hoofdbeheerder';
+export function defaultSectionAccess(user,key){
+ const area=accessAreas.find(area=>area.key===key);
+ return !!area&&(area.enabled||user?.role==='hoofdbeheerder');
+}
+export function hasSectionAccess(user,key){
+ const area=accessAreas.find(area=>area.key===key);
+ if(!user||!area)return false;
+ if(isAccessOwner(user))return true;
+ if(area.chiefOnly&&user.role!=='hoofdbeheerder')return false;
+ const override=user.sectionAccess?.[key];
+ return typeof override==='boolean'?override:defaultSectionAccess(user,key);
+}
+export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!hasSectionAccess(user,area.key));
+
+
 const HOUR = 3600000;
 const roles = ['hoofdbeheerder', 'bedrijfsbeheerder', 'verkoper'];
 const uid = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
