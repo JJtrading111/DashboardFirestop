@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import * as model from '../public/model.mjs';
 
 const appSource=await readFile(new URL('../public/app.mjs',import.meta.url),'utf8');
 const filterUrl='https://portal.bouwberichten.nl/projecten#projects%5Bfilters%5D%5BconstructionPhase%5D%5B%5D=Gegund';
@@ -45,8 +46,8 @@ function modalFixture(){
  modal.children.set('[data-scraper-time]',time);modal.children.set('#scraper-daily-time',time);modal.children.set('[data-action=save-source-scraper-time]',saveTime);
  for(const action of ['test-source-scraper','run-source-scraper','disconnect-source-scraper'])modal.children.set('[data-action='+action+']',node(action));
  root.children.set('.modal',modal);root.children.set('.detail-body',null);root.children.set('#source-scraper-form',form);
- const document={hidden:false,activeElement:password,body:node('document-body'),addEventListener(type,listener){listeners[type]=listener;},querySelector(selector){if(selector==='#app')return app;if(selector==='#overlay-root')return root;if(selector==='.modal')return root.children.get('.modal');if(selector==='#source-scraper-form')return form;return modal.querySelector(selector);}};
- const context=vm.createContext({URL,URLSearchParams,Date,Intl,document,window:{addEventListener(){}},location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},localStorage:{getItem:()=>null,setItem(){}},setInterval:(fn,ms)=>{intervals.set(ms,fn);return ms;},requestAnimationFrame:fn=>fn(),fetch:async()=>new Promise(resolve=>requests.push(resolve)),recordToast:(text,tone)=>messages.push({text,tone})});
+ const document={hidden:false,activeElement:password,body:node('document-body'),addEventListener(type,listener){listeners[type]=listener;},querySelector(selector){if(selector==='#app')return app;if(selector==='#overlay-root')return root;if(selector==='.modal')return root.children.get('.modal');if(selector==='#source-scraper-form')return form;if(['.nav-panel:popover-open','[data-calculator-slot]'].includes(selector))return null;return modal.querySelector(selector);}};
+ const context=vm.createContext({...model,URL,URLSearchParams,Date,Intl,document,window:{addEventListener(){}},location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},localStorage:{getItem:()=>null,setItem(){}},setInterval:(fn,ms)=>{intervals.set(ms,fn);return ms;},requestAnimationFrame:fn=>fn(),fetch:async()=>new Promise(resolve=>requests.push(resolve)),recordToast:(text,tone)=>messages.push({text,tone})});
  assert.equal([...appSource.matchAll(/^initialize\(\);\r?$/gm)].length,1);
  const source=appSource.replace(/^import .* from '\.\/model\.mjs';\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');
  new vm.Script(source,{filename:'public/app.mjs'}).runInContext(context);

@@ -6,6 +6,7 @@ import {Readable} from 'node:stream';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {createApp} from '../server.mjs';
+import {navigationSections,accessAreaForRoute} from '../public/model.mjs';
 
 let chromium;
 try{({chromium}=await import('../scraper/node_modules/playwright/index.mjs'));}catch{}
@@ -149,18 +150,22 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  await t.test('the original administrator can hide menu sections for a colleague',async t=>{
   const f=await fixture(t);await f.page.goto(origin+'/#team');
   const access=f.page.locator('[data-action="edit-access"][data-id="'+f.jacco.user.id+'"]');
-  await access.click();const form=f.page.locator('#user-access-form');
-  assert.equal(await form.getByRole('checkbox',{name:'Leads, opvolging en rapportages'}).isChecked(),true);
-  await form.getByRole('checkbox',{name:'Leads, opvolging en rapportages'}).uncheck();
-  await form.getByRole('button',{name:'Toegang opslaan'}).click();await form.waitFor({state:'detached'});
-  assert.equal((await f.snapshot()).users.find(user=>user.id===f.jacco.user.id).sectionAccess.leads,false);
+  await access.click();await f.page.waitForURL('**/#settings');const form=f.page.locator('#navigation-access-form');
+  assert.equal(await form.locator('[data-menu-user]').inputValue(),f.jacco.user.id);
+  assert.equal(await form.locator('[data-menu-permission][name="dashboard"]').isChecked(),true);
+  const leadRoutes=navigationSections.flatMap(group=>group.items.map(([route])=>route)).filter(route=>accessAreaForRoute(route)==='leads');
+  for(const route of leadRoutes)await form.locator('[data-menu-permission][name="'+route+'"]').uncheck();
+  await form.getByRole('button',{name:'Toegang opslaan'}).click();await f.page.waitForFunction(()=>document.querySelector('#navigation-access-form [type="submit"]')?.disabled===false);
+  const saved=(await f.snapshot()).users.find(user=>user.id===f.jacco.user.id);
+  for(const route of leadRoutes)assert.equal(saved.menuAccess[route],false,route);
+  assert.equal(saved.role,'verkoper');assert.equal(saved.companyId,f.guard.id);
   const seller=await fixture(t,{role:'verkoper'});
   await seller.action('user.access',{userId:seller.current.user.id,sections:{leads:false}});
   await seller.page.goto(origin+'/#leads');await seller.page.reload();
   await seller.page.getByRole('heading',{name:'Geen toegang'}).waitFor();
   assert.equal(await seller.page.locator('[data-nav-section="sales"]').count(),0);
   assert.equal(await seller.page.locator('.lead-title').count(),0);
-  assert.deepEqual(f.errors,[]);
+  assert.deepEqual(f.errors,[]);assert.deepEqual(seller.errors,[]);
  });
 
  await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
@@ -176,6 +181,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await selectCompany(f,f.guard.id);assert.equal(await rows.isVisible(),false);
   await heading.press('Enter');assert.equal(await rows.isVisible(),true);assert.deepEqual(f.errors,[]);
  });
+
  await t.test('action buttons open the actual logbook, call report, lead planning and filtered company Kanban',async t=>{
   const f=await fixture(t);await section(f,'actions').locator('[data-kind="logbook"]').first().click();await f.page.waitForURL('**/#logbook');await back(f);
   const report=section(f,'actions').locator('[data-kind="report"]').first(),companyId=await report.getAttribute('data-company-id'),userId=await report.getAttribute('data-user-id');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('.call-report-page').count(),1);

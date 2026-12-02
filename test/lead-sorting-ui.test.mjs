@@ -56,8 +56,8 @@ test('lead table arrows keep their selected ordering through repeat clicks, typi
   }
   await page.locator('#sort-scheduleStart-asc').click();assert.deepEqual(await titles(page),['Project 2','Project 10','Project 30']);
   await page.locator('#sort-scheduleStart-desc').click();assert.deepEqual(await titles(page),['Project 10','Project 2','Project 30']);
-  await page.setViewportSize({width:1100,height:1000});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),1100,'the table scrolls inside the page rather than widening the whole document');
+  await page.setViewportSize({width:900,height:1000});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),900,'the table scrolls inside the page rather than widening the whole document');
   await page.locator('#sort-followup-asc').scrollIntoViewIfNeeded();
   const position=await page.evaluate(()=>{const table=document.querySelector('[data-lead-search-results] .table-wrap');return{left:table.scrollLeft,x:scrollX,y:scrollY};});
   assert.ok(position.left>0,'the final sortable column can be reached in a horizontally scrolled table');

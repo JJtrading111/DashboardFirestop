@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {mkdirSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner} from './public/model.mjs';
+import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner,navigationSections,orderedNavigation,hasRouteAccess,isNavigationAdmin} from './public/model.mjs';
 import {normalizeBouwberichtenFilterUrl} from './public/bouwberichten-filters.mjs';
 import {createScraperBroker} from './scraper/broker.mjs';
 import {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './public/selected-contact.mjs';
@@ -26,7 +26,8 @@ const publicUser=u=>({id:u.id,name:u.name,email:u.email,companyId:u.companyId,ro
 const accountForViewer=(user,viewer)=>({
  ...publicUser(user),
  ...(!hasSectionAccess(viewer,'people')&&user.id!==viewer.id?{email:''}:{}),
- ...(user.sectionAccess&&(user.id===viewer.id||isAccessOwner(viewer))?{sectionAccess:user.sectionAccess}:{})
+ ...(user.sectionAccess&&(user.id===viewer.id||isNavigationAdmin(viewer))?{sectionAccess:user.sectionAccess}:{}),
+ ...(user.menuAccess&&(user.id===viewer.id||isNavigationAdmin(viewer))?{menuAccess:user.menuAccess}:{})
 });
 function scopedAccessState(state,actor){
  const leads=hasSectionAccess(actor,'leads'),sources=hasSectionAccess(actor,'sources'),people=hasSectionAccess(actor,'people'),settings=hasSectionAccess(actor,'settings');
@@ -37,7 +38,7 @@ function scopedAccessState(state,actor){
   feed:leads?state.feed.filter(item=>item.leadId||(sources&&people&&settings)):[],
   ...(!sources?{sources:leads?state.sources.map(({id,name,kind,provider,deleted})=>({id,name,kind,provider,deleted})):[]}:{}),
   ...(!people?{invitations:[]}:{}),
-  ...(!settings?{settings:leads?{cooldownHours:state.settings.cooldownHours}:{} }:{})
+  ...(!settings?{settings:{...(leads?{cooldownHours:state.settings.cooldownHours}:{}),...(state.settings.navigationOrder?{navigationOrder:state.settings.navigationOrder}:{})}}:{})
  };
 }
 const isLeadSource=source=>!!source&&!source.deleted&&source.id!=='outlook'&&(!source.kind||source.kind==='lead');
@@ -319,12 +320,17 @@ export function createApp(options={}){
   const ownHistoricIds=new Set(s.callLog.filter(call=>call.companyId===cid).map(call=>call.leadId));
   const reportLeads=s.leads.filter(lead=>hiddenIds.has(lead.id)&&(ownWorkspace[lead.id]||ownHistoricIds.has(lead.id))).map(metadata);
   const {archivedCompanies,archivedLeads,reportLeads:storedReportLeads,...ownState}=s;
-  const reportArchive=(archivedLeads||[]).filter(lead=>ownWorkspace[lead.id]).map(metadata);
-  const scopedCalls=[...latest.values()].filter(call=>!hiddenIds.has(call.leadId)).map(c=>c.companyId===actor.companyId?c:{id:c.id,leadId:c.leadId,companyId:c.companyId,at:c.at,userId:null});
-  for(const call of s.callLog)if(hiddenIds.has(call.leadId)&&call.companyId===cid)scopedCalls.push({...callSummary(call),companyId:cid,leadId:call.leadId});
+  const archivedIds=new Set((archivedLeads||[]).map(lead=>lead.id));
+  const reportArchive=(archivedLeads||[]).filter(lead=>ownWorkspace[lead.id]).map(lead=>hasRouteAccess(actor,'deleted-leads')?{
+   ...metadata(lead),title:lead.title,organization:lead.organization,city:lead.city,importExternalId:lead.importExternalId,
+   ...(lead.projectDetails?.projectNumber?{projectDetails:{projectNumber:lead.projectDetails.projectNumber}}:{}),
+   deletedAt:lead.deletedAt,deletedById:lead.deletedById,deletedByName:lead.deletedByName,deletionReason:lead.deletionReason
+  }:metadata(lead));
+  const scopedCalls=s.callLog.filter(call=>call.companyId===cid).map(call=>hiddenIds.has(call.leadId)?{...callSummary(call),companyId:cid,leadId:call.leadId}:call);
+  for(const call of latest.values())if(call.companyId!==cid&&visibleIds.has(call.leadId))scopedCalls.push({id:call.id,leadId:call.leadId,companyId:call.companyId,at:call.at,userId:null});
   // Hidden projects retain only their own company's numerical reporting context.
   // The underlying shared lead and full follow-up remain intact for expiry.
-  return{state:scopedAccessState({...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},actor),userId:actor.id,companyId:cid};
+  return{state:scopedAccessState({...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)&&(!archivedIds.has(f.leadId)||ownWorkspace[f.leadId])),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},actor),userId:actor.id,companyId:cid};
  }
  function requireCompany(s,cid){const c=s.companies.find(c=>c.id===cid);if(!c)fail(404,'Dit bedrijf bestaat niet.');return c;}
  function accountCompany(s,role,value){
@@ -336,6 +342,21 @@ export function createApp(options={}){
  function requireMember(s,uid,cid){const u=s.users.find(u=>u.id===uid&&u.companyId===cid&&u.status==='actief');if(!u)fail(400,'Kies een actieve gebruiker van dit bedrijf.');return u;}
  function requireChief(actor){if(actor.role!=='hoofdbeheerder')fail(403,'Alleen de hoofdbeheerder kan dit wijzigen.');}
  function requireSection(actor,section){if(!hasSectionAccess(actor,section))fail(403,'Je hebt geen toegang tot dit onderdeel.');}
+ function requireNavigationAdmin(actor){if(!isNavigationAdmin(actor))fail(403,'Alleen een hoofdbeheerder met volledige toegang kan het menu instellen.');}
+ function navigationOrder(value){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['sections','items'].includes(key)))fail(400,'Kies een geldige menuvolgorde.');
+  const validIds=(ids,known)=>Array.isArray(ids)&&ids.every(id=>typeof id==='string'&&known.includes(id))&&new Set(ids).size===ids.length;
+  if(value.sections!==undefined&&!validIds(value.sections,navigationSections.map(section=>section.key)))fail(400,'Gebruik elke bekende menusectie maximaal één keer.');
+  if(value.items!==undefined){
+   if(!value.items||typeof value.items!=='object'||Array.isArray(value.items))fail(400,'Kies geldige menuonderdelen.');
+   for(const [key,items]of Object.entries(value.items)){
+    const section=navigationSections.find(section=>section.key===key);
+    if(!section||!validIds(items,section.items.map(([route])=>route)))fail(400,'Gebruik alleen bekende menuonderdelen binnen hun eigen sectie.');
+   }
+  }
+  const sections=orderedNavigation({navigationOrder:value});
+  return{sections:sections.map(section=>section.key),items:Object.fromEntries(sections.map(section=>[section.key,section.items.map(([route])=>route)]))};
+ }
  function requireAccountEditor(actor){if(hasAccessRestrictions(actor))fail(403,'Met aangepaste toegang kun je geen rollen of uitnodigingen beheren.');}
  function requireActionAccess(actor,type){
   if(/^(?:lead\.|workspace\.|note\.|call\.|callback\.|columns\.|demo\.)/.test(type)||type==='company.delete')requireSection(actor,'leads');
@@ -438,7 +459,7 @@ export function createApp(options={}){
   const raw=token(),now=Date.now(),iid=id('invite');db.prepare('INSERT INTO invitations(id,token_hash,email,name,company_id,role,user_id,created_at,expires_at,status,creator_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(iid,digest(raw),email,name,cid??'',role,null,now,now+INVITE_AGE,'pending',actor.id);const invitation=invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(iid),s);addFeed(s,actor,cid,`Uitnodiging voorbereid voor ${name}`);return{invitation,token:raw};
  }
  function action(actor,type,cid,p,requestOrigin){return transaction(()=>{
-  const s=readState(),fresh=s.users.find(u=>u.id===actor.id&&u.status==='actief');if(!fresh)fail(401,'Meld je opnieuw aan.');actor=fresh;requireActionAccess(actor,type);const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.|source\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
+  const s=readState(),fresh=s.users.find(u=>u.id===actor.id&&u.status==='actief');if(!fresh)fail(401,'Meld je opnieuw aan.');actor=fresh;requireActionAccess(actor,type);const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.|source\.|navigation\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
   if(actor.role!=='hoofdbeheerder'&&/^(?:workspace\.|note\.add$|call\.record$|callback\.)/.test(type))requireVisibleLead(s,p.leadId,actor,cid);
   switch(type){
    case'lead.delete':{
@@ -570,6 +591,20 @@ export function createApp(options={}){
     }
     addFeed(s,actor,targetId,`Bedrijfsgegevens bijgewerkt: ${target.name}`);result={company:target};break;
    }
+   case'navigation.update':{
+    requireNavigationAdmin(actor);const order=navigationOrder(p.order);
+    s.settings.navigationOrder=order;addFeed(s,actor,null,'Menuvolgorde bijgewerkt.');result={navigationOrder:order};break;
+   }
+   case'user.menu-access':{
+    requireNavigationAdmin(actor);
+    const target=s.users.find(user=>user.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');
+    if(isAccessOwner(target))fail(403,'Het oorspronkelijke beheeraccount behoudt toegang.');
+    if(!p.permissions||typeof p.permissions!=='object'||Array.isArray(p.permissions))fail(400,'Kies geldige menuonderdelen.');
+    const known=navigationSections.flatMap(section=>section.items.map(([route])=>route)),entries=Object.entries(p.permissions);
+    if(entries.some(([route,allowed])=>typeof allowed!=='boolean'||!known.includes(route)))fail(400,'Kies geldige menuonderdelen.');
+    target.menuAccess={...target.menuAccess,...Object.fromEntries(entries)};
+    addFeed(s,actor,target.companyId||null,`Menutoegang bijgewerkt voor ${target.name}.`);result={userId:target.id,permissions:{...target.menuAccess}};break;
+   }
    case'user.access':{
     if(!isAccessOwner(actor))fail(403,'Alleen het oorspronkelijke beheeraccount kan toegang aanpassen.');
     const target=s.users.find(user=>user.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');
@@ -639,7 +674,7 @@ export function createApp(options={}){
    }
    if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();return json(res,200,scoped(s,session.user,url.searchParams.get('companyId')||session.user.companyId));}
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){
-    const session=authorized(req);requireChief(session.user);requireSection(session.user,'sources');rate(`source-logbook:${session.user.id}`,120,60000);
+    const session=authorized(req);if(!hasRouteAccess(session.user,'logbook'))fail(403,'Je hebt geen toegang tot dit onderdeel.');rate(`source-logbook:${session.user.id}`,120,60000);
     return json(res,200,scraperBroker.logbook({status:url.searchParams.get('status')||'all',sourceId:url.searchParams.get('sourceId')||'',limit:Number(url.searchParams.get('limit')||20),offset:Number(url.searchParams.get('offset')||0)}));
    }
    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');checkOrigin(req);

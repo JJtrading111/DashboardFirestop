@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
+import {Readable} from 'node:stream';
+import {createApp} from '../server.mjs';
+import {navigationSections} from '../public/model.mjs';
+
+let chromium;
+try{({chromium}=await import('../scraper/node_modules/playwright/index.mjs'));}catch{}
+const executablePath=process.env.PRESENTATION_TEST_BROWSER_PATH||['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',chromium?.executablePath()].find(value=>value&&existsSync(value));
+const origin='https://navigation-settings.example.test',email='navigation-owner@example.test',password='Navigation-browser-password-2026!';
+const routeIds=navigationSections.flatMap(section=>section.items.map(([route])=>route));
+const permissions=(allowed=true)=>Object.fromEntries(routeIds.map(route=>[route,allowed]));
+
+test('menu order and per-user section visibility work through the real browser and API',{skip:!chromium||!executablePath?'Install scraper dependencies and Chromium for menu browser checks':false},async t=>{
+ const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
+ async function fixture(t,{role='hoofdbeheerder',mobile=false}={}){
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Menu hoofdbeheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:''});t.after(()=>app.close());
+  let queue=Promise.resolve();
+  function dispatch(path,{method='GET',headers={},body,bytes}={}){
+   const task=queue.then(async()=>{
+    const req=Object.assign(Readable.from(bytes?[bytes]:body?[Buffer.from(JSON.stringify(body))]:[]),{url:path,method,socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,'content-type':'application/json',...headers}});
+    const res={headers:{},setHeader(name,value){this.headers[name.toLowerCase()]=String(value);},writeHead(status,headers={}){this.status=status;this.headersSent=true;for(const[name,value]of Object.entries(headers))this.setHeader(name,value);},end(value){this.bytes=value===undefined?Buffer.alloc(0):Buffer.from(value);}};
+    await app.handler(req,res);return{status:res.status,headers:res.headers,bytes:res.bytes,json:()=>JSON.parse(res.bytes.toString())};
+   });queue=task.catch(()=>{});return task;
+  }
+  const ok=response=>{assert.equal(response.status,200,response.bytes.toString());return response.json();};
+  const login=await dispatch('/api/auth/login',{method:'POST',body:{email,password}}),logged=ok(login);
+  const owner={user:logged.user,cookie:login.headers['set-cookie'].split(';')[0]};owner.headers={cookie:owner.cookie,'x-csrf-token':logged.csrfToken};
+  const requestAction=(type,payload={},companyId='c-noord',actor=owner)=>dispatch('/api/action',{method:'POST',headers:actor.headers,body:{type,companyId,payload}});
+  const action=async(...args)=>ok(await requestAction(...args));
+  const snapshot=async(actor=owner)=>ok(await dispatch('/api/state',{headers:actor.headers})).state;
+  const otherCompany=(await action('company.create',{name:'Verborgen Bedrijf Zuid'})).result.company;
+  async function member(name,address,companyId,memberRole='verkoper'){
+   const invitation=(await action('invitation.create',{name,email:address,companyId,role:memberRole})).result;
+   const response=await dispatch('/api/auth/activate',{method:'POST',body:{token:invitation.token,name,password}}),activated=ok(response);
+   const actor={user:activated.user,cookie:response.headers['set-cookie'].split(';')[0]};actor.headers={cookie:actor.cookie,'x-csrf-token':activated.csrfToken};return actor;
+  }
+  const seller=await member('Verkoper Noord','menu-seller@example.test','c-noord'),colleague=await member('Collega Noord','menu-colleague@example.test','c-noord'),manager=await member('Beheerder Noord','menu-manager@example.test','c-noord','bedrijfsbeheerder'),foreign=await member('Vertrouwelijke Zuid medewerker','menu-foreign@example.test',otherCompany.id);
+  const current=role==='hoofdbeheerder'?owner:role==='bedrijfsbeheerder'?manager:seller;
+  const lead=(await action('lead.create',{title:'Zichtbare opvolglead',organization:'Centrale aannemer',city:'Utrecht',source:'bouw',contact:'Contact Voorbeeld',phone:'030-2222222',email:'contact@example.test',description:'Uitsluitend synthetische testgegevens.'})).result.lead;
+  const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},reducedMotion:'reduce'});t.after(()=>context.close());
+  await context.addCookies([{name:'bouw_session',value:current.cookie.slice('bouw_session='.length),url:origin+'/',httpOnly:true,sameSite:'Lax'}]);
+  await context.addInitScript(()=>{window.__navigationTimers=[];window.setInterval=(callback,ms,...args)=>{window.__navigationTimers.push({callback:()=>callback(...args),ms});return window.__navigationTimers.length;};});
+  const page=await context.newPage(),errors=[],requests=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/*',async intercepted=>{const request=intercepted.request(),url=new URL(request.url());if(url.origin!==origin)return intercepted.abort();requests.push({path:url.pathname,method:request.method(),body:request.postData()});const response=await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes:request.postDataBuffer()});await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});});
+  const navigate=async route=>{await page.goto(origin+'/#'+route);await page.locator(route==='calculator'?'[data-calculator-slot]':'#main h1').waitFor({state:'visible'});};
+  const tick=()=>page.evaluate(async()=>{for(const timer of window.__navigationTimers.filter(timer=>timer.ms===30000))await timer.callback();});
+  await navigate('settings');
+  return{page,context,current,owner,seller,colleague,manager,foreign,otherCompany,lead,errors,requests,action,requestAction,dispatch,snapshot,navigate,tick};
+ }
+ const sections=page=>page.locator('#dashboard-sidebar [data-nav-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navSection));
+ const draftSections=page=>page.locator('#navigation-order-form [data-nav-order-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navOrderSection));
+ const draftItems=(page,key)=>page.locator('#navigation-order-form [data-nav-order-section="'+key+'"] [data-nav-order-item]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navOrderItem));
+ async function editPermissions(f,userId,values){
+  await f.page.locator('#navigation-access-form [data-menu-user]').selectOption(userId);
+  for(const [route,value]of Object.entries(values))await f.page.locator('#navigation-access-form [data-menu-permission][name="'+route+'"]').setChecked(value);
+  await f.page.locator('#navigation-access-form [type="submit"]').click();
+  await f.page.waitForFunction(()=>!document.querySelector('#navigation-access-form [type="submit"]')?.disabled);
+ }
+ async function assertNoForeign(f){
+  const text=await f.page.locator('#main').innerText();
+  for(const value of ['Verborgen Bedrijf Zuid','Vertrouwelijke Zuid medewerker','Zuid eigen vertrouwelijke notitie'])assert.equal(text.includes(value),false,value);
+ }
+
+ await t.test('the chief can reorder sections and children, and the saved order survives reload',async t=>{
+  const f=await fixture(t);assert.deepEqual(await sections(f.page),['sales','management','calculator']);
+  await f.page.locator('[data-action="navigation-move-section"][data-id="calculator"][data-value="up"]').click();
+  assert.deepEqual(await draftSections(f.page),['sales','calculator','management']);
+  await f.page.locator('[data-action="navigation-move-item"][data-id="calls"][data-value="up"]').click();
+  assert.deepEqual((await draftItems(f.page,'sales')).slice(0,4),['dashboard','leads','calls','kanban']);
+  assert.deepEqual(await sections(f.page),['sales','management','calculator'],'draft movement must wait for Save');
+  await f.page.locator('#navigation-order-form [type="submit"]').click();
+  await f.page.waitForFunction(()=>document.querySelectorAll('#dashboard-sidebar [data-nav-section]')[1]?.dataset.navSection==='calculator');
+  await f.page.reload();await f.page.locator('#navigation-order-form').waitFor({state:'visible'});
+  assert.deepEqual(await sections(f.page),['sales','calculator','management']);
+  assert.deepEqual((await draftItems(f.page,'sales')).slice(0,4),['dashboard','leads','calls','kanban']);
+  const state=await f.snapshot();assert.deepEqual(state.settings.navigationOrder.sections,['sales','calculator','management']);assert.deepEqual(state.settings.navigationOrder.items.sales.slice(0,4),['dashboard','leads','calls','kanban']);assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('automatic refresh preserves a menu draft, and defaults apply only after saving',async t=>{
+  const f=await fixture(t);
+  await f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]').click();
+  await f.tick();assert.deepEqual(await draftSections(f.page),['management','sales','calculator']);
+  await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');
+  await f.page.locator('[data-action="navigation-defaults"]').click();assert.deepEqual(await draftSections(f.page),['sales','management','calculator']);assert.deepEqual(await sections(f.page),['management','sales','calculator']);
+  await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='sales');assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('all existing routes can be configured individually for a seller without changing the role',async t=>{
+  const f=await fixture(t);await f.page.locator('#navigation-access-form [data-menu-user]').selectOption(f.seller.user.id);
+  const available=await f.page.locator('#navigation-access-form [data-menu-permission]').evaluateAll(nodes=>nodes.map(node=>node.name).sort());assert.deepEqual(available,[...routeIds].sort());
+  assert.equal(await f.page.locator('#navigation-access-form [data-menu-user] option[value="u-admin"]').count(),0,'the owner remains protected');
+  await editPermissions(f,f.seller.user.id,{...permissions(true),leads:false});
+  const state=await f.snapshot(),saved=state.users.find(user=>user.id===f.seller.user.id);assert.equal(saved.role,'verkoper');assert.equal(saved.companyId,'c-noord');assert.equal(saved.menuAccess.calculator,true);assert.equal(saved.menuAccess.leads,false);assert.equal(saved.menuAccess['all-companies'],true);
+  assert.equal(state.users.find(user=>user.id===f.colleague.user.id).menuAccess?.leads,undefined,'another account is not changed');assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('a failed settings save preserves the chosen menu order and user permissions for a successful retry',async t=>{
+  const f=await fixture(t);let failType='navigation.update';
+  await f.page.route('**/api/action',async intercepted=>{const payload=intercepted.request().postDataJSON();if(payload?.type===failType)return intercepted.fulfill({status:503,headers:{'content-type':'application/json'},body:JSON.stringify({error:'Testverbinding onderbroken. Probeer opnieuw.'})});return intercepted.fallback();});
+  await f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]').click();
+  await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.locator('#navigation-order-form .auth-error:not([hidden])').waitFor({state:'visible'});
+  assert.deepEqual(await draftSections(f.page),['management','sales','calculator']);assert.deepEqual(await sections(f.page),['sales','management','calculator']);
+  failType='';await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');
+  failType='user.menu-access';await f.page.locator('#navigation-access-form [data-menu-user]').selectOption(f.seller.user.id);await f.page.locator('#navigation-access-form [data-menu-permission][name="calls"]').uncheck();
+  await f.page.locator('#navigation-access-form [type="submit"]').click();await f.page.locator('#navigation-access-form .auth-error:not([hidden])').waitFor({state:'visible'});
+  assert.equal(await f.page.locator('#navigation-access-form [data-menu-permission][name="calls"]').isChecked(),false);assert.equal((await f.snapshot()).users.find(user=>user.id===f.seller.user.id).menuAccess?.calls,undefined);
+  failType='';await f.page.locator('#navigation-access-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#navigation-access-form .auth-error')?.hidden===true);
+  assert.equal((await f.snapshot()).users.find(user=>user.id===f.seller.user.id).menuAccess.calls,false);assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('granted seller routes stay within the own company while disabled routes cannot open directly',async t=>{
+  const f=await fixture(t,{role:'verkoper'});
+  await f.action('settings.update',{cooldownHours:0});
+  await f.action('call.record',{leadId:f.lead.id},'c-noord',f.seller);await f.action('note.add',{leadId:f.lead.id,text:'Noord eigen gespreksnotitie'},'c-noord',f.seller);
+  await f.action('call.record',{leadId:f.lead.id},f.otherCompany.id,f.foreign);await f.action('note.add',{leadId:f.lead.id,text:'Zuid eigen vertrouwelijke notitie'},f.otherCompany.id,f.foreign);
+  await f.action('user.menu-access',{userId:f.seller.user.id,permissions:{...permissions(true),leads:false}});await f.page.reload();await f.page.locator('#main h1').waitFor({state:'visible'});
+  assert.equal(await f.page.locator('#dashboard-sidebar .nav-item[data-route="leads"]').count(),0);
+  for(const route of ['seller-overview','all-companies','reports','logbook','team']){
+   await f.navigate(route);assert.doesNotMatch(await f.page.locator('#main h1').innerText(),/geen toegang/i,route);await assertNoForeign(f);
+  }
+  await f.navigate('leads');assert.match(await f.page.locator('#main').innerText(),/geen toegang|geen toegang tot/i);assert.equal(await f.page.locator('[data-action="open-lead"]').count(),0);
+  await f.navigate('calculator');assert.equal(await f.page.locator('iframe.calculator-frame:not([hidden])').count(),1,'Calculator can be granted without a chief role');
+  const state=await f.snapshot(f.seller);assert.deepEqual(state.companies.map(company=>company.id),['c-noord']);assert.equal(state.users.some(user=>user.id===f.foreign.user.id),false);assert.equal(state.users.find(user=>user.id===f.seller.user.id).role,'verkoper');assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('a granted deleted-leads page shows only archived projects with own company history',async t=>{
+  const f=await fixture(t,{role:'verkoper'});
+  const foreignLead=(await f.action('lead.create',{title:'Uitsluitend Zuid archiefproject',organization:'Archief Aannemer',city:'Breda',source:'bouw',contact:'Testcontact',phone:'076-2222222',email:'archive@example.test',description:'Synthetische gegevens.'},f.otherCompany.id)).result.lead;
+  await f.action('note.add',{leadId:f.lead.id,text:'Eigen historie voor archief'},'c-noord',f.seller);
+  await f.action('lead.delete',{leadId:f.lead.id,confirmed:true,reason:'Eigen archiefreden'});await f.action('lead.delete',{leadId:foreignLead.id,confirmed:true,reason:'Verborgen Zuid archiefreden'});
+  await f.action('user.menu-access',{userId:f.seller.user.id,permissions:{'deleted-leads':true}});await f.tick();await f.navigate('deleted-leads');
+  const text=await f.page.locator('#main').innerText(),ownState=await f.snapshot(f.seller);assert.ok(text.includes(f.lead.title),JSON.stringify({text,archived:ownState.archivedLeads,account:ownState.users.find(user=>user.id===f.seller.user.id)}));assert.ok(text.includes('Eigen archiefreden'));assert.equal(text.includes(foreignLead.title),false);assert.equal(text.includes('Verborgen Zuid archiefreden'),false);
+  assert.equal(await f.page.locator('[data-action="delete-lead"]').count(),0);assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('revoking the lead routes while a seller edits a lead clears private overlays on refresh',async t=>{
+  const f=await fixture(t,{role:'verkoper'});await f.navigate('leads');await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').first().click();await f.page.locator('.workbook-drawer').waitFor({state:'visible'});
+  const settingsOnly=permissions(false);settingsOnly.settings=true;await f.action('user.menu-access',{userId:f.seller.user.id,permissions:settingsOnly});await f.tick();
+  await f.page.locator('.workbook-drawer').waitFor({state:'hidden'});assert.equal(await f.page.locator('body.overlay-open').count(),0);await f.page.keyboard.press('Tab');assert.equal(await f.page.locator('#dashboard-sidebar .nav-item[data-route="leads"]').count(),0);assert.deepEqual(f.errors,[]);
+ });
+
+ for(const role of ['verkoper','bedrijfsbeheerder'])await t.test(role+' has no menu-administration controls even with settings read access',async t=>{
+  const f=await fixture(t,{role});await f.action('user.menu-access',{userId:f.current.user.id,permissions:{settings:true}});await f.page.reload();await f.page.locator('#main h1').waitFor({state:'visible'});
+  assert.equal(await f.page.locator('#navigation-order-form,#navigation-access-form').count(),0);
+  assert.equal((await f.requestAction('navigation.update',{order:{sections:['calculator','management','sales'],items:{}}},'c-noord',f.current)).status,403);
+  assert.equal((await f.requestAction('user.menu-access',{userId:f.colleague.user.id,permissions:{calculator:true}},'c-noord',f.current)).status,403);assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('menu settings and movement controls fit a phone and remain keyboard reachable',async t=>{
+  const f=await fixture(t,{mobile:true});await f.page.locator('#navigation-order-form').waitFor({state:'visible'});
+  assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);
+  const button=f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]');await button.focus();await f.page.keyboard.press('Enter');assert.deepEqual(await draftSections(f.page),['management','sales','calculator']);
+  await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);assert.deepEqual(f.errors,[]);
+ });
+});

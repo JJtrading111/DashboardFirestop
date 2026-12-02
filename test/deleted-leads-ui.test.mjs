@@ -86,7 +86,7 @@ test('the chief can review deleted lead audit history in Chrome without reopenin
 
  for(const role of ['bedrijfsbeheerder','verkoper'])await t.test(role+' cannot open the audit route or receive private audit metadata',async t=>{
   const f=await fixture(t,{role});assert.equal(await f.page.locator('[data-route="deleted-leads"]').count(),0);assert.equal(await rows(f).count(),0);assert.equal(await f.page.locator('#deleted-lead-search').count(),0);
-  const text=await f.page.locator('#main').innerText();assert.match(text,/hoofdbeheerder/i);assert.equal(text.includes(longReason),false);assert.equal(text.includes(maker),false);
+  const text=await f.page.locator('#main').innerText();assert.match(text,/geen toegang/i);assert.equal(text.includes(longReason),false);assert.equal(text.includes(maker),false);
   const state=await f.snapshot();assert.ok(state.archivedLeads.length>0);for(const record of state.archivedLeads)for(const key of ['deletedAt','deletedById','deletedByName','deletionReason','title'])assert.equal(Object.hasOwn(record,key),false);
   assert.deepEqual(f.errors,[]);
  });

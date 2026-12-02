@@ -103,11 +103,25 @@ test('the chief phone activity report counts actual calls by user and calendar p
   const f=await fixture(t);await f.page.locator('[data-action="report-view"][data-value="conversion"]').click();await f.page.locator('[data-field="reportCompany"]').waitFor({state:'visible'});
   assert.equal(await f.page.locator('.call-report-page').count(),0);await f.page.locator('[data-action="report-view"][data-value="calls"]').click();await f.page.locator('.call-report-page').waitFor({state:'visible'});assert.equal(await stat(f,'calls'),9);assert.deepEqual(f.errors,[]);
  });
- for(const role of ['verkoper','bedrijfsbeheerder'])await t.test(role+' cannot obtain all-company phone activity or switch to its tab',async t=>{
-  const f=await fixture(t,{role});assert.equal(await f.page.locator('.call-report-page,[data-action="report-view"][data-value="calls"]').count(),0);
-  await f.page.evaluate(()=>{const button=document.createElement('button');button.dataset.action='report-view';button.dataset.value='calls';document.body.append(button);button.click();button.remove();});
-  assert.equal(await f.page.locator('.call-report-page,.call-report-table').count(),0);
-  const other=role==='verkoper'?f.south.id:'c-noord',response=await f.dispatch('/api/state?companyId='+encodeURIComponent(other),{headers:f.current.headers});assert.equal(response.status,403);assert.deepEqual(f.errors,[]);
+ for(const role of ['verkoper','bedrijfsbeheerder'])await t.test(role+' can view and export only own-company phone activity while report revocation blocks the page and actions',async t=>{
+  const f=await fixture(t,{role});await f.page.locator('.call-report-page').waitFor({state:'visible'});
+  const expected=role==='verkoper'?5:4,ownCompany=role==='verkoper'?'c-noord':f.south.id,ownName=role==='verkoper'?'Noord Belteam':'Zuid Belteam',foreignName=role==='verkoper'?'Zuid Belteam':'Noord Belteam',foreignSeller=role==='verkoper'?f.bas:f.noor;
+  assert.equal(await stat(f,'calls'),expected);assert.equal(await stat(f,'companies'),1);
+  assert.deepEqual(await filter(f,'company').locator('option').allTextContents(),[ownName]);assert.equal(await filter(f,'company').inputValue(),ownCompany);
+  assert.equal(await row(f,foreignSeller.user.id).count(),0);assert.equal((await f.page.locator('.call-report-table').innerText()).includes(foreignName),false);
+  if(role==='verkoper'){assert.equal(await total(f,f.noor.user.id),3);assert.equal(await total(f,f.daan.user.id),2);}else assert.equal(await total(f,f.bas.user.id),4);
+  const other=role==='verkoper'?f.south.id:'c-noord',response=await f.dispatch('/api/state?companyId='+encodeURIComponent(other),{headers:f.current.headers});assert.equal(response.status,403);
+  await f.page.evaluate(value=>{const select=document.querySelector('[data-call-report-filter="company"]');select.add(new Option('Ander bedrijf',value));select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));},other);
+  assert.equal(await stat(f,'calls'),expected);assert.equal(await filter(f,'company').inputValue(),ownCompany,'A forged selector cannot expand the company scope');
+  const promised=f.page.waitForEvent('download');await f.page.locator('[data-action="export-call-report"]').click();const downloaded=await promised;
+  const text=(await readFile(await downloaded.path(),'utf8')).replace(/^\uFEFF/,'');assert.ok(text.includes(ownName));assert.equal(text.includes(foreignName),false);assert.equal(text.includes(foreignSeller.user.name),false);
+  const totalLine=text.trim().split(/\r?\n/).at(-1);assert.equal(Number(totalLine.split(';').at(-1).replace(/^"|"$/g,'')),expected);
+  await f.page.locator('[data-action="report-view"][data-value="conversion"]').click();assert.equal(await f.page.locator('.call-report-page').count(),0);await f.page.locator('[data-action="report-view"][data-value="calls"]').click();assert.equal(await stat(f,'calls'),expected);
+  await f.action('user.menu-access',{userId:f.current.user.id,permissions:{reports:false}});await f.page.reload();await f.page.getByRole('heading',{name:'Geen toegang'}).waitFor();
+  assert.equal(await f.page.locator('.call-report-page,[data-action="report-view"]').count(),0);
+  let downloads=0;f.page.on('download',()=>downloads++);
+  await f.page.evaluate(()=>{for(const action of ['report-view','export-call-report']){const button=document.createElement('button');button.dataset.action=action;button.dataset.value='calls';document.body.append(button);button.click();button.remove();}});
+  await f.page.locator('.toast').filter({hasText:/niet ingeschakeld|geen toegang/i}).first().waitFor({state:'visible'});assert.equal(downloads,0);assert.equal(await f.page.locator('.call-report-page,.call-report-table').count(),0);assert.deepEqual(f.errors,[]);
  });
  for(const mobile of [false,true])await t.test((mobile?'mobile':'desktop')+': long period tables scroll inside their panel and filters fit the page',async t=>{
   const f=await fixture(t,{mobile}),viewport=f.page.viewportSize();await f.page.locator('.call-report-page').waitFor({state:'visible'});

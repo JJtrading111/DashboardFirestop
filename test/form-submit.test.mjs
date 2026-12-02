@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import * as model from '../public/model.mjs';
 
 const appSource=await readFile(new URL('../public/app.mjs',import.meta.url),'utf8');
 const sourceId='source-bouw-form-regression';
@@ -25,6 +26,7 @@ function clobberedForm(id,values){
 function frontendFixture({modalType='source-scraper',mutationError=null,beforeMutation=()=>{}}={}){
  const listeners=new Map(),mutations=[],messages=[],renderCalls=[];
  const context=vm.createContext({
+  ...model,
   URLSearchParams,
   location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},
   localStorage:{getItem:()=>null},
@@ -43,7 +45,7 @@ function frontendFixture({modalType='source-scraper',mutationError=null,beforeMu
   recordToast:(text,tone)=>messages.push({text,tone}),
  });
  // Keep all production event listeners and routing functions. Suppress only
- // automatic boot; imported model functions are unused in these two flows.
+ // automatic boot; provide the real shared navigation and access helpers.
  assert.match(appSource,/^import .* from '\.\/model\.mjs';\r?$/m);
  assert.equal([...appSource.matchAll(/^initialize\(\);\r?$/gm)].length,1);
  const script=appSource.replace(/^import .* from '\.\/model\.mjs';\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');

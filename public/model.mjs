@@ -28,7 +28,7 @@ export function defaultSectionAccess(user,key){
  const area=accessAreas.find(area=>area.key===key);
  return !!area&&(area.enabled||user?.role==='hoofdbeheerder');
 }
-export function hasSectionAccess(user,key){
+function legacySectionAccess(user,key){
  const area=accessAreas.find(area=>area.key===key);
  if(!user||!area)return false;
  if(isAccessOwner(user))return true;
@@ -36,7 +36,31 @@ export function hasSectionAccess(user,key){
  const override=user.sectionAccess?.[key];
  return typeof override==='boolean'?override:defaultSectionAccess(user,key);
 }
-export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!hasSectionAccess(user,area.key));
+const chiefDefaultRoutes=new Set(['seller-overview','logbook','all-companies','deleted-leads','calculator']);
+export function hasRouteAccess(user,route){
+ const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
+ if(!user||!section)return false;
+ if(isAccessOwner(user))return true;
+ const override=user.menuAccess?.[route];
+ if(typeof override==='boolean')return override;
+ if(chiefDefaultRoutes.has(route)&&user.role!=='hoofdbeheerder')return false;
+ return legacySectionAccess(user,accessAreaForRoute(route));
+}
+export function hasSectionAccess(user,key){
+ if(!user||!accessAreas.some(area=>area.key===key))return false;
+ return navigationSections.some(section=>section.items.some(([route])=>accessAreaForRoute(route)===key&&hasRouteAccess(user,route)));
+}
+export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!legacySectionAccess(user,area.key))||navigationSections.some(section=>section.items.some(([route])=>hasRouteAccess({...user,sectionAccess:undefined,menuAccess:undefined},route)&&!hasRouteAccess(user,route)));
+export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeheerder'&&!hasAccessRestrictions(user);
+
+export function orderedNavigation(settings={}){
+ const order=settings?.navigationOrder,sectionIds=Array.isArray(order?.sections)?order.sections:[];
+ const rank=(ids,known)=>[...new Set([...ids.filter(id=>typeof id==='string'&&known.includes(id)),...known])];
+ return rank(sectionIds,navigationSections.map(section=>section.key)).map(key=>{
+  const section=navigationSections.find(section=>section.key===key),ids=Array.isArray(order?.items?.[key])?order.items[key]:[];
+  return{...section,items:rank(ids,section.items.map(([id])=>id)).map(id=>section.items.find(([route])=>route===id))};
+ });
+}
 
 
 const HOUR = 3600000;
