@@ -122,6 +122,10 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Leads');
   assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
+  const calculator=rail.getByRole('button',{name:'Calculator',exact:true});await calculator.click();
+  const calculatorPanel=rail.getByRole('navigation',{name:'Calculator',exact:true});
+  await calculatorPanel.waitFor();assert.match(await calculatorPanel.innerText(),/Nog geen onderdelen/);
+  await f.page.keyboard.press('Escape');await calculatorPanel.waitFor({state:'hidden'});
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
   assert.equal(await salesPanel.locator('[aria-current="page"]').innerText(),'Controlekamer');
   const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
@@ -267,7 +271,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  await t.test('empty data has honest zero states and nonchief users retain their existing own-company dashboard',async t=>{
   const empty=await fixture(t,{empty:true});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await section(empty,'timeline').innerText(),/geen activiteit|nog geen/i);assert.equal((await empty.page.locator('#main').innerText()).includes('NaN'),false);assert.equal(await empty.page.locator('[data-action="ck-company"]').count(),2);assert.deepEqual(empty.errors,[]);
   await empty.action('user.update',{userId:'u-admin',role:'hoofdbeheerder',companyId:null});await empty.action('company.delete',{companyId:'c-noord',confirmed:true});await empty.page.reload();await empty.page.locator('.controlekamer').waitFor({state:'visible'});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await kpi(empty,'active').innerText(),/0\s*\/\s*0/);assert.equal(await empty.page.locator('[data-action="ck-company"]').count(),1);assert.equal((await empty.snapshot()).companies.length,0);assert.deepEqual(empty.errors,[]);
-  for(const role of ['verkoper','bedrijfsbeheerder']){const f=await fixture(t,{role});assert.equal(await f.page.locator('.controlekamer').count(),0);assert.match(await f.page.locator('#main h1').innerText(),/Elke kans/);await f.page.goto(origin+'/#all-companies');assert.equal(await f.page.locator('.controlekamer,[data-admin-activity]').count(),0);assert.deepEqual(f.errors,[]);}
+  for(const role of ['verkoper','bedrijfsbeheerder']){const f=await fixture(t,{role});assert.equal(await f.page.locator('.controlekamer').count(),0);assert.match(await f.page.locator('#main h1').innerText(),/Elke kans/);await f.page.goto(origin+'/#all-companies');assert.equal(await f.page.locator('.controlekamer,[data-admin-activity]').count(),0);assert.equal(await f.page.locator('[data-nav-section="calculator"],#nav-panel-calculator').count(),0);assert.deepEqual(f.errors,[]);}
  });
 
  await t.test('a transferred employee report keeps the same historical company scope as its displayed count',async t=>{
