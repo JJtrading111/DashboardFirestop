@@ -1,4 +1,4 @@
-const CACHE = 'msgroup-uren-shell-v15';
+const CACHE = 'msgroup-uren-shell-v16';
 const scope=new URL(self.registration.scope);
 const SHELL = ['/index.html', '/assets/app.css', '/assets/app.js', '/assets/clock.js', '/assets/signature.js', '/assets/invoice-file.js', '/favicon.svg', '/manifest.webmanifest', '/assets/icon-192.png', '/assets/icon-512.png'].map(file=>scope.pathname+file.slice(1));
 
