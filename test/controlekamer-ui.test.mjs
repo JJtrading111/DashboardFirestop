@@ -124,7 +124,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
   const calculator=rail.getByRole('button',{name:'Calculator',exact:true});await calculator.click();
   const calculatorPanel=rail.getByRole('navigation',{name:'Calculator',exact:true});
-  await calculatorPanel.waitFor();assert.match(await calculatorPanel.innerText(),/Nog geen onderdelen/);
+  await calculatorPanel.waitFor();assert.match(await calculatorPanel.innerText(),/FireStop Calculator/);
   await f.page.keyboard.press('Escape');await calculatorPanel.waitFor({state:'hidden'});
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
   assert.equal(await salesPanel.locator('[aria-current="page"]').innerText(),'Controlekamer');

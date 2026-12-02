@@ -675,3 +675,11 @@ details[open]>.ck-actions-heading .ck-actions-chevron{transform:rotate(225deg)}
  .rail-backdrop:has(+.rail-sidebar.open){display:block;position:fixed;inset:0;z-index:39;background:#14284840}
 }
 @media(prefers-reduced-motion:reduce){.rail-sidebar.sidebar{transition:none}}
+
+/* FireStop Calculator (iframe) */
+.main.main-calculator{padding:0;max-width:none;margin:0}
+.main-calculator .page-footer{display:none}
+.calculator-slot{height:calc(100vh - 82px);display:grid;place-items:center;background:#f3f6fa}
+.calculator-frame{position:fixed;border:0;z-index:5;background:#fff}
+.calculator-frame[hidden]{display:none}
+@media(max-width:1250px){.calculator-slot{height:calc(100vh - 74px)}}
