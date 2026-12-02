@@ -37,8 +37,9 @@ export async function handleApi(request,env,context) {
     const db=database(env.DB);
     const owner=ownerFor(request,env);
     if(env.DEMO_MODE==='1'&&!owner)fail(403,'Open de besloten site met je ChatGPT-account.');
-    await initialize(db,env);
-    const user=await authContext(db,request,env);
+    if(!env.DASHBOARD_USER)await initialize(db,env);
+    const user=env.DASHBOARD_USER||await authContext(db,request,env);
+    if(env.DASHBOARD_USER&&((path.startsWith('auth/')&&!['auth/pin','auth/lock'].includes(path))||['admin/invite','admin/worker','admin/anonymize'].includes(path)))fail(403,'Beheer gebruikers vanuit het dashboard.');
     if(pdfUpload){
       const upload=path==='admin/agreement'?uploadAgreement:uploadProjectDocument;
       return json(await upload(db,env.BUCKET,user,request,url.searchParams));
@@ -57,7 +58,7 @@ export async function handleApi(request,env,context) {
       const task=retention(db).catch(error=>console.error('Retentie:',String(error)));
       if(context?.waitUntil)context.waitUntil(task);else await task;
       const accounts=owner?await db.all("SELECT id,name,role FROM gebruikers WHERE active=1 AND email LIKE '%@voorbeeld.invalid' ORDER BY CASE role WHEN 'admin' THEN 1 WHEN 'agency' THEN 2 ELSE 3 END, name"):[];
-      return json({user:profile(user),demo:!!owner,accounts,mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),pushKey:pushReady(env)?env.VAPID_PUBLIC_KEY:null});
+      return json({user:profile(user),integrated:!!env.DASHBOARD_USER,demo:!!owner,accounts,mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),pushKey:pushReady(env)?env.VAPID_PUBLIC_KEY:null});
     }
     if(read&&path==='dashboard')return json(await dashboard(db,user,url.searchParams.get('week')));
     if(read&&path==='planning')return json(await getPlanning(db,user,url.searchParams.get('week')));
@@ -133,7 +134,7 @@ export async function handleApi(request,env,context) {
       'push/subscribe':()=>{if(!pushReady(env))fail(503,'Web Push is nog niet ingesteld.');return setSubscription(db,user,body,false);},
       'push/unsubscribe':()=>setSubscription(db,user,body,true),
       'admin/project':()=>saveProject(db,user,body),
-      'admin/agency':()=>saveAgency(db,user,body),
+      'admin/agency':()=>saveAgency(db,user,body,!!env.DASHBOARD_USER),
       'admin/worker':()=>saveWorker(db,user,body),
       'admin/anonymize':()=>anonymize(db,user,body),
       'admin/invite':()=>{if(env.DEMO_MODE==='1')fail(503,'Uitnodigingen zijn beschikbaar in de productieomgeving.');return invite(db,request,env,user,body);},

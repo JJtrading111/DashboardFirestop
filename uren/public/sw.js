@@ -1,6 +1,6 @@
-const CACHE = 'msgroup-uren-shell-v14';
+const CACHE = 'msgroup-uren-shell-v15';
 const scope=new URL(self.registration.scope);
-const SHELL = ['/', '/assets/app.css', '/assets/app.js', '/assets/clock.js', '/assets/signature.js', '/assets/invoice-file.js', '/favicon.svg', '/manifest.webmanifest', '/assets/icon-192.png', '/assets/icon-512.png'].map(file=>scope.pathname+file.slice(1));
+const SHELL = ['/index.html', '/assets/app.css', '/assets/app.js', '/assets/clock.js', '/assets/signature.js', '/assets/invoice-file.js', '/favicon.svg', '/manifest.webmanifest', '/assets/icon-192.png', '/assets/icon-512.png'].map(file=>scope.pathname+file.slice(1));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -12,7 +12,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith(scope.pathname) || url.pathname.startsWith(scope.pathname+'api/')) return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match(scope.pathname)));
+    event.respondWith(fetch(event.request).catch(() => caches.match(scope.pathname+'index.html')));
   } else if (SHELL.includes(url.pathname)) {
     event.respondWith(fetch(event.request).catch(() => caches.match(url.pathname)));
   }

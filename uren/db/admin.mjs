@@ -159,7 +159,7 @@ export async function saveProject(db,user,body) {
     audit(db,user.id,prior?'Project gewijzigd':'Project toegevoegd',item.id,prior,item)]);
   return {project:item};
 }
-export async function saveAgency(db,user,body) {
+export async function saveAgency(db,user,body,dashboardDirectory=false) {
   signedIn(user,'admin');
   const id=clean(body.id,100);
   const prior=id?await db.first('SELECT '+agencyColumns+' FROM bemiddelaars WHERE id=?',id):null;
@@ -172,7 +172,7 @@ export async function saveAgency(db,user,body) {
   const statements=[db.prepare(`INSERT INTO bemiddelaars VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET
     name=excluded.name,kvk=excluded.kvk,contact=excluded.contact`, ...Object.values(item)),
     audit(db,user.id,prior?'Bemiddelaar gewijzigd':'Bemiddelaar toegevoegd',item.id,prior&&{...prior,emails:existing.filter(account=>account.active).map(account=>account.email)},{...item,emails})];
-  for (const account of existing) {
+  for (const account of dashboardDirectory?[]:existing) {
     const active=+emails.includes(account.email);
     if (active === account.active) continue;
     statements.push(db.prepare('UPDATE gebruikers SET active=? WHERE id=?',active,account.id));
@@ -181,7 +181,7 @@ export async function saveAgency(db,user,body) {
       statements.push(db.prepare('DELETE FROM inloglinks WHERE user_id=?',account.id));
     }
   }
-  for (const mail of emails) {
+  for (const mail of dashboardDirectory?[]:emails) {
     if (existing.some(account=>account.email===mail)) continue;
     statements.push(db.prepare("INSERT INTO gebruikers (id,role,name,email,agency) VALUES (?,'agency',?,?,?)",guid(),item.contact,mail,item.id));
   }

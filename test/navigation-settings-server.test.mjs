@@ -92,7 +92,7 @@ test('granting every route to a seller preserves role, company boundaries and de
  accepted(await f.owner.action('user.menu-access',{userId:seller.user.id,permissions}));
  const state=await seller.state(),account=state.users.find(user=>user.id===seller.user.id);
  assert.equal(account.role,'verkoper');assert.equal(account.companyId,'c-noord');assert.deepEqual(account.menuAccess,permissions);
- for(const route of routes)assert.equal(hasRouteAccess(account,route),true,route);
+ for(const route of routes)assert.equal(hasRouteAccess(account,route),route!=='uren',route);
  assert.deepEqual(state.companies.map(company=>company.id),['c-noord']);assert.deepEqual(Object.keys(state.workspaces),['c-noord']);
  assert.equal(state.users.some(user=>user.id===foreign.user.id),false);assert.equal(JSON.stringify(state).includes('Geheim van het andere bedrijf'),false);
  assert.equal((await seller.request('/api/state?companyId='+b.id)).status,403);
@@ -173,16 +173,30 @@ test('the original administrator can change menu order after deleting the final 
  assert.equal(result.state.companies.length,0);assert.equal(result.state.settings.navigationOrder.sections[0],'management');
 });
 
-test('Uren opens on the dashboard origin and checks menu permission on its own API',async t=>{
- const f=await fixture(t);
- const worker=await f.member();
- assert.equal((await worker.request('/uren/api/session')).status,403);
- assert.equal((await f.owner.request('/uren')).headers.location,'/uren/');
- const session=accepted(await f.owner.request('/uren/api/session'));
- assert.equal(session.demo,true);
- assert.ok(session.accounts.some(user=>user.role==='worker'));
- const login=await f.owner.request('/uren/api/auth/demo',{method:'POST',body:{id:'demo-admin'}});
- assert.equal(login.status,200);
- assert.match(login.headers['set-cookie'],/Path=\/uren\//);
- assert.equal((await worker.request('/uren/assets/app.js')).status,403);
+test('Uren uses dashboard identities and only the owner can assign roles',async t=>{
+ const f=await fixture(t),worker=await f.member(),chief=await f.member('hoofdbeheerder');
+ const get=(client,path)=>client.request('/uren/api/'+path);
+ const post=(client,path,body)=>client.request('/uren/api/'+path,{method:'POST',body});
+ const directory=accepted(await get(f.owner,'directory'));
+ assert.ok(directory.canEdit);
+ assert.equal(directory.users.find(u=>u.id===worker.user.id).role,'');
+ assert.deepEqual(directory.users.filter(u=>u.role==='admin').map(u=>u.id),['u-admin']);
+ assert.equal((await get(chief,'directory')).status,403);
+ assert.equal((await get(worker,'session')).status,403);
+ const owner=accepted(await get(f.owner,'session'));
+ assert.equal(owner.user.id,'u-admin');assert.equal(owner.demo,false);assert.deepEqual(owner.accounts,[]);
+ assert.equal((await post(f.owner,'auth/demo',{id:'demo-admin'})).status,403);
+ assert.equal((await post(f.owner,'directory',{id:'u-admin',role:''})).status,400);
+ accepted(await post(f.owner,'directory',{id:worker.user.id,role:'worker'}));
+ const linked=accepted(await get(worker,'session'));
+ assert.equal(linked.user.id,worker.user.id);assert.equal(linked.user.role,'worker');assert.equal(linked.user.needsPin,true);
+ assert.equal((await get(worker,'directory')).status,403);
+ assert.equal((await post(worker,'directory',{id:worker.user.id,role:'admin'})).status,403);
+ accepted(await post(f.owner,'directory',{id:chief.user.id,role:'admin'}));
+ assert.equal(accepted(await get(chief,'directory')).canEdit,false);
+ assert.equal((await post(chief,'directory',{id:worker.user.id,role:'admin'})).status,403);
+ await f.restart();
+ assert.equal(accepted(await get(worker,'session')).user.id,worker.user.id);
+ accepted(await post(f.owner,'directory',{id:worker.user.id,role:''}));
+ assert.equal((await get(worker,'session')).status,403);
 });

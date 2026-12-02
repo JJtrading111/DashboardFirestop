@@ -42,6 +42,7 @@ export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
  if(isAccessOwner(user))return true;
+ if(route==='uren')return !!user.urenRole&&user.menuAccess?.uren!==false;
  const override=user.menuAccess?.[route];
  if(typeof override==='boolean')return override;
  if(chiefDefaultRoutes.has(route)&&user.role!=='hoofdbeheerder')return false;

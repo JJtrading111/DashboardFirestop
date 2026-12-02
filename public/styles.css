@@ -707,3 +707,17 @@ details[open]>.ck-actions-heading .ck-actions-chevron{transform:rotate(225deg)}
 .calculator-frame{position:fixed;border:0;z-index:5;background:#fff}
 .calculator-frame[hidden]{display:none}
 @media(max-width:1250px){.calculator-slot{height:calc(100vh - 74px)}}
+
+.hours-open .main:has([data-hours-slot]){max-width:none;padding:0;margin:0}
+.hours-open .main:has([data-hours-slot])>:not([data-hours-slot]){display:none}
+.hours-frame{position:fixed;z-index:5;display:block;border:0;background:#f3f6fa}
+@media(max-width:700px){
+ body.hours-open .app-shell{--rail-width:56px}
+ body.hours-open .rail-sidebar.sidebar{visibility:visible;transform:none;width:var(--rail-width);padding:10px 3px}
+ body.hours-open .rail-sidebar+.workspace{margin-left:var(--rail-width);width:calc(100% - var(--rail-width))}
+ body.hours-open .rail-sidebar .brand-mark{width:36px;height:36px}
+ body.hours-open .menu-toggle,body.hours-open .rail-backdrop{display:none!important}
+ body.hours-open .topbar{min-height:54px;height:54px;padding:8px 12px}
+ body.hours-open .top-actions,body.hours-open .mobile-company-logo{display:none}
+ body.hours-open .breadcrumbs{display:flex}
+}
