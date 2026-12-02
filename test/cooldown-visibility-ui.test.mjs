@@ -136,7 +136,7 @@ test('foreign cooldown projects disappear from company worklists while personal 
   assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false);assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
   await f.page.locator('#company-switch').selectOption('c-noord');await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').first().waitFor({state:'visible'});
   assert.equal((await f.snapshot(f.people.owner)).users.find(user=>user.id===f.people.owner.user.id).role,'hoofdbeheerder');
-  await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('.sidebar button[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');assert.deepEqual(f.errors,[]);
+  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('.sidebar button[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');assert.deepEqual(f.errors,[]);
  });
 
  await t.test('sellers and company managers cannot see or directly open the chief seller-overview route',async t=>{

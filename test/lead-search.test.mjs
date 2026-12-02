@@ -133,7 +133,7 @@ test('lead search preserves native typing, selection and filtering in a real bro
   assert.equal(await input.inputValue(),'');assert.equal(await page.locator('#main .lead-title').count(),4);
   assert.equal(await input.evaluate(input=>document.activeElement===input),false);
   await input.focus();await page.keyboard.insertText('232259');
-  await page.getByRole('button',{name:'Sales',exact:true}).click();await page.locator('.nav-item[data-route="leads"]').click();
+  await page.getByRole('button',{name:'Leads',exact:true}).click();await page.locator('.nav-item[data-route="leads"]').click();
   await page.getByRole('button',{name:'Wis filters',exact:true}).click();await settle(page);
   assert.equal(await input.inputValue(),'');assert.equal(await page.locator('#main .lead-title').count(),4);
   assert.equal(await input.evaluate(input=>document.activeElement===input),false);assert.deepEqual(errors,[]);

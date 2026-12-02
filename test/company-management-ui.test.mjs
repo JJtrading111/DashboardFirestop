@@ -56,7 +56,7 @@ test('chief company management, deletion safeguards and persistent logo branding
   await remove(f,f.empty.id).click();assert.match(await f.page.locator('.modal').innerText(),/1 openstaande uitnodigingslink wordt ingetrokken/);await f.page.locator('[data-action="confirm-delete-company"]').click();await f.card(f.empty.id).waitFor({state:'detached'});
   assert.equal(await f.page.locator('#company-switch').inputValue(),'c-noord');assert.equal(await f.page.locator('#company-switch option[value="'+f.empty.id+'"]').count(),0);
   const preview=await f.dispatch('/api/invitations/preview',{method:'POST',body:{token:invitation.token}});assert.notEqual(preview.status,200);
-  await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('[data-route="reports"]').first().click();assert.match(await f.page.locator('[data-call-report-filter="company"] option[value="'+f.empty.id+'"]').innerText(),/verwijderd/);
+  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('[data-route="reports"]').first().click();assert.match(await f.page.locator('[data-call-report-filter="company"] option[value="'+f.empty.id+'"]').innerText(),/verwijderd/);
   await f.page.locator('[data-action="report-view"][data-value="conversion"]').click();assert.match(await f.page.locator('[data-field="reportCompany"] option[value="'+f.empty.id+'"]').innerText(),/verwijderd/);assert.deepEqual(f.errors,[]);
  });
  await t.test('a newly assigned user prevents deletion from an already open confirmation',async t=>{

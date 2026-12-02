@@ -116,10 +116,10 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  });
 
  await t.test('the desktop navigation rail opens one panel at a time and closes on selection or Escape',async t=>{
-  const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Sales',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
+  const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Leads',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
   const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
   assert.ok((await rail.boundingBox()).width<100);
-  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Sales');
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Leads');
   assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
@@ -135,7 +135,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await management.evaluate(button=>button.classList.contains('is-current')),true);
   await sales.click();await salesPanel.getByRole('button',{name:'Controlekamer'}).click();
   await f.page.locator('.controlekamer').waitFor();
-  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Sales');
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Leads');
   assert.equal(await salesPanel.isVisible(),false);assert.deepEqual(f.errors,[]);
  });
 
@@ -297,8 +297,8 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
    const menu=f.page.getByRole('button',{name:'Menu openen',exact:true}),sidebar=f.page.locator('.rail-sidebar');
    assert.equal(await sidebar.isVisible(),false);
    await menu.click();await sidebar.waitFor({state:'visible'});
-   await sidebar.getByRole('button',{name:'Sales',exact:true}).click();
-   const panel=sidebar.getByRole('navigation',{name:'Sales',exact:true});await panel.waitFor();
+   await sidebar.getByRole('button',{name:'Leads',exact:true}).click();
+   const panel=sidebar.getByRole('navigation',{name:'Leads',exact:true});await panel.waitFor();
    const box=await panel.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=f.page.viewportSize().width&&box.y>=0&&box.y+box.height<=f.page.viewportSize().height);
    await f.page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
    await f.page.getByRole('button',{name:'Menu sluiten',exact:true}).click();

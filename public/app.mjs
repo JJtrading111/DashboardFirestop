@@ -9,7 +9,7 @@ const day=v=>fmt(v,{hour:undefined,minute:undefined});
 const names={bouw:'Bouwberichten.nl',hotels:'Hotels',vve:'VvE',outlook:'Outlook'};
 const priorityNames={high:'Hoog',medium:'Normaal',low:'Laag'};
 const navigationSections=[
- {key:'sales',title:'Sales',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
+ {key:'sales',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings']]}
 ];
 const routes=navigationSections.flatMap(section=>section.items);

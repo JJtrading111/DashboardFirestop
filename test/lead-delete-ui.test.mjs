@@ -90,7 +90,7 @@ test('global lead deletion is confirmed, preserves reporting and restores the ov
  await t.test('background removal closes another user popup and historical feed links stay unavailable',async t=>{
   const f=await fixture(t,{role:'verkoper'});await f.page.locator('#note-form textarea').fill('Open concept bij collega.');await f.action('lead.delete',{leadId:f.lead.id,confirmed:true});
   await f.page.evaluate(async()=>{for(const timer of window.__leadTimers.filter(timer=>timer.ms===30000))await timer.callback();});await f.page.locator('.workbook-drawer').waitFor({state:'hidden'});assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);
-  await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('[data-route="feed"]').first().click();assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);assert.deepEqual(f.errors,[]);
+  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('[data-route="feed"]').first().click();assert.equal(await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').count(),0);assert.deepEqual(f.errors,[]);
  });
  for(const mobile of [false,true])await t.test((mobile?'mobile':'desktop')+': footer controls and confirmation fit the viewport',async t=>{
   const f=await fixture(t,{mobile}),buttons=f.page.locator('.workbook-footer>.button');assert.equal(await buttons.count(),2);

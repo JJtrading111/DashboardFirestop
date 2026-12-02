@@ -114,7 +114,7 @@ test('logout ends the browser session and returns a user to the home page', {ski
   await f.page.waitForTimeout(75);assert.equal(await f.page.locator('.app-shell,.modal').count(),0);assert.equal(await f.page.locator('#login-form').count(),1);assert.deepEqual(f.errors,[]);
  });
  await t.test('returning with browser back cannot recover private content from the ended session',async t=>{
-  const f=await fixture(t);await f.page.getByRole('button',{name:'Sales',exact:true}).click();await f.page.locator('[data-route="leads"]').first().click();await f.page.waitForURL('**/#leads');await f.page.locator('#lead-search').waitFor({state:'visible'});
+  const f=await fixture(t);await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('[data-route="leads"]').first().click();await f.page.waitForURL('**/#leads');await f.page.locator('#lead-search').waitFor({state:'visible'});
   await f.account();await logoutButton(f).click();await home(f);await f.page.goBack();await f.page.locator('#login-form').waitFor({state:'visible'});
   assert.equal(await f.page.locator('.app-shell,.modal,.workbook-drawer').count(),0);assert.equal((await f.page.locator('body').innerText()).includes('Privéproject voor logout'),false);assert.deepEqual(f.errors,[]);
  });
