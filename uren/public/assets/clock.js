@@ -1,4 +1,4 @@
-const prefix='msgroup.offline.';
+const prefix='msgroup.dashboard.offline.';
 const keyFor=id=>prefix+'data.'+id;
 const encoder=new TextEncoder();
 const decoder=new TextDecoder();

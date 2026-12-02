@@ -162,6 +162,6 @@ Accounts gebruiken gehashte wachtwoorden en willekeurige, gehashte sessie- en ui
 
 ### Uren
 
-De menusectie **Uren** opent de Fase 1-testomgeving op `/uren/`. Een hoofdbeheerder kan via **Beheer → Instellingen → Toegang per gebruiker** andere testers toegang geven. Iedereen met dit recht kan de voorbeeldrollen uitproberen, inclusief de voorbeeldbeheerder. Elke aanvraag vereist een actieve dashboardsessie en menutoegang. De urenapp bewaart haar eigen sessie onder `/uren/`.
+De menusectie **Uren** opent de urenregistratie binnen het dashboard. Het oorspronkelijke hoofdbeheeraccount beheert de rollen onder **Uren → Gebruikers**. Elk dashboardaccount staat in deze lijst. Een account zonder urenrol heeft geen toegang tot de uren-API. Bij het toekennen van een urenrol wordt ook het menuonderdeel ingeschakeld. Intrekken van de rol beëindigt de toegang direct.
 
-De Railway-container installeert de PDF-afhankelijkheden uit `uren/package-lock.json`. Voor een lokale start is eerst `npm ci --prefix uren` nodig. De testomgeving begint met voorbeeldgegevens en bewaart wijzigingen in `DATA_DIR/uren.sqlite` en uploads in `DATA_DIR/uren-documenten`.
+De app gebruikt de dashboardsessie en de permanente dashboard-ID. De database voor de gekoppelde accounts staat in `DATA_DIR/uren-dashboard.sqlite`. De voormalige testdatabase wordt buiten de actieve administratie bewaard. Uploads staan in `DATA_DIR/uren-documenten`. Installeer bij lokale ontwikkeling eerst de PDF-afhankelijkheden met `npm ci --prefix uren`.

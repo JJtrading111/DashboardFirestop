@@ -140,7 +140,7 @@ function loginFrame(title,body){
 function pinView(){
   const first=state.user?.needsPin;
   return loginFrame(first?'Kies je pincode':'App ontgrendelen','<p class="muted">'+(first?'Kies zes cijfers om je sessie op dit toestel te beschermen.':'Voer je pincode van zes cijfers in.')+'</p>'+
-    form('pin',fld('Pincode','pin','','type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required')+submit(first?'Pincode opslaan':'Ontgrendelen'))+btn('Uitloggen','logout','subtle','logout'));
+    form('pin',fld('Pincode','pin','','type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required')+submit(first?'Pincode opslaan':'Ontgrendelen'))+(state.session?.integrated?'':btn('Uitloggen','logout','subtle','logout')));
 }
 function render(){
   if(!state.user)root.innerHTML=loginView();
@@ -152,16 +152,20 @@ function render(){
   tick();
 }
 
-const tabs={week:['Weekoverzicht','dashboard'],notices:['Meldingen','bell'],workers:['Zzp’ers','users'],projects:['Projecten','pin'],documents:['Documenten','file'],planning:['Planning','calendar'],agencies:['Bemiddelaars','building'],corrections:['Correcties','check'],settings:['Instellingen','settings']};
+const tabs={directory:['Gebruikers','users'],week:['Weekoverzicht','dashboard'],notices:['Meldingen','bell'],workers:['Zzp’ers','users'],projects:['Projecten','pin'],documents:['Documenten','file'],planning:['Planning','calendar'],agencies:['Bemiddelaars','building'],corrections:['Correcties','check'],settings:['Instellingen','settings']};
 function dashboardView(){
   const admin=state.user.role==='admin';
-  const navKeys=admin?['week','planning','notices','workers','projects','documents','agencies','corrections','settings']:['week','planning','workers','projects'];
+  const navKeys=admin?['week','planning','notices',...(state.session?.integrated?['directory']:[]),'workers','projects','documents','agencies','corrections','settings']:['week','planning','workers','projects'];
   const passwordLink=!state.user.demo&&!admin?'<button class="nav-button" '+use('account-password')+'>'+icon('lock')+'Wachtwoord instellen</button>':'';
   const sidebar='<aside class="sidebar '+(state.sidebar?'open':'')+'" aria-label="Hoofdnavigatie">'+brand()+'<div class="side-label">'+(admin?'MSGroup Beheer':h(state.dash.agencies[0]?.name||'Bemiddelaar'))+'</div><nav class="nav">'+navKeys.map(key=>
     '<button class="nav-button '+(key===state.tab?'current':'')+'" '+use('tab',key)+(key===state.tab?' aria-current="page"':'')+'>'+icon(tabs[key][1])+h(tabs[key][0])+(key==='notices'&&state.dash.unread?'<small>'+state.dash.unread+'</small>':'')+'</button>').join('')+'</nav><div class="side-bottom">'+
     passwordLink+'<button class="nav-button" '+use('privacy')+'>'+icon('shield')+'Privacyverklaring</button><button class="nav-button" '+use('logout')+'>'+icon('logout')+'Uitloggen</button></div></aside>';
   const banner=admin&&state.dash.unread&&state.tab!=='notices'?'<div class="alert-strip">'+icon('bell')+h(state.dash.unread===1?'1 ongelezen locatiemelding':state.dash.unread+' ongelezen locatiemeldingen')+btn('Bekijk meldingen','tab','small','right','notices')+'</div>':'';
-  const views={week:weekView,planning:planningView,notices:noticesView,workers:workersView,projects:projectsView,documents:documentsView,agencies:agenciesView,corrections:correctionAdminView,settings:settingsView};
+  const views={directory:directoryView,week:weekView,planning:planningView,notices:noticesView,workers:workersView,projects:projectsView,documents:documentsView,agencies:agenciesView,corrections:correctionAdminView,settings:settingsView};
+  if(state.session.integrated){
+    const navigation=navKeys.map(key=>'<button class="btn small" '+use('tab',key)+(key===state.tab?' aria-current="page"':'')+'>'+h(tabs[key][0])+'</button>').join('');
+    return '<main class="content hours-content"><nav class="hours-tabs" aria-label="Onderdelen urenregistratie">'+navigation+'</nav>'+banner+views[state.tab]()+'</main>';
+  }
   return '<div class="shell">'+sidebar+'<div class="main"><header class="topbar"><div class="crumb">'+ibtn(state.sidebar?'Menu sluiten':'Menu openen','menu',state.sidebar?'x':'menu',null,'mobile-nav')+'<span>Urenregistratie</span>'+icon('right')+'<strong>'+h(tabs[state.tab][0])+'</strong></div><div class="profile">'+avatar(state.user.name)+'<div><strong>'+h(state.user.name)+'</strong><small>'+roles[state.user.role]+(state.user.demo?' · Demo':'')+'</small></div></div></header><main class="content">'+banner+views[state.tab]()+'</main></div></div>';
 }
 function stat(label,value,note,symbol,warm=false){
@@ -250,17 +254,32 @@ function noticesView(){
 }
 function assignmentHistory(id){return state.dash.assignments.filter(item=>item.user_id===id);}
 function currentAgency(id){return assignmentHistory(id).find(item=>item.from_day<=today())?.agency_id;}
+function directoryView(){
+  const directory=state.directory;
+  const rows=directory.users.map(user=>{
+    const role=user.role?roles[user.role]:'Geen rol';
+    const agency=state.dash.agencies.find(a=>a.id===user.agency)?.name||'—';
+    const edit=directory.canEdit&&!user.owner?btn('Koppeling wijzigen','directory-edit','small',null,user.id):'';
+    return '<tr><td><strong>'+h(user.name)+'</strong><br><small>'+h(user.email||'')+'</small></td><td>'+h(user.company||'—')+'</td><td>'+h(user.status)+'</td><td>'+h(role)+'</td><td>'+h(agency)+'</td><td>'+edit+'</td></tr>';
+  }).join('');
+  return heading('Gebruikers','Dashboardaccounts en hun rol binnen de urenregistratie.')+card('Dashboardgebruikers','<div class="scroll"><table class="table"><thead><tr><th>Gebruiker</th><th>Dashboardbedrijf</th><th>Accountstatus</th><th>Urenrol</th><th>Bemiddelaar</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>');
+}
+function editDirectory(id){
+  const u=state.directory.users.find(user=>user.id===id);
+  if(!u||u.owner||!state.directory.canEdit)return;
+  modal('Koppeling wijzigen',form('directory','<input type="hidden" name="id" value="'+h(id)+'"><strong>'+h(u.name)+'</strong>'+select('Urenrol','role',[['','Geen rol'],['worker','Zzp’er'],['agency','Bemiddelaar'],['admin','Urenbeheerder']],u.role)+select('Bemiddelaar','agency',[['','Geen bemiddelaar'],...state.dash.agencies.map(a=>[a.id,a.name])],u.agency)+submit('Koppeling opslaan')));
+}
 function workersView(){
   const admin=state.user.role==='admin';
   const rows=state.dash.workers.map((u,i)=>{
     const group=admin?state.dash.agencies.find(a=>a.id===currentAgency(u.id))?.name||'—':state.dash.agencies[0]?.name||'—';
     const rate=state.dash.rates.find(r=>r.user_id===u.id);
-    const actions=(rate?btn('Uurtarief','worker-rate','small',null,u.id):'')+(admin&&!u.anonymized?btn('Bewerken','edit-worker','small',null,u.id):'');
+    const actions=(rate?btn('Uurtarief','worker-rate','small',null,u.id):'')+(admin&&!state.session.integrated&&!u.anonymized?btn('Bewerken','edit-worker','small',null,u.id):'');
     return '<tr><td><div class="row">'+avatar(u.name,i)+'<div><strong>'+h(u.name)+'</strong>'+(admin&&u.email?'<br><small>'+h(u.email)+'</small>':'')+'</div></div></td><td>'+h(group)+'</td>'+(admin?'<td>'+h(u.phone||'—')+'</td>':'')+
       '<td class="rate-value">'+h(hourlyRate(rate?.cents))+'</td><td>'+badge(u.anonymized?'Geanonimiseerd':u.active?'Actief':'Inactief',u.active?'green':'')+'</td><td><div class="actions">'+actions+'</div></td></tr>';
   }).join('');
-  return heading('Zzp’ers',admin?'Beheer accounts, uitnodigingen en koppelingen met bemiddelaars.':'Zzp’ers die in deze periode aan je bedrijf zijn gekoppeld.',
-    admin?btn('Zzp’er toevoegen','edit-worker','primary','plus'):'')+card('Zzp’ers',rows?'<div class="scroll"><table class="table"><thead><tr><th>Naam</th><th>Bemiddelaar</th>'+(admin?'<th>Mobiel</th>':'')+'<th>Huidig uurtarief</th><th>Status</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('Geen zzp’ers gevonden.'));
+  return heading('Zzp’ers',admin?(state.session.integrated?'Zzp’ers met een gekoppelde urenrol.':'Beheer accounts, uitnodigingen en koppelingen met bemiddelaars.'):'Zzp’ers die in deze periode aan je bedrijf zijn gekoppeld.',
+    admin&&!state.session.integrated?btn('Zzp’er toevoegen','edit-worker','primary','plus'):'')+card('Zzp’ers',rows?'<div class="scroll"><table class="table"><thead><tr><th>Naam</th><th>Bemiddelaar</th>'+(admin?'<th>Mobiel</th>':'')+'<th>Huidig uurtarief</th><th>Status</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('Geen zzp’ers gevonden.'));
 }
 function projectsView(){
   const admin=state.user.role==='admin';
@@ -334,11 +353,11 @@ function agenciesView(){
     card('Bedrijven',agencies.length?agencies.map(a=>{
       const theirs=accounts.filter(u=>u.agency===a.id&&u.active);
       return '<article class="row-item stack"><div class="row spaced"><div class="row"><span class="soft-icon">'+icon('building')+'</span><div><h3>'+h(a.name)+'</h3><small>KvK '+h(a.kvk)+' · '+h(a.contact)+'</small></div></div>'+btn('Bewerken','edit-agency','small',null,a.id)+'</div>'+
-        theirs.map(u=>'<div class="row spaced"><small>'+h(u.email)+'</small>'+btn('Uitnodigen','invite','small','mail',u.id)+'</div>').join('')+'</article>';
+        theirs.map(u=>'<div class="row spaced"><small>'+h(u.email)+'</small>'+(state.session.integrated?'':btn('Uitnodigen','invite','small','mail',u.id))+'</div>').join('')+'</article>';
     }).join(''):empty('Er zijn nog geen bemiddelaars.'));
 }
 function settingsView(){
-  const password=state.user.demo?'':card('Wachtwoord',pad(form('password',fld('Nieuw wachtwoord','password','','type="password" minlength="12" autocomplete="new-password" required')+submit('Wachtwoord opslaan'))));
+  const password=state.user.demo||state.session.integrated?'':card('Wachtwoord',pad(form('password',fld('Nieuw wachtwoord','password','','type="password" minlength="12" autocomplete="new-password" required')+submit('Wachtwoord opslaan'))));
   return heading('Instellingen','Reisuren, weekrapporten en meldingen')+'<div class="stack">'+operationsView()+password+
     card('Privacy en bewaren',pad('<p>GPS-coördinaten worden na 12 maanden verwijderd. Afgeronde urenregistraties worden maximaal 7 jaar bewaard.</p>'+btn('Privacyverklaring','privacy','subtle','shield')))+'</div>';
 }
@@ -468,8 +487,8 @@ function agencyModal(id){
   const accounts=state.dash.accounts.filter(item=>item.agency===id&&item.active).map(item=>item.email);
   modal(a?'Bemiddelaar bewerken':'Bemiddelaar toevoegen',form('agency','<input type="hidden" name="id" value="'+h(id)+'">'+fld('Bedrijfsnaam','name',a?.name,'required')+
     pair(fld('KvK-nummer','kvk',a?.kvk,'inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required'),fld('Contactpersoon','contact',a?.contact,'required'))+
-    '<label>Inlog-e-mailadressen<textarea name="emails" placeholder="Een adres per regel">'+h(accounts.join('\n'))+'</textarea></label>'+
-    '<p class="muted">Elk e-mailadres krijgt een eigen account voor dit bedrijf.</p>'+submit('Bemiddelaar opslaan')));
+    (state.session.integrated?'':'<label>Inlog-e-mailadressen<textarea name="emails" placeholder="Een adres per regel">'+h(accounts.join('\n'))+'</textarea></label>'+
+    '<p class="muted">Elk e-mailadres krijgt een eigen account voor dit bedrijf.</p>')+submit('Bemiddelaar opslaan')));
 }
 function privacy(){
   modal('Privacyverklaring',pad('<p>MSGroup gebruikt je registraties voor urenverantwoording en controle van de facturen van je bemiddelaar.</p>'+
@@ -496,7 +515,7 @@ function observed(){
 }
 function workerView(){
   const user=state.user;
-  const header='<header class="worker-bar">'+brand()+'<div class="actions">'+ibtn('App installeren','install','phone')+ibtn('App vergrendelen','lock','lock')+ibtn('Uitloggen','logout','logout')+'</div></header>';
+  const header='<header class="worker-bar">'+brand()+'<div class="actions">'+ibtn('App installeren','install','phone')+ibtn('App vergrendelen','lock','lock')+(state.session?.integrated?'':ibtn('Uitloggen','logout','logout'))+'</div></header>';
   const data=observed();
   const unread=(data?.planning?.messages||[]).filter(n=>!n.seen).length;
   const workerTabs='<nav class="worker-tabs" aria-label="Zzp-navigatie">'+[['clock','Klokken','clock'],['planning','Mijn planning','calendar'],['hours','Mijn uren','calendar'],['profile','Profiel','users']].map(([key,label,symbol])=>
@@ -830,6 +849,7 @@ async function synchronize(){
 async function loadDashboard(day=state.week){
   const query=day?'?week='+encodeURIComponent(day):'';
   state.dash=await api('dashboard'+query);
+  if(state.user?.role==='admin'&&state.session?.integrated)state.directory=await api('directory');
   state.week=state.dash.week;
 }
 async function loadWorker(){
@@ -960,7 +980,7 @@ async function buttonAction(action,id,node){
       if(id==='planning')await refreshPlanning();
       else if(id==='settings')await refreshOperations();
       else if(id==='documents')await refreshDocuments();
-      else if(id==='notices'||id==='corrections')await refreshDash();
+      else if(id==='directory'||id==='notices'||id==='corrections')await refreshDash();
       else render();
       return;
     }
@@ -996,6 +1016,7 @@ async function buttonAction(action,id,node){
     case 'plan-undo':await api('planning/cancel',{id,undo:true});closeModal();return refreshPlanning();
     case 'plan-read':await api('planning/read',{});await loadWorker();return refreshPlanning();
     case 'invoice':return invoiceModal(id);
+    case 'directory-edit':return editDirectory(id);
     case 'worker-rate':return workerRateModal(id);
     case 'invoice-import':return invoiceImportModal();
     case 'week-sign':return signModal();
@@ -1102,6 +1123,7 @@ document.addEventListener('submit',async event=>{
   button.disabled=true;errorNode.textContent='';
   try{
     switch(f.dataset.form){
+      case 'directory':await api('directory',data);await refreshDash();closeModal();toast('Koppeling opgeslagen.');break;
       case 'login':{
         const result=await api('auth/'+state.loginMode,data);
         if(result.user)await useSession(result.user);

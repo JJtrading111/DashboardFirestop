@@ -36,7 +36,7 @@ test('legacy account defaults and coarse access blocks remain compatible',()=>{
 
 test('every known route can be explicitly granted to any role without changing that role or company',()=>{
  for(const role of ['verkoper','bedrijfsbeheerder','hoofdbeheerder']){
-  const person=user(role,{sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,uren:false},menuAccess:Object.fromEntries(routes.map(route=>[route,true]))});
+  const person=user(role,{urenRole:'worker',sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,uren:false},menuAccess:Object.fromEntries(routes.map(route=>[route,true]))});
   for(const route of routes)assert.equal(hasRouteAccess(person,route),true,role+' '+route);
   for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(person,area),true,role+' '+area);
   assert.equal(person.role,role);assert.equal(person.companyId,'c-noord');
@@ -56,7 +56,7 @@ test('individual route revocation is independent of sibling routes and legacy ca
 
 test('a chief with a disabled default route cannot administer the menu or regain access through account editing',()=>{
  assert.equal(isNavigationAdmin(user('hoofdbeheerder')),true);
- for(const route of routes){const person=user('hoofdbeheerder',{menuAccess:{[route]:false}});assert.equal(hasAccessRestrictions(person),true,route);assert.equal(isNavigationAdmin(person),false,route);}
+ for(const route of routes){const person=user('hoofdbeheerder',{urenRole:'admin',menuAccess:{[route]:false}});assert.equal(hasAccessRestrictions(person),true,route);assert.equal(isNavigationAdmin(person),false,route);}
  assert.equal(isNavigationAdmin(user('verkoper',{menuAccess:Object.fromEntries(routes.map(route=>[route,true]))})),false);
  assert.equal(isNavigationAdmin(user('bedrijfsbeheerder')),false);
 });

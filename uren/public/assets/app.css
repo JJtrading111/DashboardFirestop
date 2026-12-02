@@ -448,3 +448,13 @@ button.plan-shift:hover{border-color:#8b9bae;background:#f9fbfe}
 .project-pdf[hidden] { display: none; }
 
 .dashboard-link{display:block;padding:.5rem 1rem;background:#101f32;color:white;font-size:.875rem}
+
+@font-face{font-family:Inter;src:url('/inter-latin.woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+.hours-content{padding-top:18px}
+.hours-tabs,.worker-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:6px;margin:0 0 24px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.hours-tabs .btn,.worker-tabs .btn{min-height:38px;border-color:transparent;box-shadow:none}
+.hours-tabs [aria-current=page],.worker-tabs .btn[aria-current]{background:var(--blue-pale);color:var(--blue-dark);border-color:#d6e3ff}
+.worker-bar .brand-icon,.login>.brand{display:none}
+.worker-bar{justify-content:space-between;padding:12px clamp(14px,3vw,34px);background:var(--bg);border-bottom:0}
+.worker-main{max-width:1000px;margin:0;padding:12px clamp(14px,3vw,34px) 32px}
+@media(max-width:650px){body{min-width:0}.hours-tabs,.worker-tabs{flex-wrap:nowrap;overflow-x:auto}.hours-tabs .btn,.worker-tabs .btn{flex:none}.login-inner{width:min(460px,100%)}}

@@ -1,0 +1,18 @@
+name: Verify hours integration
+on:
+  push:
+    branches: [verify/uren-dashboard-20261202]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix uren && npm --prefix uren test && npm test
+      - run: npm ci --prefix scraper && scraper/node_modules/.bin/playwright install --with-deps chromium
+      - run: node verify-hours.mjs

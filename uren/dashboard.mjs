@@ -1,6 +1,7 @@
 import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
+import {syncAccounts,hoursSession} from './accounts.mjs';
 import {handleApi} from './db/api.mjs';
 import {sqliteDB} from './scripts/sqlite.mjs';
 import {memoryBucket} from './scripts/documents-bucket.mjs';
@@ -28,19 +29,21 @@ function documentBucket(directory) {
 }
 
 export function urenHandler(dataDir) {
-  const {db}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren.sqlite'));
+  const {db,sqlite}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren-dashboard.sqlite'));
   const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
-  return async function serve(req,res,url,origin,actor) {
+  async function serve(req,res,url,origin,session,users) {
     const route=url.pathname.slice('/uren/'.length);
     if(route.startsWith('api/')) {
-      const headers=new Headers({'oai-authenticated-user-id':actor.id});
-      for(const name of ['origin','cookie','content-type','content-length']) {
+      syncAccounts(sqlite,users);
+      const actor=hoursSession(sqlite,session);
+      const headers=new Headers();
+      for(const name of ['origin','content-type','content-length']) {
         if(req.headers[name]) headers.set(name,req.headers[name]);
       }
       const request=new Request(new URL('/'+route+url.search,origin),{
         method:req.method,headers,...(req.method==='POST'?{body:req,duplex:'half'}:{})
       });
-      const response=await handleApi(request,{DB:db,BUCKET:bucket,DEMO_MODE:'1',APP_URL:origin+'/uren'});
+      const response=await handleApi(request,{DB:db,BUCKET:bucket,DASHBOARD_USER:actor,APP_URL:origin+'/uren'});
       for(const [name,value] of response.headers) res.setHeader(name,name==='set-cookie'?value.replace('Path=/;', 'Path=/uren/;'):value);
       res.writeHead(response.status);
       res.end(Buffer.from(await response.arrayBuffer()));
@@ -49,8 +52,10 @@ export function urenHandler(dataDir) {
     const file=route||'index.html';
     if(!['GET','HEAD'].includes(req.method)||!files.has(file)) {res.writeHead(404);res.end();return;}
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    res.setHeader('X-Frame-Options','SAMEORIGIN');
     res.setHeader('Content-Type',types[file.split('.').pop()]);
     res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
   };
+  return {serve,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
 }
