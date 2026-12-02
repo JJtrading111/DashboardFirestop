@@ -1,0 +1,56 @@
+import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import path from 'node:path';
+import {handleApi} from './db/api.mjs';
+import {sqliteDB} from './scripts/sqlite.mjs';
+import {memoryBucket} from './scripts/documents-bucket.mjs';
+
+const types = {html:'text/html; charset=utf-8',js:'text/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png',webmanifest:'application/manifest+json'};
+const files = new Set(['index.html','manifest.webmanifest','favicon.svg','sw.js', ...['app.css','app.js','clock.js','signature.js','invoice-file.js','icon-192.png','icon-512.png'].map(name=>'assets/'+name)]);
+
+function documentBucket(directory) {
+  function filename(key) {
+    if (!/^(project-documenten|overeenkomsten)\/[\w-]+$/.test(key)) throw Error('Ongeldige documentnaam');
+    return path.join(directory,key);
+  }
+  return {
+    async put(key,bytes) {
+      const file=filename(key), temporary=file+'.'+randomUUID();
+      await mkdir(path.dirname(file),{recursive:true});
+      try { await writeFile(temporary,bytes); await rename(temporary,file); }
+      finally { await rm(temporary,{force:true}); }
+    },
+    async get(key) {
+      try { return {body:await readFile(filename(key))}; }
+      catch(error) { if(error.code==='ENOENT') return null; throw error; }
+    }
+  };
+}
+
+export function urenHandler(dataDir) {
+  const {db}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren.sqlite'));
+  const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
+  return async function serve(req,res,url,origin,actor) {
+    const route=url.pathname.slice('/uren/'.length);
+    if(route.startsWith('api/')) {
+      const headers=new Headers({'oai-authenticated-user-id':actor.id});
+      for(const name of ['origin','cookie','content-type','content-length']) {
+        if(req.headers[name]) headers.set(name,req.headers[name]);
+      }
+      const request=new Request(new URL('/'+route+url.search,origin),{
+        method:req.method,headers,...(req.method==='POST'?{body:req,duplex:'half'}:{})
+      });
+      const response=await handleApi(request,{DB:db,BUCKET:bucket,DEMO_MODE:'1',APP_URL:origin+'/uren'});
+      for(const [name,value] of response.headers) res.setHeader(name,name==='set-cookie'?value.replace('Path=/;', 'Path=/uren/;'):value);
+      res.writeHead(response.status);
+      res.end(Buffer.from(await response.arrayBuffer()));
+      return;
+    }
+    const file=route||'index.html';
+    if(!['GET','HEAD'].includes(req.method)||!files.has(file)) {res.writeHead(404);res.end();return;}
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+    res.setHeader('Content-Type',types[file.split('.').pop()]);
+    res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
+  };
+}

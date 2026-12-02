@@ -1,0 +1,48 @@
+const responseHeaders={
+  'cache-control':'no-cache',
+  'x-content-type-options':'nosniff',
+  'referrer-policy':'strict-origin-when-cross-origin',
+  'permissions-policy':'geolocation=(self)',
+  'content-security-policy':"default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; frame-src 'self' blob:; base-uri 'self'; object-src 'none'; form-action 'self'"
+};
+export default {
+  async fetch(request,env,ctx){
+    const path=new URL(request.url).pathname;
+    if(path==='/mcp')return siteSchedule(request,env,ctx);
+    if(path.startsWith('/api/'))return handleApi(request,env,ctx);
+    if(!['GET','HEAD'].includes(request.method))return new Response('Deze methode is niet toegestaan.',{status:405});
+    const item=Object.hasOwn(assets,path)&&assets[path];
+    if(!item)return new Response('Pagina niet gevonden.',{status:404});
+    return new Response(request.method==='HEAD'?null:Uint8Array.from(atob(item.base64),c=>c.charCodeAt(0)),{headers:{...responseHeaders,'content-type':item.type}});
+  },
+  async scheduled(event,env,ctx){
+    if(env.DB)ctx.waitUntil(runJobs(database(env.DB),env,event.scheduledTime||Date.now()).then(()=>retention(database(env.DB))));
+  }
+};
+
+async function siteSchedule(request,env,ctx){
+  if(request.method!=='POST')return new Response(null,{status:405});
+  const data=await request.json().catch(()=>null);
+  const reply=result=>Response.json({jsonrpc:'2.0',id:data?.id??null,result});
+  const invalid=(code,message)=>Response.json({jsonrpc:'2.0',id:data?.id??null,error:{code,message}});
+  const server={name:'MSGroup Urenregistratie',version:'1.0.0'};
+  const tool={name:'controleer_urenadministratie',description:'Verwerk geplande weekrapporten, herinneringen, automatische afsluitingen en ontbrekende reistijden. Verzendt alleen volgens opgeslagen regels.',inputSchema:{type:'object',properties:{},additionalProperties:false}};
+  if(!data||typeof data.method!=='string')return invalid(-32600,'Invalid request');
+  if(data.method==='server/discover')return reply({supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:server});
+  if(data.method==='initialize')return reply({protocolVersion:data.params?.protocolVersion||'2025-03-26',capabilities:{tools:{}},serverInfo:server});
+  if(data.method==='notifications/initialized')return new Response(null,{status:202});
+  if(data.method==='tools/list')return reply({tools:[tool]});
+  if(data.method!=='tools/call'||data.params?.name!==tool.name)return invalid(-32601,'Method not found');
+  const caller=request.headers.get('oai-authenticated-user-email')?.toLowerCase();
+  if(!caller||caller!==env.SCHEDULE_OWNER_EMAIL?.toLowerCase())return reply({isError:true,content:[{type:'text',text:'Alleen de eigenaar kan de controle uitvoeren.'}]});
+  try{
+    const db=database(env.DB);
+    await initialize(db,env);
+    const result=await runJobs(db,env);
+    ctx.waitUntil(retention(db).catch(()=>{}));
+    return reply({content:[{type:'text',text:JSON.stringify(result)}]});
+  }catch(error){
+    console.error('Geplande urencontrole:',String(error));
+    return reply({isError:true,content:[{type:'text',text:'De controle kon niet worden uitgevoerd.'}]});
+  }
+}

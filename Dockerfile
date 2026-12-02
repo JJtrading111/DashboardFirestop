@@ -3,6 +3,9 @@ ENV NODE_ENV=production
 ENV DATA_DIR=/data
 WORKDIR /app
 COPY package.json server.mjs ./
+COPY uren/package*.json ./uren/
+RUN npm ci --prefix uren --omit=dev --ignore-scripts
+COPY uren ./uren
 COPY public ./public
 COPY scraper/broker.mjs ./scraper/broker.mjs
 EXPOSE 3000

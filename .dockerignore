@@ -5,3 +5,5 @@ data
 *.sqlite*
 *.log
 test-*.mjs
+
+**/node_modules

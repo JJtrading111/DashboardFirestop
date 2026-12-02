@@ -5,7 +5,8 @@ export {buildCallReport} from './call-report.mjs';
 export const navigationSections=[
  {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings']]},
- {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]}
+ {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
+ {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
 export const accessAreas=[
  {key:'leads',title:'Leads, opvolging en rapportages',description:'Projecten, notities, terugbelafspraken, Kanban en overzichten.',enabled:true},

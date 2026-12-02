@@ -632,6 +632,7 @@ export function createApp(options={}){
   }
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
+ let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
@@ -639,6 +640,19 @@ export function createApp(options={}){
  async function body(req,maxBytes=65536){if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'Gebruik een JSON-verzoek.');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>maxBytes)fail(413,'Dit verzoek is te groot.');chunks.push(chunk);}let parsed;try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))||'{}');}catch{fail(400,'Het verzoek bevat ongeldige gegevens.');}if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')fail(400,'Het verzoek bevat ongeldige gegevens.');return parsed;}
  const handler=async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
+   headers(res,true);
+   const session=cookieSession(req);
+   if(!session && req.method==='GET' && ['/uren','/uren/'].includes(url.pathname)){res.writeHead(302,{Location:'/login'});res.end();return;}
+   if(!session)fail(401,'Meld je aan om verder te gaan.');
+   if(!hasRouteAccess(session.user,'uren'))fail(403,'Je hebt geen toegang tot Uren.');
+   if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
+   if(url.pathname==='/uren'){res.writeHead(308,{Location:'/uren/'+url.search});res.end();return;}
+   const {urenHandler}=await import('./uren/dashboard.mjs');
+   serveUren??=urenHandler(dataDir);
+   const origin=canonicalOrigin?.host===req.headers.host?canonicalOrigin.origin:`${secureCookies?'https':'http'}://${req.headers.host}`;
+   return await serveUren(req,res,url,origin,session.user);
+  }
   // Compare the actual host only: HTTPS terminates at Railway before this server.
   if(canonicalOrigin&&['GET','HEAD'].includes(req.method)&&assets.has(url.pathname)&&req.headers.host?.toLowerCase()!==canonicalOrigin.host&&!aliasHosts.has(req.headers.host?.toLowerCase())){headers(res);res.writeHead(308,{Location:canonicalOrigin.origin+url.pathname+url.search});res.end();return;}
   if(req.method==='GET'&&url.pathname==='/health')return json(res,200,{ok:true});

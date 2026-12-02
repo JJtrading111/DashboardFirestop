@@ -99,7 +99,7 @@ test('only the original administrator can change section access and restrictions
   assert.equal((await editor.action('user.access','c-noord',{userId:chief.user.id,sections:{leads:false}})).status,403);
   assert.equal((await owner.action('user.access','c-noord',{userId:owner.user.id,sections:{leads:false}})).status,403);
   assert.equal((await owner.action('user.access','c-noord',{userId:chief.user.id,sections:{unknown:false}})).status,400);
-  const blocks={leads:false,sources:false,people:false,settings:false,calculator:false};
+  const blocks={leads:false,sources:false,people:false,settings:false,calculator:false,uren:false};
   accepted(await owner.action('user.access','c-noord',{userId:chief.user.id,sections:blocks}));
   const restricted=accepted(await chief.state()).state;
   assert.deepEqual(restricted.users.find(u=>u.id===chief.user.id).sectionAccess,blocks);

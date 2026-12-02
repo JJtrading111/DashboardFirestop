@@ -44,7 +44,7 @@ async function fixture(t){
 
 test('menu order is persisted for all accounts, including an account with settings disabled, and survives restart',async t=>{
  const f=await fixture(t),seller=await f.member();
- const order={sections:['calculator','management','sales'],items:{sales:['reports','calls'],management:['settings','team']}};
+ const order={sections:['calculator','management','sales','uren'],items:{sales:['reports','calls'],management:['settings','team']}};
  const result=accepted(await f.owner.action('navigation.update',{order})).result.navigationOrder;
  assert.deepEqual(result.sections,order.sections);assert.deepEqual(result.items.sales.slice(0,2),['reports','calls']);
  assert.equal(result.items.sales.length,navigationSections[0].items.length);
@@ -171,4 +171,18 @@ test('the original administrator can change menu order after deleting the final 
  accepted(await f.owner.action('company.delete',{companyId:'c-noord',confirmed:true},'c-noord'));
  const result=accepted(await f.owner.action('navigation.update',{order:{sections:['management']}},''));
  assert.equal(result.state.companies.length,0);assert.equal(result.state.settings.navigationOrder.sections[0],'management');
+});
+
+test('Uren opens on the dashboard origin and checks menu permission on its own API',async t=>{
+ const f=await fixture(t);
+ const worker=await f.member();
+ assert.equal((await worker.request('/uren/api/session')).status,403);
+ assert.equal((await f.owner.request('/uren')).headers.location,'/uren/');
+ const session=accepted(await f.owner.request('/uren/api/session'));
+ assert.equal(session.demo,true);
+ assert.ok(session.accounts.some(user=>user.role==='worker'));
+ const login=await f.owner.request('/uren/api/auth/demo',{method:'POST',body:{id:'demo-admin'}});
+ assert.equal(login.status,200);
+ assert.match(login.headers['set-cookie'],/Path=\/uren\//);
+ assert.equal((await worker.request('/uren/assets/app.js')).status,403);
 });
