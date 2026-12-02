@@ -393,7 +393,7 @@ function hydrateMaps(scope){
       node.replaceChildren();
       const map=L.map(node,{scrollWheelZoom:false,attributionControl:true}).setView([options.lat,options.lng],options.zoom||14);
       map.attributionControl.setPrefix(false);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{minZoom:4,maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{minZoom:4,maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-bijdragers</a>'}).addTo(map);
       const style={className:'map-pin',iconSize:[20,20],iconAnchor:[10,10]};
       const marker=L.marker([options.lat,options.lng],{icon:L.divIcon({ ...style }),title:options.label||'Project',draggable:!!options.edit}).addTo(map);
       const circle=options.radius?L.circle([options.lat,options.lng],{radius:options.radius,color:'#C2410C',weight:2,fillOpacity:.14}).addTo(map):null;
