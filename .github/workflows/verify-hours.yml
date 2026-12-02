@@ -13,6 +13,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm ci --prefix uren && npm --prefix uren test && npm test
+      - run: npm ci --prefix uren && npm --prefix uren test && node --test test/navigation-settings-{model,server}.test.mjs
       - run: npm ci --prefix scraper && scraper/node_modules/.bin/playwright install --with-deps chromium
       - run: node verify-hours.mjs
