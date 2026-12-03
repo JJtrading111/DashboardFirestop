@@ -25,11 +25,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const query=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
   // Capture the existing workspace once. New or renamed companies must be linked by a chief.
-  const isFlameguard=name=>['flameguard','flameguard bv'].includes(String(name||'').trim().toLowerCase());
-  if(!one("SELECT 1 FROM steel_profile_recovery WHERE profile='flameguard'")){
-    const s=readState(),active=s.companies.filter(c=>isFlameguard(c.name));
-    const unique=active.length===1&&!(s.archivedCompanies||[]).some(c=>isFlameguard(c.name));
-    run("INSERT OR IGNORE INTO steel_profile_recovery(profile,company) VALUES('flameguard',?)",unique?active[0].id:null);
+  const profileKey=name=>String(name||'').trim().toLowerCase().replace(/\s+b\.?v\.?$/,'');
+  for(const key of ['flameguard','flamestop','flameseal','firestop','in2fire','hestia brandpreventie']){
+    if(one('SELECT 1 FROM steel_profile_recovery WHERE profile=?',key))continue;
+    const s=readState(),active=s.companies.filter(c=>profileKey(c.name)===key);
+    const unique=active.length===1&&!(s.archivedCompanies||[]).some(c=>profileKey(c.name)===key);
+    run('INSERT OR IGNORE INTO steel_profile_recovery(profile,company) VALUES(?,?)',key,unique?active[0].id:null);
   }
   const grants=u=>JSON.parse(one('SELECT json FROM steel_access WHERE user=?',u.id)?.json||'{}');
   function allowed(u,cid,task){
@@ -60,14 +61,15 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   async function ensureCalculatorCompany(session,cid){
     if(settings(cid).nativeId)return;
-    const pending=()=>one("SELECT 1 FROM steel_profile_recovery WHERE profile='flameguard' AND company=?",cid);
+    const key=one('SELECT profile FROM steel_profile_recovery WHERE company=?',cid)?.profile;
+    const pending=()=>key&&one('SELECT 1 FROM steel_profile_recovery WHERE profile=? AND company=?',key,cid);
     const matches=()=>{
-      const s=readState(),candidates=s.companies.filter(c=>isFlameguard(c.name));
-      return candidates.length===1&&candidates[0].id===cid&&!(s.archivedCompanies||[]).some(c=>isFlameguard(c.name));
+      const s=readState(),candidates=s.companies.filter(c=>profileKey(c.name)===key);
+      return candidates.length===1&&candidates[0].id===cid&&!(s.archivedCompanies||[]).some(c=>profileKey(c.name)===key);
     };
     const manual=()=>fail(409,'De hoofdbeheerder kan onder Beheer → Instellingen → Staaltraject het Calculator-bedrijf kiezen.');
     if(!pending()||!matches())manual();
-    const profile=await remote(session,cid,'resolve-flameguard');
+    const profile=await remote(session,cid,key==='flameguard'?'resolve-flameguard':'resolve-profile');
     transaction(()=>{
       const cfg=settings(cid);
       if(cfg.nativeId)return;
@@ -173,6 +175,16 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
+    if(p.action==='openWorkspace'){
+      const eligible=s.companies.filter(c=>canCalculate(u,c.id));
+      if(!eligible.length)fail(403,'Je hebt geen calculatierechten. Vraag je hoofdbeheerder om toegang.');
+      for(const c of eligible){
+        if(!settings(c.id).nativeId&&one('SELECT 1 FROM steel_profile_recovery WHERE company=?',c.id)){
+          try{await ensureCalculatorCompany(session,c.id);}catch(error){if(error.status!==409)throw error;}
+        }
+      }
+      return {url:calculator+'/api/dashboard/embedded-open',code:identity.issue(session,'','open')};
+    }
     if(!co)fail(404,'Bedrijf niet gevonden.');
     const admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     if(p.action==='catalog'){if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');return remote(session,cid,'catalog');}
@@ -213,6 +225,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       need(u,cid,'calculeren');if(j.won)fail(409,'Dit traject is gegund.');await ensureCalculatorCompany(session,cid);
       const {id}=await remote(session,cid,'create',0,{id:j.id,name:j.name});
       if(!Number.isSafeInteger(id)||id<1)fail(503,'De Calculator gaf geen berekening terug.');
+      if(p.embedded===true)return {url:calculator+'/api/dashboard/embedded-open',code:identity.issue(session,'','open',id)};
       return {url:calculator+'/api/dashboard/open',code:identity.issue(session,cid,'open',id)};
     }
     if(p.action==='snapshot'){

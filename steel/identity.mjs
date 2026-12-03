@@ -8,17 +8,26 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     expires INTEGER NOT NULL, project INTEGER NOT NULL DEFAULT 0
   ); CREATE INDEX IF NOT EXISTS steel_identity_expiry ON steel_identity(expires)`);
   function issue(session,cid,purpose,project=0,job=null) {
-    if(purpose==='catalog'?!session.user||session.user.role!=='hoofdbeheerder':!canCalculate(session.user,cid))fail(403,'Geen calculatierechten voor dit bedrijf.');
+    const workspace=cid===''&&(purpose==='open'||purpose==='session');
+    if(workspace?!readState().companies.some(c=>canCalculate(session.user,c.id)):purpose==='catalog'?!session.user||session.user.role!=='hoofdbeheerder':!canCalculate(session.user,cid))fail(403,'Geen calculatierechten voor dit bedrijf.');
     const code=newToken(),expires=purpose==='session'?session.expires_at:Math.min(session.expires_at,Date.now()+60000);
     db.prepare('DELETE FROM steel_identity WHERE expires<=?').run(Date.now());
     db.prepare('INSERT INTO steel_identity VALUES(?,?,?,?,?,?)').run(hash(code),session.token_hash,cid,purpose,expires,job?JSON.stringify(job):project);
     return code;
   }
   function exchange(code,purpose) {
-    if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!['open','session','snapshot','list','catalog','create','resolve-flameguard'].includes(purpose))fail(401,'Ongeldige Calculator-aanmelding.');
+    if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!['open','session','snapshot','list','catalog','create','resolve-flameguard','resolve-profile'].includes(purpose))fail(401,'Ongeldige Calculator-aanmelding.');
     const row=db.prepare('SELECT i.*,s.user_id,s.expires_at FROM steel_identity i JOIN sessions s ON s.token_hash=i.session_hash WHERE i.digest=? AND i.purpose=? AND min(i.expires,s.expires_at)>?').get(hash(code),purpose,Date.now());
     if(!row)fail(401,'De dashboardaanmelding is verlopen.');
     const state=readState(),user=state.users.find(u=>u.id===row.user_id&&u.status==='actief'),company=state.companies.find(c=>c.id===row.company);
+    if(user&&row.company===''&&(purpose==='open'||purpose==='session')){
+      const eligible=state.companies.filter(c=>canCalculate(user,c.id));
+      if(!eligible.length)fail(403,'Je calculatierechten zijn ingetrokken.');
+      const profiles=eligible.map(c=>({name:c.name,id:settings(c.id).nativeId}));
+      if(purpose==='open')db.prepare('DELETE FROM steel_identity WHERE digest=?').run(row.digest);
+      return {userId:user.id,name:user.name,email:user.email,profiles,projectId:Number(row.project)||0,
+        ...(purpose==='open'?{lease:issue({user,expires_at:row.expires_at,token_hash:row.session_hash},'','session')}:{})};
+    }
     if(!user||!company||(purpose==='catalog'?user.role!=='hoofdbeheerder':!canCalculate(user,company.id)))fail(403,'Calculatierechten zijn ingetrokken.');
     if(purpose!=='session')db.prepare('DELETE FROM steel_identity WHERE digest=?').run(row.digest);
     const config=settings(company.id);

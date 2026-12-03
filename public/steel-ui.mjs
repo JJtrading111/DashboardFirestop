@@ -55,7 +55,10 @@ class SteelWorkspace extends HTMLElement{
     const choose=companies.length>1?'<label>Bedrijf<select name="chooseCompany">'+companies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>':'';
     const jobs=d.jobs.filter(j=>j.company===this.cid);
     if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Staalcalculatie aanvragen')+'</form>':'';
-    if(view==='calculator')html='<h1>Calculator</h1>'+choose+(co?'<article><h2>'+escape(co.name)+'</h2><form>'+btn('open','Open Calculator met dashboardaccount')+'</form></article><h2>Staalcalculaties</h2>'+this.jobCards(jobs,true):'<p>Er zijn geen calculatiebedrijven toegewezen.</p>');
+    if(view==='calculator'){
+      const visible=d.jobs.filter(j=>companies.some(c=>c.id===j.company));
+      html=visible.length?'<details><summary>Staalcalculaties uit leads ('+visible.length+')</summary>'+this.jobCards(visible,true)+'</details>':'';
+    }
     if(view==='offers'){
       const permitted=new Set(companies.map(c=>c.id));
       const offers=d.jobs.filter(j=>permitted.has(j.company)).sort((a,b)=>offerDate(b)-offerDate(a)||a.id.localeCompare(b.id));
@@ -107,18 +110,52 @@ class SteelWorkspace extends HTMLElement{
     for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=Number(p[k]);
     if(action==='retry'&&p.status==='onzeker'){if(!confirm('Gecontroleerd in Verzonden items dat deze mail niet is verstuurd?'))return;p.checked=true;}
     if(['award','lost','send','remind'].includes(action)&&!confirm({award:'Akkoord definitief vastleggen?',lost:'Deze inschrijver afsluiten?',send:'Deze offerte afzonderlijk naar de gekozen inschrijvers versturen?',remind:'Deze inschrijver een herinnering sturen?'}[action]))return;
-    const nativeOpen=action==='open'||action==='createCalc';
-    const targetName='msgroup-calculator-'+Date.now();
-    const tab=nativeOpen?window.open('about:blank',targetName):null;
-    if(tab)tab.opener=null;
+    if(action==='createCalc')p.embedded=true;
     this.busy=true;button.disabled=true;
     try{
       const result=await this.api('steel/action',p);
-      if(action==='open'||action==='createCalc'){const target=tab?.closed?document:(tab?.document||document);const policy=target.createElement('meta');policy.name='referrer';policy.content='strict-origin';target.head.append(policy);const f=target.createElement('form');f.method='POST';f.action=result.url;f.innerHTML=hidden('code',result.code);target.body.append(f);f.submit();f.remove();return;}
+      if(action==='createCalc'){document.querySelector('ms-calculator')?.open(result);return;}
       if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
       if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}
       this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':'Opgeslagen.');
-    }catch(e){tab?.close();this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
+    }catch(e){this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
   }
 }
 customElements.define('steel-workspace',SteelWorkspace);
+
+class EmbeddedCalculator extends HTMLElement {
+  onFrameMessage=event=>{
+    if(event.origin==='https://firestop-calculatie-production.up.railway.app'&&event.source===this.querySelector('iframe')?.contentWindow&&event.data==='msgroup:calculator-opnieuw')this.start();
+  };
+  disconnectedCallback(){window.removeEventListener('message',this.onFrameMessage);}
+  connectedCallback(){
+    window.addEventListener('message',this.onFrameMessage);
+    this.innerHTML='<p role="status">Calculator wordt geopend…</p><button type="button" class="button secondary" hidden>Opnieuw openen</button>';
+    this.querySelector('button').onclick=()=>this.start();
+    this.start();
+  }
+  async start(){
+    const message=this.querySelector('p'),retry=this.querySelector('button');
+    retry.hidden=true;message.hidden=false;message.textContent='Calculator wordt geopend…';
+    try{
+      const session=await (await fetch('/api/session',{cache:'no-store'})).json();
+      if(session.user?.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan bij MSGroup System.');
+      const response=await fetch('/api/steel/action',{method:'POST',headers:{'content-type':'application/json','x-csrf-token':session.csrfToken},body:JSON.stringify({action:'openWorkspace'}),cache:'no-store'});
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||'Openen van de calculator is mislukt.');
+      if(this.isConnected)this.open(result);
+    }catch(error){if(this.isConnected){message.textContent=error.message;retry.hidden=false;}}
+  }
+  open(result){
+    if(result.url!=='https://firestop-calculatie-production.up.railway.app/api/dashboard/embedded-open')throw Error('Onbekend calculatoradres.');
+    const frame=document.createElement('iframe');
+    frame.title='Staalcalculator';frame.className='embedded-calculator';
+    this.querySelector('iframe')?.remove();this.append(frame);
+    const target=frame.contentDocument,policy=target.createElement('meta');
+    policy.name='referrer';policy.content='strict-origin';target.head.append(policy);
+    const form=target.createElement('form');
+    form.method='POST';form.action=result.url;form.innerHTML=hidden('code',result.code);target.body.append(form);
+    form.submit();this.querySelector('p').hidden=true;
+  }
+}
+customElements.define('ms-calculator',EmbeddedCalculator);

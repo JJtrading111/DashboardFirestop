@@ -84,24 +84,36 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal((await f.snapshot()).users.find(u=>u.id===f.colleague.user.id).menuAccess,undefined);
  });
 
- await t.test('the calculator handoff sends a single-use code and the dashboard origin to the new tab',async t=>{
+ await t.test('de calculator opent vanzelf in het dashboard en behoudt het project tijdens het verversen',async t=>{
   const f=await fixture(t),cid='c-noord';
   const state=(await f.dispatch('/api/steel/state',{headers:f.owner.headers})).json();
   const config=state.companies.find(c=>c.id===cid).config;
   assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{...config,action:'settings',company:cid,nativeId:31}})).status,200);
-  const launch='https://firestop-calculatie-production.up.railway.app/api/dashboard/open';
+  const launch='https://firestop-calculatie-production.up.railway.app/api/dashboard/embedded-open';
   let capture;
   const requestInfo=new Promise(resolve=>{capture=resolve;});
-  await f.context.route(launch,async route=>{
+  const target=new URL('/werkplek-test',launch).href;
+  let receivedCookie=false;
+  await f.page.route(target,async route=>{
+   receivedCookie=(await route.request().allHeaders()).cookie?.includes('msgroup.calculator=browser-fixture')===true;
+   await route.fulfill({contentType:'text/plain',body:'OK'});
+  });
+  await f.page.route(launch,async route=>{
    const request=route.request();capture({origin:(await request.allHeaders()).origin,code:new URLSearchParams(request.postData()).get('code')});
-   await route.fulfill({contentType:'text/html',body:'<title>Werkplek geopend</title>'});
+   await route.fulfill({contentType:'text/html',headers:{'set-cookie':'msgroup.calculator=browser-fixture; Path=/; Secure; HttpOnly; SameSite=None; Partitioned'},body:'<title>Werkplek geopend</title><input aria-label="Projectnaam" disabled><script>fetch("/werkplek-test").then(()=>{document.querySelector("input").disabled=false})</script>'});
   });
   await f.navigate('calculator');
-  await f.page.getByRole('button',{name:'Open Calculator met dashboardaccount'}).click();
+  const frame=f.page.frameLocator('iframe[title="Staalcalculator"]');
+  await frame.getByRole('textbox').fill('Mijn onopgeslagen project');
+  assert.equal(await f.page.locator('#company-switch,[name=chooseCompany]').count(),0);
+  await f.tick();
+  assert.equal(await frame.getByRole('textbox').inputValue(),'Mijn onopgeslagen project');
+  assert.equal(f.context.pages().length,1);
+  assert.ok(receivedCookie,'De aparte calculatorsessie blijft beschikbaar in het ingesloten venster.');
   const handoff=await requestInfo;
   assert.equal(handoff.origin,origin);
   const auth=await f.dispatch('/api/steel/identity',{method:'POST',body:{code:handoff.code,purpose:'open'}});
-  assert.equal(auth.status,200);assert.equal(auth.json().nativeId,31);
+  assert.equal(auth.status,200);assert.ok(auth.json().profiles.some(c=>c.id===31));
  });
 
  await t.test('a lead request appears once under Offertes and company settings save from the browser',async t=>{
