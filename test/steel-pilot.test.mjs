@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {Readable} from 'node:stream';
 import {createApp} from '../server.mjs';
 import {graphMail} from '../steel/mail.mjs';
@@ -22,6 +26,30 @@ function browser(app){
     cmd:async(companyId,type,payload)=>(await request('/api/action',{type,companyId,payload})).result,
     state:()=>request('/api/steel/state')};
 }
+test('Een bestaande Flameguard-werkplek krijgt één vaste koppeling en een nieuw bedrijf met een vergelijkbare naam krijgt geen toegang',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'msgroup-profile-'));
+  let resolves=0;
+  const opts={dataDir:dir,publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
+    steelCalculator:({exchange,code,purpose})=>{assert.equal(purpose,'resolve-flameguard');assert.equal(exchange(code,purpose).companyName,'Flameguard');resolves++;return {id:17};}};
+  const initial=createApp(opts);await initial.close();
+  const db=new DatabaseSync(join(dir,'dashboard.sqlite'));
+  const state=JSON.parse(db.prepare('SELECT json FROM app_state WHERE id=1').get().json);
+  state.companies[0].name='Flameguard';
+  db.prepare('UPDATE app_state SET json=? WHERE id=1').run(JSON.stringify(state));
+  db.exec('DROP TABLE steel_profile_recovery');db.close();
+  let instance=createApp(opts);
+  t.after(async()=>{await instance.close();await rm(dir,{recursive:true,force:true});});
+  let user=browser(instance);await user.request('/api/auth/login',{email:opts.adminEmail,password});
+  const config=(await user.state()).companies.find(c=>c.id==='c-noord').config;
+  await user.act('c-noord','settings',{...config,threshold:60});
+  const first=await user.act('c-noord','open');
+  assert.equal((await user.request('/api/steel/identity',{code:first.code,purpose:'open'})).nativeId,17);
+  await instance.close();instance=createApp(opts);user=browser(instance);await user.request('/api/auth/login',{email:opts.adminEmail,password});
+  await user.act('c-noord','open');assert.equal(resolves,1);
+  const c=(await user.cmd('c-noord','company.create',{name:'Flameguard BV'})).company;
+  await user.act(c.id,'open',{},409);assert.equal(resolves,1);
+});
+
 test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, klok en rolmelding',async t=>{
   const sent=[];
   const opts={dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,seedDemoData:false,

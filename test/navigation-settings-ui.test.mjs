@@ -84,6 +84,26 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal((await f.snapshot()).users.find(u=>u.id===f.colleague.user.id).menuAccess,undefined);
  });
 
+ await t.test('the calculator handoff sends a single-use code and the dashboard origin to the new tab',async t=>{
+  const f=await fixture(t),cid='c-noord';
+  const state=(await f.dispatch('/api/steel/state',{headers:f.owner.headers})).json();
+  const config=state.companies.find(c=>c.id===cid).config;
+  assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{...config,action:'settings',company:cid,nativeId:31}})).status,200);
+  const launch='https://firestop-calculatie-production.up.railway.app/api/dashboard/open';
+  let capture;
+  const requestInfo=new Promise(resolve=>{capture=resolve;});
+  await f.context.route(launch,async route=>{
+   const request=route.request();capture({origin:(await request.allHeaders()).origin,code:new URLSearchParams(request.postData()).get('code')});
+   await route.fulfill({contentType:'text/html',body:'<title>Werkplek geopend</title>'});
+  });
+  await f.navigate('calculator');
+  await f.page.getByRole('button',{name:'Open Calculator met dashboardaccount'}).click();
+  const handoff=await requestInfo;
+  assert.equal(handoff.origin,origin);
+  const auth=await f.dispatch('/api/steel/identity',{method:'POST',body:{code:handoff.code,purpose:'open'}});
+  assert.equal(auth.status,200);assert.equal(auth.json().nativeId,31);
+ });
+
  await t.test('a lead request appears once under Offertes and company settings save from the browser',async t=>{
   const f=await fixture(t);
   const panel=f.page.locator('steel-workspace[view="settings"]');
@@ -101,6 +121,23 @@ test('menu order and per-user section visibility work through the real browser a
   await f.page.getByRole('heading',{name:f.lead.title,exact:true}).waitFor();
   assert.equal(await f.page.locator('steel-workspace[view="offers"] article').count(),1);
   assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('offertekaarten tonen alle bedrijven voor hoofdbeheer en alleen het eigen bedrijf voor bedrijfsbeheer',async t=>{
+  for(const role of ['hoofdbeheerder','bedrijfsbeheerder']){
+   const f=await fixture(t,{role}),other=f.otherCompany.id;
+   const request=async company=>assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{company,action:'request',lead:f.lead.id}})).status,200);
+   await request('c-noord');await request(other);
+   await f.navigate('offers');
+   const panel=f.page.locator('steel-workspace[view="offers"]'),cards=panel.locator('article');
+   await cards.first().waitFor();
+   assert.equal(await panel.locator('[name=chooseCompany]').count(),0);
+   if(role==='hoofdbeheerder'){
+    assert.equal(await f.page.locator('#company-switch').count(),0);
+    assert.equal(await cards.count(),2);assert.ok((await cards.first().innerText()).includes(f.otherCompany.name));
+    const dates=await cards.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime));assert.ok(dates[0]>=dates[1]);
+   }else{assert.equal(await cards.count(),1);assert.ok(!(await panel.innerText()).includes(f.otherCompany.name));}
+  }
  });
 
  await t.test('the chief can reorder sections and children, and the saved order survives reload',async t=>{

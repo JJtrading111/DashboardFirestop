@@ -13,6 +13,7 @@ const chief=u=>u?.role==='hoofdbeheerder';
 const ts=()=>Date.now();
 export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,hours,mail=graphMail(),transport,writeState}){
   db.exec(`CREATE TABLE IF NOT EXISTS steel_settings(company TEXT PRIMARY KEY,native_id INTEGER UNIQUE,json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS steel_profile_recovery(profile TEXT PRIMARY KEY,company TEXT);
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT NOT NULL,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
   CREATE TABLE IF NOT EXISTS steel_versions(job TEXT NOT NULL,v INTEGER NOT NULL,created INTEGER NOT NULL,actor TEXT NOT NULL,calc INTEGER NOT NULL,cents INTEGER NOT NULL,minutes INTEGER NOT NULL,pdf BLOB NOT NULL, PRIMARY KEY(job,v));
@@ -23,6 +24,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   UPDATE steel_mail SET status='onzeker',error='Verzending onderbroken. Controleer Verzonden items.' WHERE status='bezig';`);
   const query=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
+  // Capture the existing workspace once. New or renamed companies must be linked by a chief.
+  const isFlameguard=name=>['flameguard','flameguard bv'].includes(String(name||'').trim().toLowerCase());
+  if(!one("SELECT 1 FROM steel_profile_recovery WHERE profile='flameguard'")){
+    const s=readState(),active=s.companies.filter(c=>isFlameguard(c.name));
+    const unique=active.length===1&&!(s.archivedCompanies||[]).some(c=>isFlameguard(c.name));
+    run("INSERT OR IGNORE INTO steel_profile_recovery(profile,company) VALUES('flameguard',?)",unique?active[0].id:null);
+  }
   const grants=u=>JSON.parse(one('SELECT json FROM steel_access WHERE user=?',u.id)?.json||'{}');
   function allowed(u,cid,task){
     if(!u||!cid)return false;
@@ -50,6 +58,27 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!response.ok){const e=await response.json().catch(()=>({}));fail(response.status>=500?503:response.status,e.error||'De Calculator kon dit verzoek niet verwerken.');}
     return response.json();
   }
+  async function ensureCalculatorCompany(session,cid){
+    if(settings(cid).nativeId)return;
+    const pending=()=>one("SELECT 1 FROM steel_profile_recovery WHERE profile='flameguard' AND company=?",cid);
+    const matches=()=>{
+      const s=readState(),candidates=s.companies.filter(c=>isFlameguard(c.name));
+      return candidates.length===1&&candidates[0].id===cid&&!(s.archivedCompanies||[]).some(c=>isFlameguard(c.name));
+    };
+    const manual=()=>fail(409,'De hoofdbeheerder kan onder Beheer → Instellingen → Staaltraject het Calculator-bedrijf kiezen.');
+    if(!pending()||!matches())manual();
+    const profile=await remote(session,cid,'resolve-flameguard');
+    transaction(()=>{
+      const cfg=settings(cid);
+      if(cfg.nativeId)return;
+      if(!pending()||!matches()||!Number.isSafeInteger(profile?.id)||profile.id<=0||one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',profile.id,cid))manual();
+      if(!one('SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?',session.token_hash,ts()))fail(401,'De dashboardaanmelding is verlopen.');
+      need(readState().users.find(u=>u.id===session.user.id&&u.status==='actief'),cid,'calculeren');
+      cfg.nativeId=profile.id;
+      run('INSERT INTO steel_settings(company,native_id,json) VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,profile.id,JSON.stringify(cfg));
+      run('UPDATE steel_profile_recovery SET company=NULL WHERE company=?',cid);
+    });
+  }
   function minutes(cid,jid){return hours(cid).used(jid);}
   function state(u){
     const s=readState(),admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
@@ -62,7 +91,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const own=chief(u)||u.companyId===c.id;
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
-      for(const row of query('SELECT j.*,v.cents,v.minutes,v.calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version WHERE company=? ORDER BY j.created DESC',c.id)){
+      for(const row of query('SELECT j.*,v.created AS offerCreated,v.cents,v.minutes,v.calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version WHERE company=? ORDER BY j.created DESC',c.id)){
         if(!sales&&!canCalculate(u,c.id)&&(!row.won||!project&&!showAlert))continue;
         if(!own){jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc});continue;}
         const used=row.planned?minutes(c.id,row.id):0;
@@ -153,7 +182,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const roles={};for(const r of steelRoles){const perms=p.roles?.[r];if(!Array.isArray(perms)||perms.some(t=>!tasks.includes(t)))fail(400,'Ongeldige rolrechten.');roles[r]=[...new Set(perms)];}
       if(p.nativeId&&one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',p.nativeId,cid))fail(409,'Dit Calculator-bedrijf is al gekoppeld.');
       const cfg={sender:String(p.sender||'').trim().toLowerCase(),nativeId:p.nativeId,threshold:p.threshold,hoursPerDay:p.hoursPerDay,reminderWeeks:p.reminderWeeks,autoReminder:p.autoReminder===true,subject:text(p.subject,180),message:text(p.message,4000),reminder:text(p.reminder,4000),roles};
-      run('INSERT INTO steel_settings VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,cfg.nativeId,JSON.stringify(cfg));return {ok:true};
+      const selectedOrRemoved=cfg.nativeId||settings(cid).nativeId;
+      run('INSERT INTO steel_settings VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,cfg.nativeId,JSON.stringify(cfg));
+      if(selectedOrRemoved)run('UPDATE steel_profile_recovery SET company=NULL WHERE company=?',cid);
+      return {ok:true};
     }
     if(p.action==='access'){
       if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');
@@ -165,7 +197,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         }});return {ok:true};
     }
     if(p.action==='open'||p.action==='list'){
-      need(u,cid,'calculeren');if(!settings(cid).nativeId)fail(409,'Kies eerst het bijbehorende Calculator-bedrijf bij Beheer.');
+      need(u,cid,'calculeren');await ensureCalculatorCompany(session,cid);
       if(p.action==='list')return remote(session,cid,'list');
       return {url:calculator+'/api/dashboard/open',code:identity.issue(session,cid,'open',Number.isSafeInteger(p.calc)&&p.calc>0?p.calc:0)};
     }
@@ -178,13 +210,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(p.action==='createCalc'){
-      need(u,cid,'calculeren');if(j.won)fail(409,'Dit traject is gegund.');
+      need(u,cid,'calculeren');if(j.won)fail(409,'Dit traject is gegund.');await ensureCalculatorCompany(session,cid);
       const {id}=await remote(session,cid,'create',0,{id:j.id,name:j.name});
       if(!Number.isSafeInteger(id)||id<1)fail(503,'De Calculator gaf geen berekening terug.');
       return {url:calculator+'/api/dashboard/open',code:identity.issue(session,cid,'open',id)};
     }
     if(p.action==='snapshot'){
       need(u,cid,'calculeren');if(j.won||!Number.isSafeInteger(p.calc)||p.calc<1)fail(409,'Kies een open calculatie.');
+      await ensureCalculatorCompany(session,cid);
       const snap=await remote(session,cid,'snapshot',p.calc);
       const pdf=Buffer.from(snap.pdf||'','base64'),mins=Math.round(snap.days*settings(cid).hoursPerDay*60);
       if(snap.projectId!==p.calc||!Number.isSafeInteger(snap.cents)||snap.cents<=0||!Number.isSafeInteger(mins)||mins<=0||pdf.length>2600000||!pdf.subarray(0,5).equals(Buffer.from('%PDF-')))fail(422,'Deze offerte heeft geen geldig bedrag, urenbudget of PDF.');

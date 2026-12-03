@@ -15,7 +15,7 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     return code;
   }
   function exchange(code,purpose) {
-    if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!['open','session','snapshot','list','catalog','create'].includes(purpose))fail(401,'Ongeldige Calculator-aanmelding.');
+    if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!['open','session','snapshot','list','catalog','create','resolve-flameguard'].includes(purpose))fail(401,'Ongeldige Calculator-aanmelding.');
     const row=db.prepare('SELECT i.*,s.user_id,s.expires_at FROM steel_identity i JOIN sessions s ON s.token_hash=i.session_hash WHERE i.digest=? AND i.purpose=? AND min(i.expires,s.expires_at)>?').get(hash(code),purpose,Date.now());
     if(!row)fail(401,'De dashboardaanmelding is verlopen.');
     const state=readState(),user=state.users.find(u=>u.id===row.user_id&&u.status==='actief'),company=state.companies.find(c=>c.id===row.company);

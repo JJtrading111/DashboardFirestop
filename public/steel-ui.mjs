@@ -1,5 +1,7 @@
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
+const offerDate=j=>j.offerCreated??j.created;
+const formatDate=new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Amsterdam'});
 const ratio=(part,total)=>total?part+' / '+total+' ('+Math.round(part*100/total)+'%)':'—';
 const hours=m=>new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format((m||0)/60);
 const roles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
@@ -54,7 +56,11 @@ class SteelWorkspace extends HTMLElement{
     const jobs=d.jobs.filter(j=>j.company===this.cid);
     if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Staalcalculatie aanvragen')+'</form>':'';
     if(view==='calculator')html='<h1>Calculator</h1>'+choose+(co?'<article><h2>'+escape(co.name)+'</h2><form>'+btn('open','Open Calculator met dashboardaccount')+'</form></article><h2>Staalcalculaties</h2>'+this.jobCards(jobs,true):'<p>Er zijn geen calculatiebedrijven toegewezen.</p>');
-    if(view==='offers')html='<h1>Offertes</h1>'+choose+this.jobCards(jobs,false);
+    if(view==='offers'){
+      const permitted=new Set(companies.map(c=>c.id));
+      const offers=d.jobs.filter(j=>permitted.has(j.company)).sort((a,b)=>offerDate(b)-offerDate(a)||a.id.localeCompare(b.id));
+      html='<h1>Offertes</h1>'+this.jobCards(offers,false);
+    }
     if(view==='projects')html='<h1>Projecten</h1>'+choose+(jobs.filter(j=>j.won).map(j=>this.project(j)).join('')||'<p class="muted">Er zijn nog geen gegunde staalprojecten.</p>');
     if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
     if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
@@ -66,14 +72,18 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.querySelector('#body').innerHTML=html;
   }
   jobCards(jobs,calc){
-    const allowed=this.co?.allowed||[];
-    return jobs.map(j=>{const f=hidden('job',j.id)+hidden('version',j.version);
+    const companies=new Map(this.data.companies.map(c=>[c.id,c]));
+    return jobs.map(j=>{
+      const company=companies.get(j.company),allowed=company?.allowed||[];
+      const f=hidden('company',j.company)+hidden('job',j.id)+hidden('version',j.version);
+      const date=offerDate(j);
+      const context=calc?'':'<p class="muted"><strong>'+escape(company?.name)+'</strong>'+(date?' · '+(j.offerCreated?'Offerte van ':'Aangevraagd op ')+'<time datetime="'+new Date(date).toISOString()+'">'+formatDate.format(date)+'</time>':'')+'</p>';
       const pdf=j.version?'<a class="button secondary small" href="/api/steel/pdf?job='+encodeURIComponent(j.id)+'&amp;version='+j.version+'">Offerte-pdf · versie '+j.version+'</a>':'';
       let controls='';
       if(calc&&!j.won)controls='<form>'+f+btn('createCalc','Open dossier in Calculator')+btn('list','Kies een berekening')+(this.calcJob===j.id?'<label>Berekening<select name="calc">'+(this.calcs||[]).map(x=>option(x.id,x.name,j.calc)).join('')+'</select></label>'+btn('snapshot','Offerte en uren vastleggen'):'')+ '</form>';
       if(!calc&&!j.won&&j.version&&allowed.includes('verzenden'))controls+='<form>'+f+field('Inschrijvers (e-mailadressen, gescheiden door komma’s)','to')+btn('send','Offerte verzenden')+'</form>';
       if(!calc)controls+=(j.contacts||[]).map(ct=>'<details><summary>'+escape(ct.email)+' · '+(ct.closed?'Afgewezen':ct.email===j.winner?'Akkoord':'Opvolgen')+'</summary><div>'+(!j.won&&!ct.closed?'<form>'+f+hidden('to',ct.email)+(allowed.includes('aanvragen')?field('Belnotitie of e-mailreactie','note','','text','')+btn('note','Contact vastleggen')+btn('lost','Afgewezen'):'')+(allowed.includes('verzenden')?btn('remind','Herinnering sturen'):'')+(allowed.includes('gunnen')?btn('award','Akkoord vastleggen'):'')+'</form>':'')+(j.events||[]).filter(e=>e.email===ct.email).map(e=>'<p>'+escape(e.actor)+' · '+escape(e.event)+'</p>').join('')+'</div></details>').join('')+(j.deliveries||[]).map(m=>'<p>'+escape(m.email)+' · '+escape(m.kind)+' v'+m.v+' · '+escape(m.status)+' '+escape(m.error)+'</p>'+(['onzeker','fout'].includes(m.status)&&allowed.includes('verzenden')?'<form>'+f+hidden('delivery',m.id)+hidden('status',m.status)+btn('retry','Opnieuw proberen')+'</form>':'')).join('');
-      return '<article><h3>'+escape(j.name)+'</h3><p>'+(j.won?'Opdracht gegund':j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' · '+money(j.cents)+' excl. btw · '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
+      return '<article><h3>'+escape(j.name)+'</h3>'+context+'<p>'+(j.won?'Opdracht gegund':j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' · '+money(j.cents)+' excl. btw · '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
     }).join('')||'<p class="muted">Nog geen aanvragen. Open een lead en kies Staalcalculatie aanvragen.</p>';
   }
   project(j){
@@ -104,7 +114,7 @@ class SteelWorkspace extends HTMLElement{
     this.busy=true;button.disabled=true;
     try{
       const result=await this.api('steel/action',p);
-      if(action==='open'||action==='createCalc'){const target=tab?.closed?document:(tab?.document||document);const f=target.createElement('form');f.method='POST';f.action=result.url;f.innerHTML=hidden('code',result.code);target.body.append(f);f.submit();f.remove();return;}
+      if(action==='open'||action==='createCalc'){const target=tab?.closed?document:(tab?.document||document);const policy=target.createElement('meta');policy.name='referrer';policy.content='strict-origin';target.head.append(policy);const f=target.createElement('form');f.method='POST';f.action=result.url;f.innerHTML=hidden('code',result.code);target.body.append(f);f.submit();f.remove();return;}
       if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
       if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}
       this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':'Opgeslagen.');
