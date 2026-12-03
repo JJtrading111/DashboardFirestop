@@ -30,7 +30,7 @@ const use=(action,id)=>'data-action="'+h(action)+'"'+(id==null?'':' data-id="'+h
 const btn=(label,action,cls='',symbol,id)=>'<button type="button" class="btn '+cls+'" '+use(action,id)+'>'+(symbol?icon(symbol):'')+h(label)+'</button>';
 const ibtn=(label,action,symbol,id,cls='')=>'<button type="button" class="icon-btn '+cls+'" aria-label="'+h(label)+'" '+use(action,id)+'>'+icon(symbol)+'</button>';
 const badge=(label,kind='')=>'<span class="badge '+kind+'">'+h(label)+'</span>';
-const brand=()=>'<div class="brand"><span class="brand-icon">'+icon('building')+'</span><div><div class="brand-name">MSGroup</div><small>Urenregistratie</small></div></div>';
+const brand=()=>'<div class="brand"><span class="brand-icon">'+icon('building')+'</span><div><div class="brand-name">MSGroup System</div><small>Urenregistratie</small></div></div>';
 const avatar=(name,n=0)=>'<span class="avatar" aria-hidden="true" data-color="'+(n%4)+'">'+h(name.trim().split(/\s+/).filter((_,i,all)=>i===0||i===all.length-1).map(part=>part[0]).join('').toUpperCase())+'</span>';
 const roles={admin:'Beheerder',agency:'Bemiddelaar',worker:'Zzp’er'};
 const opts={timeZone:'Europe/Amsterdam'};

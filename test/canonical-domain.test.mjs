@@ -49,7 +49,7 @@ test('canonical host does not loop behind the HTTP proxy and no APP_URL leaves l
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('location'), undefined);
     if (method === 'HEAD') assert.equal(response.content.length, 0);
-    else assert.match(response.content.toString(), /Bouwberichten Dashboard/);
+    else assert.match(response.content.toString(), /<title>MSGroup System<\/title>/);
   }
   const localRequest = fixture(t, '');
   const local = await localRequest('/');

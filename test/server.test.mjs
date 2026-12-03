@@ -156,7 +156,7 @@ test('account activation, invitations, company boundaries and persistent shared 
     denied(await anonymous.action('settings.update', 'c-noord', {cooldownHours: 0}));
     const index = await anonymous.request('/');
     assert.equal(index.status, 200);
-    assert.match(index.text, /Bouwberichten Dashboard/);
+    assert.match(index.text, /<title>MSGroup System<\/title>/);
     for (const route of ['/server.mjs', '/.env', '/.git/config', '/data/app.sqlite', '/%2e%2e%2fserver.mjs']) {
       const result = await anonymous.request(route);
       assert.equal(result.status, 404, `${route} must not expose private files or a misleading success`);
