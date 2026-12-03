@@ -1,0 +1,97 @@
+import {randomBytes,randomUUID} from 'node:crypto';
+
+const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
+const servicePurposes=new Set(['sent-list','sent-snapshot']);
+
+export function sentOfferImport({db,transaction,settings,readState,transport,fail}){
+  const one=(sql,...args)=>db.prepare(sql).get(...args);
+  const run=(sql,...args)=>db.prepare(sql).run(...args);
+  db.exec(`CREATE TABLE IF NOT EXISTS steel_sent_offers(
+    calc INTEGER PRIMARY KEY,native_id INTEGER,company_name TEXT NOT NULL,name TEXT NOT NULL,
+    case_id TEXT,customer TEXT NOT NULL,moved INTEGER,registered INTEGER NOT NULL,
+    job TEXT UNIQUE,version INTEGER,retry INTEGER NOT NULL DEFAULT 0)`);
+  const tickets=new Map();
+  function exchange(code,purpose){
+    const ticket=tickets.get(code);
+    if(!ticket||ticket.purpose!==purpose||!servicePurposes.has(purpose)||ticket.expires<=Date.now())fail(401,'De offertecontrole is verlopen.');
+    tickets.delete(code);
+    return {projectId:ticket.calc,nativeId:ticket.nativeId};
+  }
+  async function fetchFromCalculator(purpose,calc=0,nativeId=null){
+    const code=randomBytes(32).toString('base64url');
+    tickets.set(code,{purpose,calc,nativeId,expires:Date.now()+60_000});
+    try{
+      if(transport)return await transport({code,purpose,exchange});
+      const response=await fetch(calculatorUrl,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},
+        body:JSON.stringify({code,purpose}),signal:AbortSignal.timeout(purpose==='sent-list'?8000:45000)});
+      if(!response.ok)throw Error('Calculator antwoordde met '+response.status);
+      return await response.json();
+    }finally{tickets.delete(code);}
+  }
+  function link(row,companies){
+    if(!row.native_id)return;
+    const cid=one('SELECT company FROM steel_settings WHERE native_id=?',row.native_id)?.company;
+    if(!companies.has(cid))return;
+    const existing=row.case_id?one('SELECT * FROM steel_jobs WHERE id=? AND company=?',row.case_id,cid):
+      one('SELECT j.* FROM steel_jobs j JOIN steel_versions v ON v.job=j.id WHERE v.calc=? AND j.company=? ORDER BY v.created DESC LIMIT 1',row.calc,cid);
+    if(row.case_id&&!existing)return;
+    const job=existing?.id||randomUUID();
+    if(one('SELECT 1 FROM steel_sent_offers WHERE job=? AND calc<>?',job,row.calc))return;
+    if(!existing)run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',job,cid,row.name,row.registered);
+    const version=one('SELECT v FROM steel_versions WHERE job=? AND calc=? ORDER BY v DESC LIMIT 1',job,row.calc)?.v??null;
+    run('UPDATE steel_sent_offers SET job=?,version=? WHERE calc=?',job,version,row.calc);
+    run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',job,row.moved??row.registered,'Calculator','Opgenomen vanuit Offerte verzonden');
+    console.info('Calculator-offerte gekoppeld aan Offertes, calculatienummer '+row.calc);
+  }
+  function register(rows){
+    if(!Array.isArray(rows))throw Error('Ongeldige lijst met calculatoroffertes');
+    const companies=new Set(readState().companies.map(c=>c.id));
+    transaction(()=>{
+      for(const row of rows){
+        if(!Number.isSafeInteger(row.calc)||row.calc<1||typeof row.name!=='string'||!row.name.trim()||!Number.isFinite(Date.parse(row.registeredAt)))continue;
+        const moved=Date.parse(row.movedAt);
+        run(`INSERT INTO steel_sent_offers(calc,native_id,company_name,name,case_id,customer,moved,registered)
+          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(calc) DO UPDATE SET native_id=excluded.native_id WHERE steel_sent_offers.job IS NULL`,
+          row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt));
+      }
+      for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
+    });
+  }
+  async function attach(row){
+    const snap=await fetchFromCalculator('sent-snapshot',row.calc,row.native_id);
+    const mins=Math.round(snap.days*settings(row.company).hoursPerDay*60);
+    const pdf=Buffer.from(snap.pdf||'','base64');
+    if(snap.projectId!==row.calc||!Number.isSafeInteger(snap.cents)||snap.cents<=0||!Number.isFinite(snap.days)||!Number.isSafeInteger(mins)||mins<0||pdf.length>2600000||!pdf.subarray(0,5).equals(Buffer.from('%PDF-')))throw Error('Onvolledige calculatorofferte');
+    transaction(()=>{
+      if(settings(row.company).nativeId!==row.native_id)return;
+      const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',row.job,row.company);
+      if(!j)return;
+      const saved=one('SELECT v FROM steel_versions WHERE job=? AND calc=? ORDER BY v DESC LIMIT 1',j.id,row.calc);
+      if(saved){run('UPDATE steel_sent_offers SET version=? WHERE calc=?',saved.v,row.calc);return;}
+      // Never replace a newer calculation in an existing lead dossier.
+      if(j.version||j.won)return;
+      run('INSERT INTO steel_versions VALUES(?,?,?,?,?,?,?,?)',j.id,1,Date.now(),'Calculator',row.calc,snap.cents,mins,pdf);
+      run('UPDATE steel_jobs SET version=1 WHERE id=?',j.id);
+      run('UPDATE steel_sent_offers SET version=1 WHERE calc=?',row.calc);
+    });
+  }
+  let loading,attachments,failed=false;
+  async function synchronize(){
+    if(!loading)loading=(async()=>{
+      try{register(await fetchFromCalculator('sent-list'));failed=false;}
+      catch(error){if(!failed)console.warn('Calculatoroffertes ophalen mislukt:',error.message);failed=true;}
+    })().finally(()=>{loading=null;});
+    await loading;
+    if(!attachments)attachments=(async()=>{
+      const rows=db.prepare(`SELECT x.*,j.company FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job
+        JOIN steel_settings cfg ON cfg.company=j.company AND cfg.native_id=x.native_id
+        WHERE x.version IS NULL AND j.version=0 AND j.won IS NULL AND x.retry<=? ORDER BY x.retry,x.calc LIMIT 6`).all(Date.now());
+      await Promise.all(rows.map(async row=>{
+        try{await attach(row);}catch{run('UPDATE steel_sent_offers SET retry=? WHERE calc=?',Date.now()+300000,row.calc);}
+      }));
+    })().finally(()=>{attachments=null;});
+    return attachments;
+  }
+  const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
+  return {synchronize,pending,exchange,handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+}

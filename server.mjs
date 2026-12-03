@@ -663,6 +663,7 @@ export function createApp(options={}){
  const steelHours=steelHourStores(dataDir);
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
+ const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
@@ -733,10 +734,13 @@ export function createApp(options={}){
   if(req.method==='GET'&&url.pathname==='/health')return json(res,200,{ok:true});
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
-   if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);return json(res,200,steel.identity.exchange(input.code,input.purpose));}
+   if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
    if(url.pathname.startsWith('/api/steel/')){
     const session=authorized(req);
-    if(url.pathname==='/api/steel/state'&&req.method==='GET')return json(res,200,steel.state(session.user));
+    if(url.pathname==='/api/steel/state'&&req.method==='GET'){
+     if(url.searchParams.get('view')==='offers'&&hasRouteAccess(session.user,'offers')){await steel.sentOffers.synchronize();return json(res,200,steel.state(authorized(req).user));}
+     return json(res,200,steel.state(session.user));
+    }
     if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req)));}
     if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Offerte.pdf"'});res.end(pdf);return;}
     fail(404,'Onderdeel niet gevonden.');
@@ -790,7 +794,7 @@ export function createApp(options={}){
   if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:readFileSync(path.join(ROOT,'public',asset)));
  }catch(error){const status=error instanceof ApiError?error.status:500;if(status===500)console.error('Request failed:',error?.name||'Error');if(!res.headersSent)json(res,status,{error:status===500?'Er ging iets mis. Probeer het opnieuw.':error.message});else res.end();}};
  const server=http.createServer(handler);server.requestTimeout=30000;server.headersTimeout=15000;
- const close=()=>new Promise((resolve,reject)=>{clearInterval(steelTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
+ const close=()=>new Promise((resolve,reject)=>{clearInterval(steelTimer);clearInterval(offerTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
  return{server,handler,close,maintenanceResult};
 }
 
