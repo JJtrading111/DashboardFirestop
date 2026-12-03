@@ -223,19 +223,19 @@ export function reportRows(state, { companyId = 'all', sellerId = 'all', source 
     for (const lead of leads.values()) {
       if (!leadMatchesSource(lead, source)) continue;
       const workspace = state.workspaces[company.id]?.[lead.id];
-      if (!workspace?.ownerId) continue;
-      if (sellerId !== 'all' && sellerId !== workspace.ownerId) continue;
+      const ownerId = workspace?.ownerId || workspace?.formerOwner?.id;
+      if (!ownerId || (sellerId !== 'all' && sellerId !== ownerId)) continue;
       const creationDay = dayInAmsterdam(lead.createdAt);
       if (!creationDay || (from && creationDay < from) || (to && creationDay > to)) continue;
-      const seller = state.users.find(user => user.id === workspace.ownerId);
-      const historicCall = workspace.calls.find(call => call.userId === workspace.ownerId);
+      const seller = state.users.find(user => user.id === ownerId) || workspace.formerOwner;
+      const historicCall = workspace.calls.find(call => call.userId === ownerId);
       const sourceIds = leadSourceIds(lead);
       const attributedSource = source === 'all' ? lead.source : source;
       // Separate membership groups preserve exact per-filter totals without
       // duplicating a lead in its company's overall conversion figures.
-      const key = JSON.stringify([company.id, workspace.ownerId, attributedSource, [...sourceIds].sort()]);
+      const key = JSON.stringify([company.id, ownerId, attributedSource, [...sourceIds].sort()]);
       if (!rows.has(key)) rows.set(key, { companyId: company.id, companyName: company.name,
-        sellerId: workspace.ownerId, sellerName: historicCall?.userName ?? seller?.name ?? 'Voormalige medewerker', source: attributedSource, sourceIds,
+        sellerId: ownerId, sellerName: historicCall?.userName ?? seller?.name ?? 'Voormalige medewerker', source: attributedSource, sourceIds,
         total: 0, contacted: 0, commitments: 0, calculations: 0, conversion: 0 });
       const row = rows.get(key);
       row.total++;

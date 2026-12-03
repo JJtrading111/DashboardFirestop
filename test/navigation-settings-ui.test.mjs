@@ -127,7 +127,8 @@ test('menu order and per-user section visibility work through the real browser a
   for(const role of ['hoofdbeheerder','bedrijfsbeheerder']){
    const f=await fixture(t,{role}),other=f.otherCompany.id;
    const request=async company=>assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{company,action:'request',lead:f.lead.id}})).status,200);
-   await request('c-noord');await request(other);
+   const now=Date.now(),clock=t.mock.method(Date,'now',()=>now-60000);
+   try{await request('c-noord');clock.mock.mockImplementation(()=>now);await request(other);}finally{clock.mock.restore();}
    await f.navigate('offers');
    const panel=f.page.locator('steel-workspace[view="offers"]'),cards=panel.locator('article');
    await cards.first().waitFor();
@@ -138,6 +139,30 @@ test('menu order and per-user section visibility work through the real browser a
     const dates=await cards.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime));assert.ok(dates[0]>=dates[1]);
    }else{assert.equal(await cards.count(),1);assert.ok(!(await panel.innerText()).includes(f.otherCompany.name));}
   }
+ });
+
+ await t.test('hoofdbeheer kan een account na bevestiging verwijderen en de historie blijft zichtbaar',async t=>{
+  const f=await fixture(t),cid='c-noord',user=f.seller.user;
+  await f.action('note.add',{leadId:f.lead.id,text:'Historische notitie'},cid,f.seller);
+  await f.action('call.record',{leadId:f.lead.id},cid,f.seller);
+  const payload={userId:user.id,confirmed:true};
+  assert.equal((await f.requestAction('user.delete',payload,cid,f.manager)).status,403);
+  assert.equal((await f.requestAction('user.delete',{userId:user.id})).status,400);
+  assert.equal((await f.requestAction('user.delete',{userId:f.owner.user.id,confirmed:true})).status,403);
+  await f.navigate('team');
+  const remove=f.page.getByRole('button',{name:'Verwijder gebruiker '+user.name,exact:true});
+  await remove.click();
+  await f.page.getByRole('button',{name:'Annuleren',exact:true}).click();
+  assert.ok((await f.snapshot()).users.some(u=>u.id===user.id));
+  await remove.click();await f.page.getByRole('button',{name:'Gebruiker verwijderen',exact:true}).click();
+  await remove.waitFor({state:'detached'});
+  const s=await f.snapshot();
+  assert.ok(!s.users.some(u=>u.id===user.id));
+  assert.ok(s.callLog.some(c=>c.userId===user.id&&c.userName===user.name));
+  assert.ok(s.workspaces[cid][f.lead.id].notes.some(n=>n.authorId===user.id&&n.authorName===user.name));
+  assert.equal((await f.dispatch('/api/session',{headers:f.seller.headers})).json().authenticated,false);
+  assert.equal((await f.dispatch('/api/auth/login',{method:'POST',body:{email:user.email,password}})).status,401);
+  assert.equal((await f.requestAction('invitation.create',{name:user.name,email:user.email,companyId:cid,role:'verkoper'})).status,200);
  });
 
  await t.test('the chief can reorder sections and children, and the saved order survives reload',async t=>{

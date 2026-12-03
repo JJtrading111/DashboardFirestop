@@ -324,7 +324,7 @@ export function createApp(options={}){
   const now=Date.now(),visibleLeads=s.leads.filter(lead=>isLeadVisibleToCompany(s,lead.id,cid,actor.id,now)),visibleIds=new Set(visibleLeads.map(lead=>lead.id)),hiddenIds=new Set(s.leads.filter(lead=>!visibleIds.has(lead.id)).map(lead=>lead.id));
   const ownWorkspace=s.workspaces[actor.companyId]||{},metadata=lead=>({id:lead.id,source:lead.source,...(Array.isArray(lead.sourceIds)?{sourceIds:[...lead.sourceIds]}:{}),createdAt:lead.createdAt});
   const callSummary=call=>Object.fromEntries(['id','at','userId','userName','outcome'].filter(key=>Object.hasOwn(call,key)).map(key=>[key,call[key]]));
-  const scopedWorkspace=Object.fromEntries(Object.entries(ownWorkspace).map(([leadId,w])=>[leadId,hiddenIds.has(leadId)?{ownerId:w.ownerId||null,commitment:!!w.commitment,calculation:!!w.calculation,commitmentAt:w.commitmentAt??null,calculationAt:w.calculationAt??null,calls:(w.calls||[]).map(callSummary),notes:[],callbacks:[]}:w]));
+  const scopedWorkspace=Object.fromEntries(Object.entries(ownWorkspace).map(([leadId,w])=>[leadId,hiddenIds.has(leadId)?{ownerId:w.ownerId||null,...(w.formerOwner?{formerOwner:w.formerOwner}:{}),commitment:!!w.commitment,calculation:!!w.calculation,commitmentAt:w.commitmentAt??null,calculationAt:w.calculationAt??null,calls:(w.calls||[]).map(callSummary),notes:[],callbacks:[]}:w]));
   const ownHistoricIds=new Set(s.callLog.filter(call=>call.companyId===cid).map(call=>call.leadId));
   const reportLeads=s.leads.filter(lead=>hiddenIds.has(lead.id)&&(ownWorkspace[lead.id]||ownHistoricIds.has(lead.id))).map(metadata);
   const {archivedCompanies,archivedLeads,reportLeads:storedReportLeads,...ownState}=s;
@@ -371,7 +371,7 @@ export function createApp(options={}){
   if(type.startsWith('source.'))requireSection(actor,'sources');
   if(/^(?:company\.|user\.|invitation\.)/.test(type))requireSection(actor,'people');
   if(type.startsWith('settings.'))requireSection(actor,'settings');
-  if(type==='user.update'||type.startsWith('invitation.'))requireAccountEditor(actor);
+  if(type==='user.update'||type==='user.delete'||type.startsWith('invitation.'))requireAccountEditor(actor);
  }
  function requireManager(actor,cid){if(actor.role==='verkoper'||actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je hebt geen beheerrechten voor dit bedrijf.');}
  function sourceConnection(p){let url='';if(p.url!==undefined&&p.url!==''){try{const parsed=new URL(text(p.url,'Bron-URL',500));if(!['https:','http:'].includes(parsed.protocol)||parsed.username||parsed.password||parsed.search||parsed.hash)throw Error();url=parsed.href;}catch{fail(400,'Gebruik een http(s)-URL zonder inloggegevens, tokens of queryparameters.');}}const username=p.username===undefined?'':text(p.username,'Gebruikersnaam',160,0);return{url,username};}
@@ -494,6 +494,7 @@ export function createApp(options={}){
     if(['commitment','calculation'].includes(field)&&typeof p.value!=='boolean')fail(400,'Gebruik een geldig vinkje.');
     const previous=w[field],value=field==='ownerId'?(p.value||null):p.value;
     if(field==='status'&&previous===value)break;
+    if(field==='ownerId')delete w.formerOwner;
     w[field]=value;if(['commitment','calculation'].includes(field))w[field+'At']=p.value?iso(Date.now()):null;
     if(field==='status')addStatusFeed(s,actor,cid,company,lead,previous,value);else addFeed(s,actor,cid,`Opvolging bijgewerkt: ${lead.title}`,lead.id);
     break;
@@ -621,6 +622,25 @@ export function createApp(options={}){
     const entries=Object.entries(p.sections);
     if(entries.some(([key,allowed])=>typeof allowed!=='boolean'||!accessAreas.some(area=>area.key===key)))fail(400,'Kies geldige onderdelen.');
     target.sectionAccess={...target.sectionAccess,...Object.fromEntries(entries)};
+    break;
+   }
+   case'user.delete':{
+    requireChief(actor);
+    const target=s.users.find(u=>u.id===p.userId);
+    if(!target)fail(404,'Deze gebruiker bestaat niet meer.');
+    if(target.id===actor.id||target.id==='u-admin')fail(403,'Dit beheeraccount is beschermd.');
+    if(p.confirmed!==true)fail(400,'Bevestig eerst dat je deze gebruiker wilt verwijderen.');
+    for(const entries of Object.values(s.workspaces))for(const w of Object.values(entries)){
+     if(w.ownerId===target.id){w.formerOwner={id:target.id,name:target.name};w.ownerId=null;}
+     for(const cb of w.callbacks||[])if(cb.assigneeId===target.id&&!cb.done){cb.assigneeId=null;cb.notified=false;}
+    }
+    db.prepare('DELETE FROM steel_identity WHERE session_hash IN (SELECT token_hash FROM sessions WHERE user_id=?)').run(target.id);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+    db.prepare('DELETE FROM credentials WHERE user_id=?').run(target.id);
+    db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);
+    db.prepare("UPDATE invitations SET status='revoked' WHERE status='pending' AND (user_id=? OR email=? COLLATE NOCASE)").run(target.id,target.email);
+    s.users=s.users.filter(u=>u.id!==target.id);
+    addFeed(s,actor,target.companyId||null,`Gebruiker verwijderd: ${target.name}`);
     break;
    }
    case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
