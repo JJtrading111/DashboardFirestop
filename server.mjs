@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {steelWorkflow} from './steel/workflow.mjs';
+import {steelHourStores} from './steel/hours.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID,createHash,scrypt as scryptCallback,scryptSync,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -306,6 +308,11 @@ export function createApp(options={}){
  }
  function csrf(req,session){checkOrigin(req);const value=req.headers['x-csrf-token'],actual=typeof value==='string'?Buffer.from(value):Buffer.alloc(0),expected=Buffer.from(session.csrf);if(actual.length!==expected.length||!timingSafeEqual(actual,expected))fail(403,'Je sessie is gewijzigd. Vernieuw de pagina en probeer opnieuw.');}
  function scoped(s,actor,cid){
+  const view=scopedCompany(s,actor,cid);
+  view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
+  return view;
+ }
+ function scopedCompany(s,actor,cid){
   const chief=actor.role==='hoofdbeheerder';if(!chief&&cid!==actor.companyId)fail(403,'Je kunt alleen je eigen bedrijf openen.');if(chief&&!cid)cid=actor.companyId||s.companies[0]?.id||null;if(!s.companies.some(c=>c.id===cid)&&!(chief&&!cid&&!s.companies.length))fail(404,'Dit bedrijf bestaat niet.');
   const invitations=hasSectionAccess(actor,'people')?db.prepare('SELECT * FROM invitations ORDER BY created_at DESC').all().filter(i=>chief||i.company_id===actor.companyId).map(i=>invitationPublic(i,s)):[];
   if(chief)return{state:scopedAccessState({...s,sources:s.sources.map(source=>({...source,...(hasSectionAccess(actor,'sources')&&sourceProvider(source)==='bouwberichten'?{scraper:scraperBroker.sourceSummary(source.id)}:{})})),users:s.users.map(user=>accountForViewer(user,actor)),invitations},actor),userId:actor.id,companyId:cid};
@@ -616,7 +623,7 @@ export function createApp(options={}){
     target.sectionAccess={...target.sectionAccess,...Object.fromEntries(entries)};
     break;
    }
-   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
+   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
    case'source.create':{requireChief(actor);const name=sourceName(s,p.name),connection=sourceConnection(p),definition=sourceDefinition(p),source={id:id('source'),name,kind:'lead',...connection,...definition,enabled:false,importConfigured:false,importEnabled:false,lastImportAt:null,lastImportCounts:null,lastImportError:null};s.sources.push(source);addFeed(s,actor,null,`Bron toegevoegd: ${source.name}`);result={source};break;}
    case'source.update':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');if(source.id==='outlook')fail(400,'Deze bron kan niet worden aangepast.');const name=p.name===undefined?source.name:sourceName(s,p.name,source.id),connection=sourceConnection(p),definition=sourceDefinition(p,source);if(definition.filterUrl!==source.filterUrl||definition.provider!==source.provider)scraperBroker.invalidate(source.id,{disconnect:definition.provider!=='bouwberichten'});Object.assign(source,{name,...connection,...definition,enabled:source.importEnabled&&!!source.lastImportAt});addFeed(s,actor,null,`Bron bijgewerkt: ${source.name}`);result={source};break;}
    case'source.delete':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');scraperBroker.invalidate(source.id,{disconnect:true});db.prepare('DELETE FROM source_import_credentials WHERE source_id=?').run(source.id);Object.assign(source,{deleted:true,url:'',username:'',filterUrl:'',filterParameters:[],filterSummary:'',enabled:false,importConfigured:false,importEnabled:false});addFeed(s,actor,null,`Bron verwijderd: ${source.name}`);result={source};break;}
@@ -633,14 +640,30 @@ export function createApp(options={}){
   }
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
+ const steelHours=steelHourStores(dataDir);
+ const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator});
+ const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  let serveUren;
- const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
+ const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs']]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
- function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
+ function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
  async function body(req,maxBytes=65536){if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'Gebruik een JSON-verzoek.');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>maxBytes)fail(413,'Dit verzoek is te groot.');chunks.push(chunk);}let parsed;try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))||'{}');}catch{fail(400,'Het verzoek bevat ongeldige gegevens.');}if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')fail(400,'Het verzoek bevat ongeldige gegevens.');return parsed;}
  const handler=async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
+  const steelHoursMatch=/^\/uren\/bedrijf\/([a-zA-Z0-9_-]+)\/(.*)$/.exec(url.pathname);
+  if(steelHoursMatch){
+    headers(res,true);const session=authorized(req),cid=steelHoursMatch[1],s=readState();
+    if(!hasRouteAccess(session.user,'uren')||!s.companies.some(c=>c.id===cid)||session.user.role!=='hoofdbeheerder'&&session.user.companyId!==cid)fail(403,'Geen toegang tot deze urenwerkplek.');
+    if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
+    const members=s.users.filter(u=>u.companyId===cid||u.id===session.user.id);
+    url.pathname='/uren/'+(steelHoursMatch[2]||'index.html');
+    if(url.pathname==='/uren/api/directory'){
+      if(req.method!=='GET'||(!isAccessOwner(session.user)&&session.user.urenRole!=='admin'))fail(403,'Alleen beschikbaar voor urenbeheer.');
+      return json(res,200,{canEdit:false,users:members.map(u=>({id:u.id,name:u.name,email:u.email,role:u.urenRole||'',status:u.status}))});
+    }
+    return await steelHours.get(cid).serve(req,res,url,publicOrigin||'http://'+req.headers.host,session,members);
+  }
   if(url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
    headers(res,true);
    const session=cookieSession(req);
@@ -659,7 +682,7 @@ export function createApp(options={}){
    if(url.pathname==='/uren/api/directory'){
     const owner=isAccessOwner(session.user);
     if(!owner&&session.user.urenRole!=='admin')fail(403,'Alleen beschikbaar voor urenbeheer.');
-    if(req.method==='GET')return json(res,200,{canEdit:owner,users:directory.users.map(u=>({id:u.id,name:u.name,email:u.email,status:u.status,company:directory.companies.find(c=>c.id===u.companyId)?.name||'',role:isAccessOwner(u)?'admin':u.urenRole||'',agency:u.urenAgency||'',owner:isAccessOwner(u)}))});
+    if(req.method==='GET')return json(res,200,{canEdit:owner,users:directory.users.filter(u=>session.user.role==='hoofdbeheerder'||u.companyId===session.user.companyId).map(u=>({id:u.id,name:u.name,email:u.email,status:u.status,company:directory.companies.find(c=>c.id===u.companyId)?.name||'',role:isAccessOwner(u)?'admin':u.urenRole||'',agency:u.urenAgency||'',owner:isAccessOwner(u)}))});
     if(req.method!=='POST'||!owner)fail(403,'Alleen de hoofdbeheerder kan urenrollen wijzigen.');
     const input=await body(req);
     if(!['','admin','worker','agency'].includes(input.role))fail(400,'Kies een geldige urenrol.');
@@ -674,6 +697,16 @@ export function createApp(options={}){
     });
     return json(res,200,{ok:true});
    }
+   if(session.user.role!=='hoofdbeheerder'){
+    const cid=session.user.companyId;
+    if(!directory.companies.some(c=>c.id===cid))fail(403,'Geen urenbedrijf toegewezen.');
+    const workspace=steelHours.get(cid);
+    if(url.pathname==='/uren/api/session')return await workspace.serve(req,res,url,origin,session,directory.users.filter(u=>u.companyId===cid));
+    if(req.method==='GET'&&!url.pathname.startsWith('/uren/api/')){
+     res.writeHead(302,{Location:'/uren/bedrijf/'+encodeURIComponent(cid)+'/'+url.pathname.slice(6)+url.search});res.end();return;
+    }
+    fail(403,'Open Uren opnieuw vanuit je bedrijfswerkplek. De historische urenwerkplek is alleen beschikbaar voor hoofdbeheer.');
+   }
    return await serveUren.serve(req,res,url,origin,session,directory.users);
   }
   // Compare the actual host only: HTTPS terminates at Railway before this server.
@@ -681,6 +714,14 @@ export function createApp(options={}){
   if(req.method==='GET'&&url.pathname==='/health')return json(res,200,{ok:true});
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
+   if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);return json(res,200,steel.identity.exchange(input.code,input.purpose));}
+   if(url.pathname.startsWith('/api/steel/')){
+    const session=authorized(req);
+    if(url.pathname==='/api/steel/state'&&req.method==='GET')return json(res,200,steel.state(session.user));
+    if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req)));}
+    if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Offerte.pdf"'});res.end(pdf);return;}
+    fail(404,'Onderdeel niet gevonden.');
+   }
    if(url.pathname.startsWith('/api/scraper/')){
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');rate(`scraper-auth:${ip}`,300,60000);scraperBroker.authorizeWorker(req);
     const p=await body(req,1024*1024);if(url.pathname==='/api/scraper/claim')return json(res,200,scraperBroker.claim(p));
@@ -730,7 +771,7 @@ export function createApp(options={}){
   if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:readFileSync(path.join(ROOT,'public',asset)));
  }catch(error){const status=error instanceof ApiError?error.status:500;if(status===500)console.error('Request failed:',error?.name||'Error');if(!res.headersSent)json(res,status,{error:status===500?'Er ging iets mis. Probeer het opnieuw.':error.message});else res.end();}};
  const server=http.createServer(handler);server.requestTimeout=30000;server.headersTimeout=15000;
- const close=()=>new Promise((resolve,reject)=>{serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
+ const close=()=>new Promise((resolve,reject)=>{clearInterval(steelTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
  return{server,handler,close,maintenanceResult};
 }
 

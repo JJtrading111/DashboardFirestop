@@ -1,16 +1,17 @@
-const CACHE = 'msgroup-uren-shell-v16';
 const scope=new URL(self.registration.scope);
+const prefix='msgroup-uren-shell:'+encodeURIComponent(scope.pathname)+':';
+const CACHE=prefix+'v17';
 const SHELL = ['/index.html', '/assets/app.css', '/assets/app.js', '/assets/clock.js', '/assets/signature.js', '/assets/invoice-file.js', '/favicon.svg', '/manifest.webmanifest', '/assets/icon-192.png', '/assets/icon-512.png'].map(file=>scope.pathname+file.slice(1));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('msgroup-uren-shell-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => (key.startsWith(prefix) || scope.pathname==='/uren/' && /^msgroup-uren-shell-v\d+$/.test(key)) && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith(scope.pathname) || url.pathname.startsWith(scope.pathname+'api/')) return;
+  if (event.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith(scope.pathname) || url.pathname.startsWith(scope.pathname+'bedrijf/') || url.pathname.startsWith(scope.pathname+'api/')) return;
   if (event.request.mode === 'navigate') {
     event.respondWith(fetch(event.request).catch(() => caches.match(scope.pathname+'index.html')));
   } else if (SHELL.includes(url.pathname)) {

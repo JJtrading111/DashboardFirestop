@@ -6,6 +6,8 @@ export const navigationSections=[
  {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
+ {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
+ {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
 export const accessAreas=[
@@ -13,7 +15,7 @@ export const accessAreas=[
  {key:'sources',title:'Bronnen en logboek',description:'Bronkoppelingen, importbeheer en het logboek.',enabled:true},
  {key:'people',title:'Bedrijven en gebruikers',description:'Bedrijfsbeheer, gebruikersgegevens en uitnodigingen.',enabled:true},
  {key:'settings',title:'Instellingen',description:'De pagina voor dashboardinstellingen.',enabled:true},
- ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:false}))
+ ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:['offers','projects'].includes(key)}))
 ];
 
 const routeAccess={
@@ -45,6 +47,7 @@ export function hasRouteAccess(user,route){
  if(route==='uren')return !!user.urenRole&&user.menuAccess?.uren!==false;
  const override=user.menuAccess?.[route];
  if(typeof override==='boolean')return override;
+ if(['offers','projects'].includes(route)&&user.sectionAccess?.leads===false&&user.sectionAccess?.[route]!==true)return false;
  if(chiefDefaultRoutes.has(route)&&user.role!=='hoofdbeheerder')return false;
  return legacySectionAccess(user,accessAreaForRoute(route));
 }

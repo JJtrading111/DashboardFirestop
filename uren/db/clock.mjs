@@ -33,7 +33,7 @@ export async function workerData(db,user) {
   signedIn(user,'worker');
   const today=dayAt(Date.now());
   const [projects,rows,agency,home,corrections,planning,agreement]=await Promise.all([
-    db.all('SELECT '+projectColumns+' FROM projecten WHERE active=1 AND from_day<=? AND (to_day IS NULL OR to_day>=?) ORDER BY name',today,today),
+    db.all('SELECT '+projectColumns+' FROM projecten WHERE active=1 AND from_day<=? AND (to_day IS NULL OR to_day>=?)'+(user.steel?' AND id IN (SELECT project_id FROM planning_diensten WHERE user_id=? AND day=?)':'')+' ORDER BY name',today,today,...(user.steel?[user.id,today]:[])),
     db.all(`WITH recent AS (
       SELECT work_day FROM registraties WHERE user_id=?
       ORDER BY (stop_server IS NULL) DESC,start_device DESC,id DESC LIMIT 65
@@ -99,6 +99,7 @@ export async function clock(db,user,b) {
   if(open&&(open.last_effective>at||open.id!==b.registration))fail(409,'Deze klokactie sluit niet aan op de lopende registratie.');
   const project=await db.first('SELECT '+projectColumns+' FROM projecten WHERE id=?',open?.project_id||clean(b.project,80));
   if(!project||(kind==='start'&&(!project.active||project.from_day>day||(project.to_day&&project.to_day<day))))fail(409,'Dit project is op de klokdatum niet actief.');
+  if(user.steel&&kind==='start'&&!await db.first('SELECT 1 FROM planning_diensten WHERE project_id=? AND user_id=? AND day=?',project.id,user.id,day))fail(403,'Je bent niet ingepland op dit project.');
   const point={
     lat:number(b.lat,-90,90,'Geen geldige GPS-locatie gevonden.'),lng:number(b.lng,-180,180,'Geen geldige GPS-locatie gevonden.'),
     accuracy:number(b.accuracy,0,990000,'Geen geldige GPS-nauwkeurigheid gevonden.')

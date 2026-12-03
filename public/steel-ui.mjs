@@ -1,0 +1,114 @@
+const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
+const ratio=(part,total)=>total?part+' / '+total+' ('+Math.round(part*100/total)+'%)':'—';
+const hours=m=>new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format((m||0)/60);
+const roles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
+const perms=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
+const option=(id,name,selected)=>'<option value="'+escape(id)+'" '+(String(id)===String(selected)?'selected':'')+'>'+escape(name)+'</option>';
+const btn=(value,label)=>'<button class="button secondary small" '+(value==='catalog'?'formnovalidate':'')+' name="action" value="'+value+'">'+label+'</button>';
+const hidden=(key,val)=>'<input type="hidden" name="'+key+'" value="'+escape(val)+'">';
+const field=(label,key,value='',type='text',extra='required')=>'<label>'+label+'<input '+extra+' type="'+type+'" name="'+key+'" value="'+escape(value)+'"></label>';
+const checks=(key,choices,enabled)=>choices.map(([id,n])=>'<label class="tick"><input type="checkbox" name="'+escape(key)+'" value="'+escape(id)+'" '+(enabled.includes(id)?'checked':'')+'>'+escape(n)+'</label>').join('');
+const stylesheet=`:host{display:block;color:#112d3c;font:14px/1.45 Inter,system-ui,sans-serif}:host([view=lead]){display:inline-block}article,section.card{padding:18px;border:1px solid #d5e0ed;background:white;border-radius:14px;margin:12px 0}article h3,h2,h3,h4,p{margin:0 0 8px}article p{color:#40566a}.grid,.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.grid>*{flex:1 1 155px}.grid label{margin:0}.tick{display:inline-flex!important;align-items:center;gap:5px;margin:3px 12px 3px 0!important}.tick input{width:auto}.muted{color:#475d6f}label{display:block;font-weight:600;margin:8px 0}input,select,textarea{display:block;padding:8px;width:100%;border:1px solid #b6c8dd;border-radius:6px;color:#183346;background:#fff}button{cursor:pointer}.actions button{margin:5px 0}summary{cursor:pointer;font-weight:650}fieldset{border:1px solid #d4dfeb;margin:8px 0;border-radius:8px}.alert{background:#fff1d2;padding:12px;border-radius:9px;color:#614800}#message:empty{display:none}#message{padding:8px 12px;background:#edf3ff;border-radius:6px;margin:8px 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px}.scroll{overflow:auto}form{margin:7px 0}.stats strong{font-size:20px;display:block}details>div{padding:9px 0}.button{white-space:normal}`;
+let draft=null;
+function cacheKey(el){return ['viewer','view','company','lead'].map(k=>el.getAttribute(k)||'').join(':');}
+class SteelWorkspace extends HTMLElement{
+  constructor(){super();this.attachShadow({mode:'open'});}
+  connectedCallback(){
+    this.key=cacheKey(this);this.view=this.getAttribute('view');this.cid=this.getAttribute('company')||'';
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css"><style>'+stylesheet+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}});
+    this.shadowRoot.addEventListener('input',()=>{this.editing=true;});
+    this.shadowRoot.addEventListener('click',e=>e.stopPropagation());
+    void this.load();
+  }
+  disconnectedCallback(){
+    if(!this.editing||!this.isConnected&&this.busy)return;
+    const active=this.shadowRoot.activeElement;
+    draft={key:this.key,values:[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')].map(e=>[e.name,e.value,e.checked]),open:[...this.shadowRoot.querySelectorAll('details')].map(e=>e.open),focus:active?.name,cid:this.cid,user:this.pickedUser,at:Date.now()};
+  }
+  async api(path,body){
+    const r=await fetch('/api/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:body?{'content-type':'application/json','x-csrf-token':this.csrf}:{},body:body?JSON.stringify(body):undefined});
+    const result=await r.json();if(!r.ok)throw Error(result.error||'Verzoek mislukt.');return result;
+  }
+  msg(s){this.shadowRoot.querySelector('#message').textContent=s;}
+  async load(){
+    try{
+      const [session,state]=await Promise.all([this.api('session'),this.api('steel/state')]);if(!this.isConnected)return;
+      if(!session.authenticated||session.user.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan.');
+      this.csrf=session.csrfToken;this.data=state;
+      const d=draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
+      if(d){this.cid=d.cid;this.pickedUser=d.user;}
+      this.draw();
+      if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;}
+    }catch(e){if(this.isConnected)this.msg(e.message);}
+  }
+  draw(){
+    const d=this.data,view=this.view;
+    const companies=d.companies.filter(c=>view==='calculator'?c.allowed.includes('calculeren'):view==='settings'?d.admin:view==='hours'||view==='dashboard'||view==='lead'||Object.hasOwn(c,'threshold'));
+    if(!companies.some(c=>c.id===this.cid))this.cid=companies[0]?.id||'';
+    const co=companies.find(c=>c.id===this.cid);
+    this.co=co;let html='';
+    const choose=companies.length>1?'<label>Bedrijf<select name="chooseCompany">'+companies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>':'';
+    const jobs=d.jobs.filter(j=>j.company===this.cid);
+    if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Staalcalculatie aanvragen')+'</form>':'';
+    if(view==='calculator')html='<h1>Calculator</h1>'+choose+(co?'<article><h2>'+escape(co.name)+'</h2><form>'+btn('open','Open Calculator met dashboardaccount')+'</form></article><h2>Staalcalculaties</h2>'+this.jobCards(jobs,true):'<p>Er zijn geen calculatiebedrijven toegewezen.</p>');
+    if(view==='offers')html='<h1>Offertes</h1>'+choose+this.jobCards(jobs,false);
+    if(view==='projects')html='<h1>Projecten</h1>'+choose+(jobs.filter(j=>j.won).map(j=>this.project(j)).join('')||'<p class="muted">Er zijn nog geen gegunde staalprojecten.</p>');
+    if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
+    if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
+    if(view==='dashboard'){
+      const scope=this.getAttribute('scope')||'',list=companies.filter(c=>Object.hasOwn(c,'threshold')&&(!scope||c.id===scope));
+      const alerts=d.jobs.filter(j=>j.alert&&!j.handled&&list.some(c=>c.id===j.company));
+      html='<section class="card"><h2>Staaltraject</h2>'+alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt · '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('')+((d.reports||[]).length?'<div class="scroll"><table><caption>Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt één keer.</caption><thead><tr><th>Bedrijf</th><th>Verzonden dossiers</th><th>Open</th><th>Open bedrag excl. btw</th><th>Offerte / opgevolgde leads</th><th>Gewonnen / beslist</th></tr></thead><tbody>'+d.reports.filter(r=>list.some(c=>c.id===r.company)).map(r=>'<tr><td>'+escape(list.find(c=>c.id===r.company).name)+'</td><td>'+r.sent+'</td><td>'+r.open+'</td><td>'+money(r.openCents)+'</td><td>'+ratio(r.sent,r.processed)+'</td><td>'+ratio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</section>';
+    }
+    this.shadowRoot.querySelector('#body').innerHTML=html;
+  }
+  jobCards(jobs,calc){
+    const allowed=this.co?.allowed||[];
+    return jobs.map(j=>{const f=hidden('job',j.id)+hidden('version',j.version);
+      const pdf=j.version?'<a class="button secondary small" href="/api/steel/pdf?job='+encodeURIComponent(j.id)+'&amp;version='+j.version+'">Offerte-pdf · versie '+j.version+'</a>':'';
+      let controls='';
+      if(calc&&!j.won)controls='<form>'+f+btn('createCalc','Open dossier in Calculator')+btn('list','Kies een berekening')+(this.calcJob===j.id?'<label>Berekening<select name="calc">'+(this.calcs||[]).map(x=>option(x.id,x.name,j.calc)).join('')+'</select></label>'+btn('snapshot','Offerte en uren vastleggen'):'')+ '</form>';
+      if(!calc&&!j.won&&j.version&&allowed.includes('verzenden'))controls+='<form>'+f+field('Inschrijvers (e-mailadressen, gescheiden door komma’s)','to')+btn('send','Offerte verzenden')+'</form>';
+      if(!calc)controls+=(j.contacts||[]).map(ct=>'<details><summary>'+escape(ct.email)+' · '+(ct.closed?'Afgewezen':ct.email===j.winner?'Akkoord':'Opvolgen')+'</summary><div>'+(!j.won&&!ct.closed?'<form>'+f+hidden('to',ct.email)+(allowed.includes('aanvragen')?field('Belnotitie of e-mailreactie','note','','text','')+btn('note','Contact vastleggen')+btn('lost','Afgewezen'):'')+(allowed.includes('verzenden')?btn('remind','Herinnering sturen'):'')+(allowed.includes('gunnen')?btn('award','Akkoord vastleggen'):'')+'</form>':'')+(j.events||[]).filter(e=>e.email===ct.email).map(e=>'<p>'+escape(e.actor)+' · '+escape(e.event)+'</p>').join('')+'</div></details>').join('')+(j.deliveries||[]).map(m=>'<p>'+escape(m.email)+' · '+escape(m.kind)+' v'+m.v+' · '+escape(m.status)+' '+escape(m.error)+'</p>'+(['onzeker','fout'].includes(m.status)&&allowed.includes('verzenden')?'<form>'+f+hidden('delivery',m.id)+hidden('status',m.status)+btn('retry','Opnieuw proberen')+'</form>':'')).join('');
+      return '<article><h3>'+escape(j.name)+'</h3><p>'+(j.won?'Opdracht gegund':j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' · '+money(j.cents)+' excl. btw · '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
+    }).join('')||'<p class="muted">Nog geen aanvragen. Open een lead en kies Staalcalculatie aanvragen.</p>';
+  }
+  project(j){
+    const f=hidden('job',j.id),co=this.co;
+    const workers=this.data.workers.filter(w=>w.company===co.id);
+    return '<article><h3>'+escape(j.name)+'</h3><p>Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+btn('plan','Publiceer in Uren')+'</form></details>':'')+'</article>';
+  }
+  settings(co){
+    const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
+    const cs=this.data.companies;
+    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
+    (person?'<details><summary>Werkrollen en extra calculatiebedrijven</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><fieldset><legend>Ook calculeren voor</legend>'+checks('companies',cs.filter(c=>c.id!==person.company).map(c=>[c.id,c.name]),person.companies||[])+'</fieldset>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
+  }
+  async submit(form,button){
+    if(this.busy||!button)return;
+    const action=button.value,fd=new FormData(form),p={...Object.fromEntries(fd),action,company:fd.get('company')||this.cid};
+    if(action==='request')p.lead=this.getAttribute('lead');
+    if(action==='settings'){for(const k of ['nativeId','hoursPerDay','threshold','reminderWeeks'])p[k]=p[k]?Number(p[k]):null;p.roles=Object.fromEntries(roles.map(r=>[r,fd.getAll(r)]));p.autoReminder=fd.has('autoReminder');}
+    if(action==='access'){p.roles=fd.getAll('roles');p.companies=fd.getAll('companies');}
+    if(action==='send'||action==='remind')p.to=String(p.to||'').split(/[,;\s]+/).filter(Boolean);
+    for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=Number(p[k]);
+    if(action==='retry'&&p.status==='onzeker'){if(!confirm('Gecontroleerd in Verzonden items dat deze mail niet is verstuurd?'))return;p.checked=true;}
+    if(['award','lost','send','remind'].includes(action)&&!confirm({award:'Akkoord definitief vastleggen?',lost:'Deze inschrijver afsluiten?',send:'Deze offerte afzonderlijk naar de gekozen inschrijvers versturen?',remind:'Deze inschrijver een herinnering sturen?'}[action]))return;
+    const nativeOpen=action==='open'||action==='createCalc';
+    const targetName='msgroup-calculator-'+Date.now();
+    const tab=nativeOpen?window.open('about:blank',targetName):null;
+    if(tab)tab.opener=null;
+    this.busy=true;button.disabled=true;
+    try{
+      const result=await this.api('steel/action',p);
+      if(action==='open'||action==='createCalc'){const target=tab?.closed?document:(tab?.document||document);const f=target.createElement('form');f.method='POST';f.action=result.url;f.innerHTML=hidden('code',result.code);target.body.append(f);f.submit();f.remove();return;}
+      if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
+      if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}
+      this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':'Opgeslagen.');
+    }catch(e){tab?.close();this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
+  }
+}
+customElements.define('steel-workspace',SteelWorkspace);

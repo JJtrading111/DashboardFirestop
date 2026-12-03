@@ -44,7 +44,7 @@ test('menu order and per-user section visibility work through the real browser a
   await context.addInitScript(()=>{window.__navigationTimers=[];window.setInterval=(callback,ms,...args)=>{window.__navigationTimers.push({callback:()=>callback(...args),ms});return window.__navigationTimers.length;};});
   const page=await context.newPage(),errors=[],requests=[];page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async intercepted=>{const request=intercepted.request(),url=new URL(request.url());if(url.origin!==origin)return intercepted.abort();requests.push({path:url.pathname,method:request.method(),body:request.postData()});const response=await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes:request.postDataBuffer()});await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});});
-  const navigate=async route=>{await page.goto(origin+'/#'+route);await page.locator(route==='calculator'?'[data-calculator-slot]':'#main h1').waitFor({state:'visible'});};
+  const navigate=async route=>{await page.goto(origin+'/#'+route);await page.locator(route==='calculator'?'steel-workspace[view="calculator"]':'#main h1').waitFor({state:route==='calculator'?'attached':'visible'});};
   const tick=()=>page.evaluate(async()=>{for(const timer of window.__navigationTimers.filter(timer=>timer.ms===30000))await timer.callback();});
   await navigate('settings');
   return{page,context,current,owner,seller,colleague,manager,foreign,otherCompany,lead,errors,requests,action,requestAction,dispatch,snapshot,navigate,tick};
@@ -63,27 +63,46 @@ test('menu order and per-user section visibility work through the real browser a
   for(const value of ['Verborgen Bedrijf Zuid','Vertrouwelijke Zuid medewerker','Zuid eigen vertrouwelijke notitie'])assert.equal(text.includes(value),false,value);
  }
 
+ await t.test('a lead request appears once under Offertes and company settings save from the browser',async t=>{
+  const f=await fixture(t);
+  const panel=f.page.locator('steel-workspace[view="settings"]');
+  await panel.getByText('Afzender, Calculator en urenmelding',{exact:true}).click();
+  await panel.getByLabel('Meldgrens (%)',{exact:true}).fill('71');
+  await panel.getByRole('button',{name:'Bedrijfsinstellingen opslaan'}).click();
+  await panel.getByText('Opgeslagen.',{exact:true}).waitFor();
+  await f.navigate('leads');
+  await f.page.locator('[data-action="open-lead"][data-id="'+f.lead.id+'"]').first().click();
+  const result=f.page.waitForResponse(r=>r.url().endsWith('/api/steel/action')&&r.request().method()==='POST');
+  await f.page.getByRole('button',{name:'Staalcalculatie aanvragen'}).click();
+  assert.equal((await result).status(),200);
+  await f.page.getByRole('button',{name:'Lead sluiten',exact:true}).click();
+  await f.navigate('offers');
+  await f.page.getByRole('heading',{name:f.lead.title,exact:true}).waitFor();
+  assert.equal(await f.page.locator('steel-workspace[view="offers"] article').count(),1);
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('the chief can reorder sections and children, and the saved order survives reload',async t=>{
-  const f=await fixture(t);assert.deepEqual(await sections(f.page),['sales','management','calculator','uren']);
+  const f=await fixture(t);assert.deepEqual(await sections(f.page),['sales','management','calculator','offers','projects','uren']);
   await f.page.locator('[data-action="navigation-move-section"][data-id="calculator"][data-value="up"]').click();
-  assert.deepEqual(await draftSections(f.page),['sales','calculator','management','uren']);
+  assert.deepEqual(await draftSections(f.page),['sales','calculator','management','offers','projects','uren']);
   await f.page.locator('[data-action="navigation-move-item"][data-id="calls"][data-value="up"]').click();
   assert.deepEqual((await draftItems(f.page,'sales')).slice(0,4),['dashboard','leads','calls','kanban']);
-  assert.deepEqual(await sections(f.page),['sales','management','calculator','uren'],'draft movement must wait for Save');
+  assert.deepEqual(await sections(f.page),['sales','management','calculator','offers','projects','uren'],'draft movement must wait for Save');
   await f.page.locator('#navigation-order-form [type="submit"]').click();
   await f.page.waitForFunction(()=>document.querySelectorAll('#dashboard-sidebar [data-nav-section]')[1]?.dataset.navSection==='calculator');
   await f.page.reload();await f.page.locator('#navigation-order-form').waitFor({state:'visible'});
-  assert.deepEqual(await sections(f.page),['sales','calculator','management','uren']);
+  assert.deepEqual(await sections(f.page),['sales','calculator','management','offers','projects','uren']);
   assert.deepEqual((await draftItems(f.page,'sales')).slice(0,4),['dashboard','leads','calls','kanban']);
-  const state=await f.snapshot();assert.deepEqual(state.settings.navigationOrder.sections,['sales','calculator','management','uren']);assert.deepEqual(state.settings.navigationOrder.items.sales.slice(0,4),['dashboard','leads','calls','kanban']);assert.deepEqual(f.errors,[]);
+  const state=await f.snapshot();assert.deepEqual(state.settings.navigationOrder.sections,['sales','calculator','management','offers','projects','uren']);assert.deepEqual(state.settings.navigationOrder.items.sales.slice(0,4),['dashboard','leads','calls','kanban']);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('automatic refresh preserves a menu draft, and defaults apply only after saving',async t=>{
   const f=await fixture(t);
   await f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]').click();
-  await f.tick();assert.deepEqual(await draftSections(f.page),['management','sales','calculator','uren']);
+  await f.tick();assert.deepEqual(await draftSections(f.page),['management','sales','calculator','offers','projects','uren']);
   await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');
-  await f.page.locator('[data-action="navigation-defaults"]').click();assert.deepEqual(await draftSections(f.page),['sales','management','calculator','uren']);assert.deepEqual(await sections(f.page),['management','sales','calculator','uren']);
+  await f.page.locator('[data-action="navigation-defaults"]').click();assert.deepEqual(await draftSections(f.page),['sales','management','calculator','offers','projects','uren']);assert.deepEqual(await sections(f.page),['management','sales','calculator','offers','projects','uren']);
   await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='sales');assert.deepEqual(f.errors,[]);
  });
 
@@ -101,7 +120,7 @@ test('menu order and per-user section visibility work through the real browser a
   await f.page.route('**/api/action',async intercepted=>{const payload=intercepted.request().postDataJSON();if(payload?.type===failType)return intercepted.fulfill({status:503,headers:{'content-type':'application/json'},body:JSON.stringify({error:'Testverbinding onderbroken. Probeer opnieuw.'})});return intercepted.fallback();});
   await f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]').click();
   await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.locator('#navigation-order-form .auth-error:not([hidden])').waitFor({state:'visible'});
-  assert.deepEqual(await draftSections(f.page),['management','sales','calculator','uren']);assert.deepEqual(await sections(f.page),['sales','management','calculator','uren']);
+  assert.deepEqual(await draftSections(f.page),['management','sales','calculator','offers','projects','uren']);assert.deepEqual(await sections(f.page),['sales','management','calculator','offers','projects','uren']);
   failType='';await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');
   failType='user.menu-access';await f.page.locator('#navigation-access-form [data-menu-user]').selectOption(f.seller.user.id);await f.page.locator('#navigation-access-form [data-menu-permission][name="calls"]').uncheck();
   await f.page.locator('#navigation-access-form [type="submit"]').click();await f.page.locator('#navigation-access-form .auth-error:not([hidden])').waitFor({state:'visible'});
@@ -121,7 +140,7 @@ test('menu order and per-user section visibility work through the real browser a
    await f.navigate(route);assert.doesNotMatch(await f.page.locator('#main h1').innerText(),/geen toegang/i,route);await assertNoForeign(f);
   }
   await f.navigate('leads');assert.match(await f.page.locator('#main').innerText(),/geen toegang|geen toegang tot/i);assert.equal(await f.page.locator('[data-action="open-lead"]').count(),0);
-  await f.navigate('calculator');assert.equal(await f.page.locator('iframe.calculator-frame:not([hidden])').count(),1,'Calculator can be granted without a chief role');
+  await f.navigate('calculator');assert.equal(await f.page.locator('steel-workspace[view="calculator"]').count(),1,'Calculator can be granted without a chief role');
   const state=await f.snapshot(f.seller);assert.deepEqual(state.companies.map(company=>company.id),['c-noord']);assert.equal(state.users.some(user=>user.id===f.foreign.user.id),false);assert.equal(state.users.find(user=>user.id===f.seller.user.id).role,'verkoper');assert.deepEqual(f.errors,[]);
  });
 
@@ -151,7 +170,7 @@ test('menu order and per-user section visibility work through the real browser a
  await t.test('menu settings and movement controls fit a phone and remain keyboard reachable',async t=>{
   const f=await fixture(t,{mobile:true});await f.page.locator('#navigation-order-form').waitFor({state:'visible'});
   assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);
-  const button=f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]');await button.focus();await f.page.keyboard.press('Enter');assert.deepEqual(await draftSections(f.page),['management','sales','calculator','uren']);
+  const button=f.page.locator('[data-action="navigation-move-section"][data-id="management"][data-value="up"]');await button.focus();await f.page.keyboard.press('Enter');assert.deepEqual(await draftSections(f.page),['management','sales','calculator','offers','projects','uren']);
   await f.page.locator('#navigation-order-form [type="submit"]').click();await f.page.waitForFunction(()=>document.querySelector('#dashboard-sidebar [data-nav-section]')?.dataset.navSection==='management');assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);assert.deepEqual(f.errors,[]);
  });
 });

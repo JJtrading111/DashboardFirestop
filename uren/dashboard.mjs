@@ -28,7 +28,7 @@ function documentBucket(directory) {
   };
 }
 
-export function urenHandler(dataDir) {
+export function urenHandler(dataDir,{steel=false}={}) {
   const {db,sqlite}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren-dashboard.sqlite'));
   const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
   async function serve(req,res,url,origin,session,users) {
@@ -36,6 +36,8 @@ export function urenHandler(dataDir) {
     if(route.startsWith('api/')) {
       syncAccounts(sqlite,users);
       const actor=hoursSession(sqlite,session);
+      if(!actor){res.writeHead(403);res.end();return;}
+      if(steel)actor.steel=true;
       const headers=new Headers();
       for(const name of ['origin','content-type','content-length']) {
         if(req.headers[name]) headers.set(name,req.headers[name]);
@@ -57,5 +59,5 @@ export function urenHandler(dataDir) {
     res.setHeader('Content-Type',types[file.split('.').pop()]);
     res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
   };
-  return {serve,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
+  return {serve,steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
 }

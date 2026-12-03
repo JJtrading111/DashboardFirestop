@@ -1,4 +1,5 @@
-const prefix='msgroup.dashboard.offline.';
+const companyScope=globalThis.location?.pathname.match(/^\/uren\/bedrijf\/([\w-]+)\//)?.[1];
+const prefix='msgroup.dashboard.offline.'+(companyScope?companyScope+'.':'');
 const keyFor=id=>prefix+'data.'+id;
 const encoder=new TextEncoder();
 const decoder=new TextDecoder();

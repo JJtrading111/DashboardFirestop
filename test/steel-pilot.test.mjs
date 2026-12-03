@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {Readable} from 'node:stream';
+import {createApp} from '../server.mjs';
+import {graphMail} from '../steel/mail.mjs';
+
+const origin='https://pilot.example.test', password='Testaccount-Staal-2026!';
+function browser(app){
+  let cookie='',csrf='';
+  async function request(url,body,expected=200){
+    const req=Object.assign(Readable.from(body?[Buffer.from(JSON.stringify(body))]:[]),{method:body?'POST':'GET',url,socket:{remoteAddress:'127.0.0.1'},headers:{host:'pilot.example.test',origin,cookie,'content-type':'application/json','x-csrf-token':csrf}});
+    const res={headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;},writeHead(s,h){this.status=s;this.headersSent=true;Object.assign(this.headers,h);},end(data){this.bytes=Buffer.from(data||'');}};
+    await app.handler(req,res);
+    let value;try{value=JSON.parse(res.bytes);}catch{value=res.bytes;}
+    assert.equal(res.status,expected,url+' '+(value?.error||''));
+    if(res.headers['set-cookie'])cookie=res.headers['set-cookie'].split(';')[0];
+    if(value.csrfToken)csrf=value.csrfToken;
+    return value;
+  }
+  return {request,act:(company,action,p={},code=200)=>request('/api/steel/action',{company,action,...p},code),
+    cmd:async(companyId,type,payload)=>(await request('/api/action',{type,companyId,payload})).result,
+    state:()=>request('/api/steel/state')};
+}
+test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, klok en rolmelding',async t=>{
+  const sent=[];
+  const opts={dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,seedDemoData:false,
+    steelMail:{ready:()=>true,send:async m=>sent.push(m)},steelCalculator:async({exchange,code,purpose})=>{
+      const actor=exchange(code,purpose);
+      if(purpose==='catalog')return [{id:15,name:'Noord'},{id:16,name:'Zuid'}];
+      if(purpose==='create'){assert.ok(actor.job.name);return {id:33};}
+      assert.equal(actor.nativeId,15);assert.equal(actor.projectId,33);return {projectId:33,cents:4000000,days:1,pdf:Buffer.from('%PDF-1.4\nTestbijlage').toString('base64')};
+    }};
+  const app=createApp(opts);t.after(()=>app.close());
+  const admin=browser(app);await admin.request('/api/auth/login',{email:opts.adminEmail,password});
+  const A='c-noord',B=(await admin.cmd(A,'company.create',{name:'Zuid'})).company.id;
+  async function add(name,cid,role='verkoper'){
+    const invitation=await admin.cmd(cid,'invitation.create',{name,email:name+'@example.test',companyId:cid,role});
+    const client=browser(app),result=await client.request('/api/auth/activate',{token:invitation.token,name,password});return {...client,id:result.user.id};
+  }
+  const seller=await add('Verkoop',A),foreign=await add('Tweede',B),worker=await add('Monteur',A);
+  await admin.request('/uren/api/directory',{id:worker.id,role:'worker',agency:null});
+  const initial=await admin.state();
+  const configure=(cid,nid)=>admin.act(cid,'settings',{...initial.companies.find(c=>c.id===cid).config,nativeId:nid,sender:'offertes@example.test',threshold:25});
+  await configure(A,15);await configure(B,16);
+  await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[A]});
+  const lead=(await seller.cmd(A,'lead.create',{title:'Proefhal',source:'bouw',organization:'Opdrachtgever',description:'Staalwerk voor de integratieproef.',city:'Dokkum',contact:'Contact',phone:'0612345678',email:'bouw@example.test'})).lead;
+  const {id:job}=await seller.act(A,'request',{lead:lead.id});
+  assert.equal((await seller.act(A,'request',{lead:lead.id})).id,job);
+  await foreign.act(A,'request',{lead:lead.id},403);
+  const opened=await foreign.act(A,'createCalc',{job});
+  const id=await admin.request('/api/steel/identity',{code:opened.code,purpose:'open'});
+  await admin.request('/api/steel/identity',{code:opened.code,purpose:'open'},401);
+  assert.equal(id.userId,foreign.id);
+  assert.equal((await admin.request('/api/steel/identity',{code:id.lease,purpose:'session'})).nativeId,15);
+  await foreign.act(A,'snapshot',{job,calc:33});
+  await foreign.act(A,'send',{job,version:1,to:['a@example.test']},403);
+  const recipients=['a@example.test','b@example.test'];
+  await admin.act(A,'send',{job,version:1,to:recipients});await admin.act(A,'send',{job,version:1,to:recipients});
+  assert.deepEqual((await admin.state()).reports.find(r=>r.company===A),{company:A,processed:1,sent:1,open:1,openCents:4000000,won:0,decided:0});
+  assert.equal(sent.length,2);assert.equal(sent[0].pdf,sent[1].pdf);assert.deepEqual(sent.map(x=>x.to),recipients);
+  const js=(await admin.state()).jobs;assert.equal(js.length,1);assert.equal(js[0].issuedCents,4000000);assert.equal(js[0].minutes,480);
+  assert.ok(!(await foreign.state()).jobs[0].contacts);
+  await seller.act(A,'note',{job,to:recipients[0],note:'Dinsdag gebeld'});
+  await admin.act(A,'remind',{job,version:1,to:[recipients[1]]});assert.equal(sent.length,3);
+  await seller.act(A,'award',{job,to:recipients[1]});
+  assert.equal((await admin.state()).reports.find(r=>r.company===A).won,1);
+  await worker.request('/uren/api/dashboard',undefined,403);
+  await admin.act(A,'remind',{job,version:1,to:[recipients[0]]},409);
+  const start=Date.parse(new Date(Date.now()-86400000).toISOString().slice(0,10)+'T08:00:00Z'),day=new Date(start).toISOString().slice(0,10);
+  const p={job,worker:worker.id,day,street:'Teststraat',number:'1',zip:'1234AB',city:'Dokkum',lat:53,lng:6};
+  await admin.act(A,'plan',p);await admin.act(A,'plan',p);
+  const prefix='/uren/bedrijf/'+A+'/api/';
+  await foreign.request(prefix+'session',undefined,403);
+  await worker.request(prefix+'auth/pin',{pin:'123456',confirm:'123456'});await worker.request(prefix+'worker/consent',{});
+  assert.equal((await worker.request(prefix+'planning?week='+day)).shifts.length,1);
+  t.mock.method(globalThis,'fetch',async()=>Response.json({response:{docs:[]}}));
+  const startId=randomUUID();
+  await worker.request(prefix+'worker/clock',{kind:'start',id:startId,project:job,device:start,queued:true,lat:53,lng:6,accuracy:10});
+  assert.equal((await admin.state()).jobs[0].alert,false);
+  await worker.request(prefix+'worker/clock',{kind:'stop',id:randomUUID(),registration:startId,device:start+120*60000,queued:true,lat:53,lng:6,accuracy:10});
+  const report=(await admin.state()).jobs[0];assert.equal(report.used,120);assert.equal(report.alert,true);
+  assert.equal((await seller.state()).jobs[0].alert,false);
+  await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs[0].handled);
+  await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[]});
+  await admin.request('/api/steel/identity',{code:id.lease,purpose:'session'},403);
+  assert.equal((await foreign.state()).jobs.length,0);
+  await foreign.request('/api/steel/pdf?job='+job+'&version=1',undefined,404);
+  assert.ok((await admin.request('/api/steel/pdf?job='+job+'&version=1')).toString().startsWith('%PDF'));
+  const login=await admin.act(A,'open'),auth=await admin.request('/api/steel/identity',{code:login.code,purpose:'open'});
+  await admin.request('/api/auth/logout',{});await admin.request('/api/steel/identity',{code:auth.lease,purpose:'session'},401);
+});
+
+test('Microsoft Graph verstuurt exact één pdf naar één ontvanger via de bedrijfsafzender',async()=>{
+  const calls=[];
+  const mail=graphMail({STEEL_GRAPH_TENANT:'t',STEEL_GRAPH_CLIENT:'c',STEEL_GRAPH_SECRET:'test'},async(url,request)=>{
+    calls.push({url,request});return calls.length===1?Response.json({access_token:'testtoken'}):new Response(null,{status:202});
+  });
+  await mail.send({from:'offertes@example.test',to:'klant@example.test',subject:'Offerte',text:'Voorbeeld',pdf:'JVBERg=='});
+  assert.match(calls[1].url,/users\/offertes%40example.test\/sendMail$/);
+  const {message}=JSON.parse(calls[1].request.body);assert.deepEqual(message.toRecipients,[{emailAddress:{address:'klant@example.test'}}]);assert.equal(message.attachments.length,1);
+});
