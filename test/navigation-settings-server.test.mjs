@@ -92,7 +92,9 @@ test('granting every route to a seller preserves role, company boundaries and de
  accepted(await f.owner.action('user.menu-access',{userId:seller.user.id,permissions}));
  const state=await seller.state(),account=state.users.find(user=>user.id===seller.user.id);
  assert.equal(account.role,'verkoper');assert.equal(account.companyId,'c-noord');assert.deepEqual(account.menuAccess,permissions);
- for(const route of routes)assert.equal(hasRouteAccess(account,route),route!=='uren',route);
+ for(const route of routes)assert.equal(hasRouteAccess(account,route),true,route);
+ assert.equal((await seller.request('/uren/api/session')).status,403,'Een zichtbaar menu kan geen urenrol verlenen.');
+ assert.equal((await seller.request('/uren/bedrijf/c-noord/api/session')).status,403);
  assert.deepEqual(state.companies.map(company=>company.id),['c-noord']);assert.deepEqual(Object.keys(state.workspaces),['c-noord']);
  assert.equal(state.users.some(user=>user.id===foreign.user.id),false);assert.equal(JSON.stringify(state).includes('Geheim van het andere bedrijf'),false);
  assert.equal((await seller.request('/api/state?companyId='+b.id)).status,403);

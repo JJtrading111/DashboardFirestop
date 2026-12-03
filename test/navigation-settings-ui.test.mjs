@@ -63,6 +63,27 @@ test('menu order and per-user section visibility work through the real browser a
   for(const value of ['Verborgen Bedrijf Zuid','Vertrouwelijke Zuid medewerker','Zuid eigen vertrouwelijke notitie'])assert.equal(text.includes(value),false,value);
  }
 
+ await t.test('a chief selects a person and hides or shows menu groups before saving',async t=>{
+  const f=await fixture(t);await f.navigate('team');
+  await f.page.locator('[data-action="edit-access"][data-id="'+f.seller.user.id+'"]').click();
+  const form=f.page.locator('#navigation-access-form');
+  assert.equal(await form.locator('[data-menu-user]').inputValue(),f.seller.user.id);
+  await form.getByRole('button',{name:'Alle onderdelen van Leads verbergen'}).click();
+  assert.equal(await form.locator('[name="calls"]').isChecked(),false);
+  await form.getByRole('button',{name:'Alle onderdelen van Leads tonen'}).click();
+  assert.equal(await form.locator('[name="calls"]').isChecked(),true);
+  await form.locator('[name="offers"]').uncheck();
+  await form.locator('[name="projects"]').check();
+  await form.locator('[name="uren"]').check();
+  await form.getByRole('button',{name:'Toegang opslaan'}).click();
+  await form.getByText('Opgeslagen toegang',{exact:true}).waitFor();
+  await f.page.reload();await form.locator('[data-menu-user]').selectOption(f.seller.user.id);
+  assert.equal(await form.locator('[name="offers"]').isChecked(),false);
+  assert.equal(await form.locator('[name="projects"]').isChecked(),true);
+  assert.equal(await form.locator('[name="uren"]').isChecked(),true);
+  assert.equal((await f.snapshot()).users.find(u=>u.id===f.colleague.user.id).menuAccess,undefined);
+ });
+
  await t.test('a lead request appears once under Offertes and company settings save from the browser',async t=>{
   const f=await fixture(t);
   const panel=f.page.locator('steel-workspace[view="settings"]');

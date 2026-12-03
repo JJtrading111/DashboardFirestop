@@ -654,7 +654,7 @@ export function createApp(options={}){
   const steelHoursMatch=/^\/uren\/bedrijf\/([a-zA-Z0-9_-]+)\/(.*)$/.exec(url.pathname);
   if(steelHoursMatch){
     headers(res,true);const session=authorized(req),cid=steelHoursMatch[1],s=readState();
-    if(!hasRouteAccess(session.user,'uren')||!s.companies.some(c=>c.id===cid)||session.user.role!=='hoofdbeheerder'&&session.user.companyId!==cid)fail(403,'Geen toegang tot deze urenwerkplek.');
+    if(!hasRouteAccess(session.user,'uren')||!isAccessOwner(session.user)&&!session.user.urenRole||!s.companies.some(c=>c.id===cid)||session.user.role!=='hoofdbeheerder'&&session.user.companyId!==cid)fail(403,'Geen toegang tot deze urenwerkplek.');
     if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
     const members=s.users.filter(u=>u.companyId===cid||u.id===session.user.id);
     url.pathname='/uren/'+(steelHoursMatch[2]||'index.html');
@@ -669,7 +669,7 @@ export function createApp(options={}){
    const session=cookieSession(req);
    if(!session && req.method==='GET' && ['/uren','/uren/'].includes(url.pathname)){res.writeHead(302,{Location:'/login#uren'});res.end();return;}
    if(!session)fail(401,'Meld je aan om verder te gaan.');
-   if(!hasRouteAccess(session.user,'uren'))fail(403,'Je hebt geen toegang tot Uren.');
+   if(!hasRouteAccess(session.user,'uren')||!isAccessOwner(session.user)&&!session.user.urenRole)fail(403,'Je hebt geen toegang tot Uren.');
    if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
    if(url.pathname==='/uren'){res.writeHead(308,{Location:'/uren/'+url.search});res.end();return;}
    const {urenHandler}=await import('./uren/dashboard.mjs');
@@ -692,7 +692,6 @@ export function createApp(options={}){
      const s=readState(),target=s.users.find(u=>u.id===input.id);
      if(!target||isAccessOwner(target))fail(400,'Dit account kan niet worden gewijzigd.');
      target.urenRole=input.role;target.urenAgency=agency;
-     if(input.role)target.menuAccess={...target.menuAccess,uren:true};
      addFeed(s,session.user,null,'Urenrol gewijzigd voor '+target.name+'.');writeState(s);
     });
     return json(res,200,{ok:true});

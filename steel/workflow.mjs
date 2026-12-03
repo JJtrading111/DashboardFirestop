@@ -73,11 +73,15 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           if(row.won&&(project||showAlert&&over))jobs.push({id:row.id,name:row.name,company:c.id,won:row.won,planned:row.planned,minutes:row.minutes,used,alert:showAlert&&over,handled:handled?.handled||null});
           continue;
         }
-        const contacts=sales?query('SELECT * FROM steel_contacts WHERE job=? ORDER BY email',row.id):[];
-        const deliveries=sales?query('SELECT id,v,email,kind,status,created,error FROM steel_mail WHERE job=? ORDER BY created DESC',row.id):[];
+        if(!sales){
+          jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc,cents:row.cents,minutes:row.minutes,won:row.won,...(project||showAlert?{used,planned:row.planned,alert:showAlert&&over,handled:handled?.handled||null}:{})});
+          continue;
+        }
+        const contacts=query('SELECT * FROM steel_contacts WHERE job=? ORDER BY email',row.id);
+        const deliveries=query('SELECT id,v,email,kind,status,created,error FROM steel_mail WHERE job=? ORDER BY created DESC',row.id);
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
-        jobs.push({...row,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued,issuedCents:issuedVersion?.cents||0,closed:contacts.length>0&&contacts.every(x=>x.closed),events:sales?query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id):[]});
+        jobs.push({...row,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued,issuedCents:issuedVersion?.cents||0,closed:contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     const reports=[];
@@ -156,7 +160,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const target=s.users.find(v=>v.id===p.user&&v.status==='actief');
       if(!target||chief(target)||!Array.isArray(p.roles)||!Array.isArray(p.companies)||p.roles.some(x=>!steelRoles.includes(x))||p.companies.some(id=>!s.companies.some(c=>c.id===id)))fail(400,'Controleer de gekozen gebruiker en rechten.');
       transaction(()=>{run('INSERT INTO steel_access VALUES(?,?) ON CONFLICT(user) DO UPDATE SET json=excluded.json',target.id,JSON.stringify({roles:[...new Set(p.roles)],companies:[...new Set(p.companies)]}));
-        target.menuAccess={...target.menuAccess,calculator:p.companies.length>0||p.roles.some(r=>settings(target.companyId).roles[r]?.includes('calculeren'))};writeState(s);});return {ok:true};
+        if(target.menuAccess?.calculator===undefined&&(p.companies.length||p.roles.some(r=>settings(target.companyId).roles[r]?.includes('calculeren')))){
+          target.menuAccess={...target.menuAccess,calculator:true};writeState(s);
+        }});return {ok:true};
     }
     if(p.action==='open'||p.action==='list'){
       need(u,cid,'calculeren');if(!settings(cid).nativeId)fail(409,'Kies eerst het bijbehorende Calculator-bedrijf bij Beheer.');

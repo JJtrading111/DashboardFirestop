@@ -43,7 +43,12 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   const initial=await admin.state();
   const configure=(cid,nid)=>admin.act(cid,'settings',{...initial.companies.find(c=>c.id===cid).config,nativeId:nid,sender:'offertes@example.test',threshold:25});
   await configure(A,15);await configure(B,16);
+  await admin.cmd(B,'user.menu-access',{userId:foreign.id,permissions:{calculator:false,uren:false}});
   await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[A]});
+  await foreign.act(A,'open',{},403);
+  await admin.request('/uren/api/directory',{id:foreign.id,role:'worker'});
+  await foreign.request('/uren/api/session',undefined,403);
+  await admin.cmd(B,'user.menu-access',{userId:foreign.id,permissions:{calculator:true}});
   const lead=(await seller.cmd(A,'lead.create',{title:'Proefhal',source:'bouw',organization:'Opdrachtgever',description:'Staalwerk voor de integratieproef.',city:'Dokkum',contact:'Contact',phone:'0612345678',email:'bouw@example.test'})).lead;
   const {id:job}=await seller.act(A,'request',{lead:lead.id});
   assert.equal((await seller.act(A,'request',{lead:lead.id})).id,job);

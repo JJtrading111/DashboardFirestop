@@ -44,9 +44,9 @@ export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
  if(isAccessOwner(user))return true;
- if(route==='uren')return !!user.urenRole&&user.menuAccess?.uren!==false;
  const override=user.menuAccess?.[route];
  if(typeof override==='boolean')return override;
+ if(route==='uren')return !!user.urenRole;
  if(['offers','projects'].includes(route)&&user.sectionAccess?.leads===false&&user.sectionAccess?.[route]!==true)return false;
  if(chiefDefaultRoutes.has(route)&&user.role!=='hoofdbeheerder')return false;
  return legacySectionAccess(user,accessAreaForRoute(route));
