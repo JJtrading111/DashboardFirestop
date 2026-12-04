@@ -21,6 +21,7 @@ const defaults = {
     ['kvk', 'KvK-nummer', 'kvk', 0],
     ['email', 'Algemeen e-mailadres', 'email', 1],
     ['billingEmail', 'Facturatie-e-mailadres', 'email', 0],
+    ['phone', 'Algemeen telefoonnummer', 'tel', 0],
   ],
   contact: [
     ['role', 'Functie', 'select', 1],

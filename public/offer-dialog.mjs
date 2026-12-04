@@ -31,7 +31,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <h3>Opvolging</h3><label>Opvolgnotitie<textarea name="note" rows="4" maxlength="2000" placeholder="Wat is er besproken en wat is de volgende stap?">${esc(job.note)}</textarea></label>
     <label>Nieuwe contact datum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small></fieldset>
     <h4>Geschiedenis</h4><div data-history>${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${esc(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
-    <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-person></div></aside></div>
+    <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-company-contact></div><div data-person></div></aside></div>
     <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button><span></span><button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
     <dialog class="offer-loss" aria-labelledby="loss-title"><h2 id="loss-title">Offerte niet gekregen</h2><p>${esc(row.number)} · ${esc(job.name)}</p>
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
@@ -94,7 +94,17 @@ export function showOfferDetail(host,dialog,job,canEdit){
       if(select.value){el.customer.value=customers.find(c=>c.id===select.value)?.values.name||el.customer.value;title();}
       if(job.customerRef&&!select.value){select.add(new Option(job.customer||'Huidige klant',job.customerRef,true,true));}
       el.customer.readOnly=!canEdit||!!select.value;
-      select.onchange=()=>{el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
+      function showCompanyContact(){
+        const values=customers.find(c=>c.id===select.value)?.values;
+        const target=q('[data-company-contact]');
+        if(!values){target.replaceChildren();return;}
+        const phoneFields=(data.definitions?.customer||[]).filter(f=>f.type==='tel'&&f.key!=='phone'&&!/fax/i.test(f.label)&&values[f.key]);
+        const phone=values.phone||(phoneFields.length===1?values[phoneFields[0].key]:'');
+        target.innerHTML=[['Telefoon bedrijf',phone,'tel:'],['E-mail bedrijf',values.email,'mailto:']].map(([label,value,scheme])=>
+          '<p><small>'+label+'</small>'+(value?'<a href="'+scheme+esc(scheme==='tel:'?value.replace(/[\s().-]/g,'').replaceAll('#','%23'):value)+'">'+esc(value)+'</a>':'—')+'</p>').join('');
+      }
+      showCompanyContact();
+      select.onchange=()=>{showCompanyContact();el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
       await loadPeople(select.value,true,!!job.sentCalc&&(!job.customerRef||!job.sourceCustomerRef||job.customerRef===job.sourceCustomerRef));
     }catch{/* The existing customer remains linked when directory access is unavailable. */}
   }
