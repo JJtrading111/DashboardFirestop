@@ -9,7 +9,7 @@ export function mountDvProducts(root, {api}) {
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Producten DV</h1><p>Artikelbestand voor doorvoeringen.</p></div>
     <button class="button primary" type="button" data-product-new hidden>Nieuw artikel</button></div>
     <section class="panel customer-list">
-      <div class="toolbar customer-toolbar"><input type="search" aria-label="Zoek een artikel" placeholder="Zoek op artikelnummer, artikelnaam of eenheid"></div>
+      <div class="toolbar customer-toolbar"><input type="search" aria-label="Zoek een artikel" placeholder="Zoek op artikelnummer, artikelnaam, maatvoering of eenheid"></div>
       <p class="customer-status" role="status">Artikelen laden.</p>
       <div class="table-wrap customer-table" role="region" aria-label="Producten DV" tabindex="0"></div>
     </section>
@@ -18,16 +18,16 @@ export function mountDvProducts(root, {api}) {
   const dialog = root.querySelector('dialog'), status = root.querySelector('[role=status]'), newButton = root.querySelector('[data-product-new]');
   function drawTable() {
     const query = search.value.trim().toLocaleLowerCase('nl-NL');
-    const list = products.filter(product => !query || [product.articleNumber,product.name,product.unit].some(
+    const list = products.filter(product => !query || [product.articleNumber,product.name,product.dimensions ?? '',product.unit].some(
       value=>value.toLocaleLowerCase('nl-NL').includes(query),
     )).sort((a,b)=>ordered.compare(a.articleNumber,b.articleNumber));
     status.textContent = list.length ? `${list.length} ${list.length===1?'artikel':'artikelen'}` :
       (query?'Geen artikelen gevonden.':'Er zijn nog geen artikelen toegevoegd.');
     table.innerHTML = list.length ? `<table><thead><tr>
-      <th scope="col">Artikelnummer</th><th scope="col">Artikelnaam</th><th scope="col">Eenheid</th>
+      <th scope="col">Artikelnummer</th><th scope="col">Artikelnaam</th><th scope="col">Maatvoering</th><th scope="col">Eenheid</th>
       <th scope="col" class="product-price">Inkoopprijs excl. btw</th><th scope="col" class="product-price">Verkoopprijs excl. btw</th>
       </tr></thead><tbody>${list.map(product=>`<tr><td><button class="text-link" type="button" data-product-open="${escape(product.id)}">${escape(product.articleNumber)}</button></td>
-        <td>${escape(product.name)}</td><td>${escape(product.unit)}</td><td class="product-price">${price(product.purchaseCents)}</td><td class="product-price">${price(product.saleCents)}</td></tr>`).join('')}</tbody></table>`:'';
+        <td>${escape(product.name)}</td><td>${escape(product.dimensions)}</td><td>${escape(product.unit)}</td><td class="product-price">${price(product.purchaseCents)}</td><td class="product-price">${product.priceType && product.priceType !== 'Vaste prijs' ? escape(product.priceType) : price(product.saleCents)}</td></tr>`).join('')}</tbody></table>`:'';
   }
   async function refresh() {
     if (loading || busy || dialog.open || !root.isConnected) return;
@@ -49,16 +49,25 @@ export function mountDvProducts(root, {api}) {
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?'Bewerk artikel':'Nieuw artikel'}</h2>
       <button class="button secondary" type="button" data-product-close aria-label="Sluiten">×</button></div>
       <form><div class="form-grid customer-field-grid">
-        <label class="field"><span>Artikelnummer *</span><input name="articleNumber" required maxlength="80" value="${escape(product?.articleNumber)}"></label>
+        <label class="field"><span>Artikelnummer</span><input name="articleNumber" placeholder="Automatisch" maxlength="80" value="${escape(product?.articleNumber)}"></label>
         <label class="field"><span>Artikelnaam *</span><input name="name" required maxlength="180" value="${escape(product?.name)}"></label>
-        <label class="field"><span>Eenheid *</span><input name="unit" list="dv-product-units" required maxlength="30" value="${escape(product?.unit)}"></label>
+        <label class="field"><span>Maatvoering</span><input name="dimensions" maxlength="180" placeholder="Bijv. Ø125 mm of tube 310 ml" value="${escape(product?.dimensions)}"></label>
+        <label class="field"><span>Eenheid *</span><input name="unit" list="dv-product-units" required maxlength="30" value="${escape(product?.unit ?? 'stuk')}"></label>
         <datalist id="dv-product-units"><option value="stuk"><option value="meter"><option value="m²"><option value="kg"><option value="set"><option value="verpakking"></datalist>
         <label class="field"><span>Inkoopprijs excl. btw <small>optioneel</small></span><input name="purchasePrice" inputmode="decimal" maxlength="13" value="${formPrice(product?.purchaseCents)}"></label>
+        <label class="field"><span>Prijsafspraak</span><select name="priceType">${['Vaste prijs','Op aanvraag','In overleg'].map(type => `<option${type === product?.priceType ? ' selected' : ''}>${type}</option>`).join('')}</select></label>
         <label class="field"><span>Verkoopprijs excl. btw <small>optioneel</small></span><input name="salePrice" inputmode="decimal" maxlength="13" value="${formPrice(product?.saleCents)}"></label>
       </div>
       <div class="customer-actions">${product?'<button class="button secondary customer-remove" type="button" data-product-delete>Artikel verwijderen</button>':''}
         <button class="button primary" type="submit">Artikel opslaan</button></div>
       <p class="customer-feedback has-error" role="status"></p></form>`;
+    const {priceType,salePrice} = dialog.querySelector('form').elements;
+    function updatePriceField() {
+      salePrice.disabled = priceType.value !== 'Vaste prijs';
+      salePrice.closest('label').hidden = salePrice.disabled;
+    }
+    priceType.addEventListener('change',updatePriceField);
+    updatePriceField();
     dialog.showModal();
   }
   async function mutate(control, body) {
