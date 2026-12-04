@@ -3,7 +3,7 @@ export const columns = [
   ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
   ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
 ];
-const archiveColumns = [columns[0], columns[1], columns[2], columns[3], ['lossReason', 'Verliesreden'], columns[5], ['lossDetail', 'Toelichting']];
+const archiveColumns = [columns[0], columns[1], columns[2], columns[3], ['lossReason', 'Verliesreden'], columns[5], ['lossDetail', 'Toelichting'], ['lostDate', 'Datum van verwijderen']];
 export const initialOfferView = () => ({
   companyId: '', type: 'all', query: '', priority: '', requestType: '', density: 'comfortable',
   sort: 'contactDate', direction: 'asc',
@@ -52,6 +52,7 @@ export function offerRow(job) {
   const year = offerToday(job.created).slice(0, 4);
   return {
     ...job,
+    lostDate: job.lostAt == null ? null : offerToday(job.lostAt),
     type: job.offerType,
     number: job.offerNumber || (job.offerSequence ? job.offerType + '-' + year + '-' + String(job.offerSequence).padStart(4, '0') : null),
     companyId: job.company,
@@ -68,7 +69,10 @@ function compare(a, b, direction = 'asc') {
 }
 
 export function offerSummary(rows, view, today = offerToday()) {
-  const scoped = view.companyId ? rows.filter(row => row.companyId === view.companyId) : rows;
+  const scoped = rows.filter(row =>
+    (!view.companyId || row.companyId === view.companyId) &&
+    (!view.from || (row.lostDate && row.lostDate >= view.from)) &&
+    (!view.to || (row.lostDate && row.lostDate <= view.to)));
   const counts = {all: scoped.length, ST: 0, DV: 0};
   for (const row of scoped) if (row.type === 'ST' || row.type === 'DV') counts[row.type]++;
   const query = normalized(view.query).trim();
@@ -132,6 +136,7 @@ function tableRow(row, today, archive) {
     ${archive ? `<td style="white-space:pre-wrap;overflow-wrap:anywhere">${row.lossDetail ? escape(row.lossDetail) : glyph}</td>` : `<td>${executionWeek(row.executionWeek)}</td>
     <td>${priority(row.priority)}</td>
     <td>${labels[row.requestType] ? `<span class="offer-request offer-request-${row.requestType}">${labels[row.requestType]}</span>` : glyph}</td>`}
+    ${archive ? `<td>${row.lostDate ? `<time datetime="${row.lostDate}">${row.lostDate.split('-').reverse().join('-')}</time>` : glyph}</td>` : ''}
   </tr>`;
 }
 
@@ -155,6 +160,8 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
         <label>Bedrijf<select name="offerCompanyFilter" aria-label="Bedrijf"><option value="">Alle bedrijven</option>${[...companies].sort((a,b)=>order.compare(a.name,b.name)).map(c=>option(escape(c.id),escape(c.name),escape(view.companyId))).join('')}</select></label>
         <label class="offers-search">${search}<input type="search" name="offerQuery" aria-label="Zoek nummer, project of bedrijf" placeholder="Zoek nummer, project of bedrijf" value="${escape(view.query)}"></label>
         ${view.archive ? reasonFilter : `<label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
+        ${view.archive ? `<label>Van<input type="date" name="archiveFrom" value="${escape(view.from)}"></label>
+        <label>Tot<input type="date" name="archiveTo" value="${escape(view.to)}"></label>` : ''}
         <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>
         <label class="offers-density"><span>Rijhoogte</span><select name="offerDensity">${option('comfortable', 'Ruim', view.density)}${option('compact', 'Compact', view.density)}</select></label>
       </div>

@@ -68,6 +68,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const firstFollowup=()=>one('SELECT aanbesteding,opdracht FROM steel_first_followup WHERE id=1')||{aanbesteding:null,opdracht:null};
   const sentOffers=sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup});
   const need=(u,cid,task)=>{if(!allowed(u,cid,task))fail(403,'Deze handeling is voor dit bedrijf niet toegestaan.');};
+  db.exec("CREATE INDEX IF NOT EXISTS steel_loss_event_dates ON steel_events(job,at) WHERE event GLOB 'Niet gekregen · *'");
   function event(job,u,action,to=''){run('INSERT INTO steel_events(job,at,actor,event,email) VALUES(?,?,?,?,?)',job,ts(),u.name,action,to);}
   function context(u,cid,route){
     if(!chief(u)&&cid!==u.companyId||!hasRouteAccess(u,route))fail(403,'Geen toegang tot dit bedrijfsdossier.');
@@ -182,7 +183,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
         const customer=customerStore.linkedName(row.customerRef)||row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
-        const followup=one('SELECT contactName,phone,email,note,lossReason,lossDetail FROM steel_offer_followup WHERE job=?',row.id)||{};
+        const followup=one(`SELECT contactName,phone,email,note,lossReason,lossDetail,
+          (SELECT MIN(at) FROM steel_events WHERE job=f.job AND event GLOB 'Niet gekregen · *') AS lostAt
+          FROM steel_offer_followup f WHERE job=?`,row.id)||{};
         jobs.push({...row,...followup,ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }

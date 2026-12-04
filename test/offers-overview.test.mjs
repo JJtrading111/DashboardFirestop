@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initialOfferView,nextOfferSort,offerSummary,offerToday,relativeContact} from '../public/offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offerSummary,offerToday,relativeContact} from '../public/offers-overview.mjs';
+
+test('archiefdatums gebruiken Amsterdamse dagen en beide grenzen zijn inclusief',()=>{
+  const records=['2026-12-03T22:59:59Z','2026-12-03T23:00:00Z','2026-12-04T22:59:59Z','2026-12-04T23:00:00Z',null].map((at,i)=>
+    offerRow({id:String(i),created:0,offerType:'ST',lostAt:at && Date.parse(at)}));
+  const count=(from,to)=>offerSummary(records,{...initialOfferView(),archive:true,from,to}).filtered.length;
+  assert.equal(count('2026-12-04','2026-12-04'),2);
+  assert.equal(count('2026-12-04',''),3);
+  assert.equal(count('','2026-12-04'),3);
+  assert.equal(count('',''),5);
+});
 
 const today='2026-12-04';
 const rows=[
