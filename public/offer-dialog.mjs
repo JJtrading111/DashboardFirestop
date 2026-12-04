@@ -21,7 +21,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
   const pdf=job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
   const drawing=job.calc?'https://firestop-calculatie-production.up.railway.app/projects/'+encodeURIComponent(job.calc)+'/draw':null;
   dialog.innerHTML=`<header><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div><button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></header>
-    <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><small>excl. btw · ${job.minutes==null?'—':(job.minutes/60).toLocaleString('nl-NL',{maximumFractionDigits:2})} begrote uren</small></div></div>
+    <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><span>excl. btw</span></div></div></div>
     <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen','PDF · versie '+job.version,pdf)}${documentLink('Tekening openen','Nieuw tabblad',drawing)}</nav>
     <form data-detail><input type="hidden" name="company" value="${esc(job.company)}"><input type="hidden" name="job" value="${esc(job.id)}">
     <div class="offer-columns"><section><fieldset class="offer-controls" ${canEdit?'':'disabled'}><h3>Kenmerken</h3>
