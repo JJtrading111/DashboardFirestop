@@ -185,7 +185,9 @@ test('menu order and per-user section visibility work through the real browser a
   await dialog.getByRole('button',{name:'Toepassen'}).click();
   await dialog.getByLabel('Opvolgnotitie').fill('Maandag bellen');
   await dialog.getByRole('button',{name:'Opslaan',exact:true}).click();
-  await dialog.getByText('Opgeslagen.',{exact:true}).waitFor();
+  await dialog.waitFor({state:'hidden'});
+  await panel.getByText('Opgeslagen.',{exact:true}).waitFor();
+  await panel.locator('tbody a').first().click();
   assert.equal(await dialog.getByRole('link',{name:'contact@example.test'}).getAttribute('href'),'mailto:contact@example.test');
   assert.equal(await dialog.getByLabel('Opvolgnotitie').inputValue(),'Maandag bellen');
   await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();

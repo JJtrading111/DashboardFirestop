@@ -278,6 +278,10 @@ class SteelWorkspace extends HTMLElement{
       if(action==='createCalc'){document.querySelector('ms-calculator')?.open(result);return;}
       if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
       if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}
+      if(action==='updateOffer'&&this.offerDialogId===p.job){
+        this.offerDialogId=null;
+        form.closest('dialog[open]')?.close();
+      }
       if(action==='createOffer'){
         this.offerDialogId=result.id;
         Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
