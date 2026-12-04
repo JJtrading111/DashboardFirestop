@@ -342,7 +342,7 @@ test('menu order and per-user section visibility work through the real browser a
       assert.ok(bounds[i].top>bounds[i-1].top);
      }
     }else{
-     for(let i=0;i<bounds.length;i+=2){
+     for(let i=0;i+1<bounds.length;i+=2){
       const [left,right]=bounds.slice(i,i+2);
       assert.ok(Math.abs(left.labelTop-right.labelTop)<=1,JSON.stringify([left,right]));
       assert.ok(Math.abs(left.top-right.top)<=1,JSON.stringify([left,right]));
