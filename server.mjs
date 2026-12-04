@@ -670,7 +670,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
+  ...['offer-dialog.mjs','offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
@@ -799,7 +799,7 @@ export function createApp(options={}){
      return json(res,200,steel.state(session.user));
     }
     if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req)));}
-    if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Offerte.pdf"'});res.end(pdf);return;}
+    if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}
     fail(404,'Onderdeel niet gevonden.');
    }
    if(url.pathname.startsWith('/api/scraper/')){

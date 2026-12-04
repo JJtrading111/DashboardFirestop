@@ -7,7 +7,7 @@ import {isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
 export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
 export const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
 const standard={verkoper:['aanvragen','gunnen'],calculator:['calculeren','verzenden'],projectleider:['plannen','melding'],bedrijfsbeheerder:tasks};
-const defaultSettings={nativeId:null,sender:'',threshold:80,hoursPerDay:8,reminderWeeks:10,autoReminder:false,subject:'Offerte staalbekleding – {project}',message:'Geachte relatie,\n\nBijgaand ontvangt u onze offerte voor {project}.\n\nMet vriendelijke groet,\n{bedrijf}',reminder:'Geachte relatie,\n\nHeeft u nog vragen over onze offerte voor {project}? Wij horen graag van u.\n\nMet vriendelijke groet,\n{bedrijf}',roles:standard};
+const defaultSettings={lossReasons:["Prijs te hoog","Gegund aan een andere partij","Project gaat niet door","Planning niet haalbaar"],nativeId:null,sender:'',threshold:80,hoursPerDay:8,reminderWeeks:10,autoReminder:false,subject:'Offerte staalbekleding – {project}',message:'Geachte relatie,\n\nBijgaand ontvangt u onze offerte voor {project}.\n\nMet vriendelijke groet,\n{bedrijf}',reminder:'Geachte relatie,\n\nHeeft u nog vragen over onze offerte voor {project}? Wij horen graag van u.\n\nMet vriendelijke groet,\n{bedrijf}',roles:standard};
 const calculator='https://firestop-calculatie-production.up.railway.app';
 const email=v=>typeof v==='string'&&v.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v);
 const chief=u=>u?.role==='hoofdbeheerder';
@@ -41,6 +41,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       SELECT id FROM steel_jobs AS jobs WHERE NOT EXISTS (SELECT 1 FROM steel_offer_details WHERE job=jobs.id)
       ORDER BY created,id;`);
   if(!query('PRAGMA table_info(steel_offer_details)').some(column=>column.name==='customer_ref'))db.exec('ALTER TABLE steel_offer_details ADD COLUMN customer_ref TEXT');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT)');
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
   // Capture the existing workspace once. New or renamed companies must be linked by a chief.
   const profileKey=name=>String(name||'').trim().toLowerCase().replace(/\s+b\.?v\.?$/,'');
@@ -146,7 +147,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const s=readState(),admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     const configs=s.companies.filter(c=>chief(u)||c.id===u.companyId||canCalculate(u,c.id)).map(c=>{
       const cfg=settings(c.id),own=chief(u)||u.companyId===c.id;
-      return {id:c.id,name:c.name,allowed:tasks.filter(t=>allowed(u,c.id,t)),mapped:!!cfg.nativeId,...(own?{threshold:cfg.threshold,sender:cfg.sender}:{}),...(admin?{config:cfg}:{})};
+      return {id:c.id,name:c.name,lossReasons:cfg.lossReasons,allowed:tasks.filter(t=>allowed(u,c.id,t)),mapped:!!cfg.nativeId,...(own?{threshold:cfg.threshold,sender:cfg.sender}:{}),...(admin?{config:cfg}:{})};
     });
     const jobs=[], leads=new Map(s.leads.map(lead=>[lead.id,lead]));
     for(const c of configs){
@@ -178,7 +179,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
         const customer=customerStore.linkedName(row.customerRef)||row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
-        jobs.push({...row,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
+        const followup=one('SELECT contactName,phone,email,note,lossReason,lossDetail FROM steel_offer_followup WHERE job=?',row.id)||{};
+        jobs.push({...row,...followup,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     const reports=[];
@@ -189,7 +191,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
             (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden'))
             ORDER BY v.v DESC LIMIT 1) AS issuedCents,
           (EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0)
-           OR (x.calc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id))) AS hasOpenBid
+           OR (x.calc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id))) AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.lossReason IS NOT NULL) AS hasOpenBid
           FROM steel_jobs j LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.company=?`,company.id);
         const processed=new Set(rows.map(j=>j.lead).filter(Boolean));
         for(const call of s.callLog)if(call.companyId===company.id)processed.add(call.leadId);
@@ -261,7 +263,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(p.sender&&!email(p.sender)||!number(p.threshold,1,100)||!number(p.hoursPerDay,0.1,100)||!Number.isInteger(p.reminderWeeks)||!number(p.reminderWeeks,1,104)||p.nativeId!=null&&(!Number.isSafeInteger(p.nativeId)||p.nativeId<1))fail(400,'Controleer afzender, Calculator-bedrijf en grenzen.');
       const roles={};for(const r of steelRoles){const perms=p.roles?.[r];if(!Array.isArray(perms)||perms.some(t=>!tasks.includes(t)))fail(400,'Ongeldige rolrechten.');roles[r]=[...new Set(perms)];}
       if(p.nativeId&&one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',p.nativeId,cid))fail(409,'Dit Calculator-bedrijf is al gekoppeld.');
-      const cfg={sender:String(p.sender||'').trim().toLowerCase(),nativeId:p.nativeId,threshold:p.threshold,hoursPerDay:p.hoursPerDay,reminderWeeks:p.reminderWeeks,autoReminder:p.autoReminder===true,subject:text(p.subject,180),message:text(p.message,4000),reminder:text(p.reminder,4000),roles};
+      const rawReasons=Array.isArray(p.lossReasons)?p.lossReasons.map(reason=>text(reason,120)).join('\n'):p.lossReasons;
+      if(rawReasons!==undefined&&(typeof rawReasons!=='string'||rawReasons.length>4000))fail(400,'Controleer de lijst met redenen.');
+      const lossReasons=rawReasons===undefined?settings(cid).lossReasons:[...new Set(rawReasons.split('\n').map(x=>x.trim()).filter(x=>x&&x!=='Andere reden').map(x=>text(x,120)))];
+      const cfg={lossReasons,sender:String(p.sender||'').trim().toLowerCase(),nativeId:p.nativeId,threshold:p.threshold,hoursPerDay:p.hoursPerDay,reminderWeeks:p.reminderWeeks,autoReminder:p.autoReminder===true,subject:text(p.subject,180),message:text(p.message,4000),reminder:text(p.reminder,4000),roles};
       const selectedOrRemoved=cfg.nativeId||settings(cid).nativeId;
       run('INSERT INTO steel_settings VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,cfg.nativeId,JSON.stringify(cfg));
       if(selectedOrRemoved)run('UPDATE steel_profile_recovery SET company=NULL WHERE company=?',cid);
@@ -303,6 +308,34 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
+    if(p.action==='updateOffer'){
+      need(u,cid,'aanvragen');
+      const details=offerDetails(p),previous=one('SELECT customer_ref FROM steel_offer_details WHERE job=?',j.id);
+      const ref=useOfferCustomer(u,p,details,previous.customer_ref);
+      const clean=(value,max)=>value?text(value,max):'';
+      const name=clean(p.contactName,180),phone=clean(p.phone,80),address=clean(p.email,254),note=clean(p.note,2000);
+      if(address&&!email(address))fail(400,'Vul een geldig e-mailadres in.');
+      transaction(()=>{
+        run('UPDATE steel_offer_details SET customer=?,customer_ref=?,contact_date=?,execution_week=?,priority=?,request_type=? WHERE job=?',
+          details.customer,ref,details.contactDate,details.executionWeek,details.priority,details.requestType,j.id);
+        const previousNote=one('SELECT note FROM steel_offer_followup WHERE job=?',j.id)?.note;
+        run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note) VALUES(?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note',j.id,name,phone,address,note);
+        if(note&&previousNote!==note)event(j.id,u,note);
+      });
+      return {ok:true};
+    }
+    if(p.action==='reportOfferLost'){
+      need(u,cid,'aanvragen');
+      const reason=text(p.reason,120),detail=p.detail?text(p.detail,2000):'';
+      if(reason==='Andere reden'?!detail:!settings(cid).lossReasons.includes(reason))fail(400,'Controleer de reden en de toelichting.');
+      transaction(()=>{
+        if(j.won||one('SELECT lossReason FROM steel_offer_followup WHERE job=?',j.id)?.lossReason)fail(409,'Deze offerte is al afgehandeld.');
+        run('INSERT INTO steel_offer_followup(job,lossReason,lossDetail) VALUES(?,?,?) ON CONFLICT(job) DO UPDATE SET lossReason=excluded.lossReason,lossDetail=excluded.lossDetail',j.id,reason,detail);
+        run('UPDATE steel_contacts SET closed=1,due=NULL WHERE job=?',j.id);
+        event(j.id,u,'Niet gekregen · '+reason+(detail?' · '+detail:''));
+      });
+      return {ok:true};
+    }
     if(p.action==='saveOfferDetails'){
       need(u,cid,'aanvragen');
       const existing=one('SELECT kind,customer_ref FROM steel_offer_details WHERE job=?',j.id);
@@ -310,6 +343,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       saveOfferDetails(j.id,existing.kind,details,!!j.version,customerRef);
       return {ok:true};
     }
+    if(['send','remind','retry','award','followRecipient'].includes(p.action)&&one('SELECT lossReason FROM steel_offer_followup WHERE job=?',j.id)?.lossReason)fail(409,'Deze offerte is gemeld als niet gekregen.');
     const marked=one('SELECT version FROM steel_sent_offers WHERE job=?',j.id);
     if(p.action==='followNote'||p.action==='followRecipient'){
       need(u,cid,'aanvragen');if(!marked||j.won)fail(409,'Dit dossier is niet open voor opvolging.');

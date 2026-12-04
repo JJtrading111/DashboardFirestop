@@ -1,3 +1,4 @@
+import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,renderOfferResults,offerLink} from './offers-overview.mjs';
 
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,7 +27,7 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density'}[e.target.name];
       if(this.view==='offers'&&filter){this.offerView[filter]=e.target.value;this.drawOfferResults();}
-      if(e.target.name==='customerId'&&this.view==='offers')this.reflectOfferCustomer(e.target.form);
+      if(e.target.name==='customerId'&&this.view==='offers'&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
       if(this.view==='offers'&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
@@ -162,10 +163,9 @@ class SteelWorkspace extends HTMLElement{
     if(!dialog||(!job&&id!=='new')||(id==='new'&&!this.offerCompanies.length)){this.offerDialogId=null;return;}
     this.offerDialogId=id;
     const canEdit=job&&this.offerCompanies.some(c=>c.id===job.company);
-    const details=job
-      ? (canEdit?'<form>'+hidden('company',job.company)+hidden('job',job.id)+this.offerFields(job)+btn('saveOfferDetails','Offertegegevens opslaan')+'</form>':'')
-        +this.jobCards([job],false)
-      : '<form><div class="grid"><label>Eigen bedrijf<select name="company">'+this.offerCompanies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>'
+    dialog.classList.toggle('offer-detail',!!job);
+    if(job){showOfferDetail(this,dialog,job,canEdit);return;}
+    const details='<form><div class="grid"><label>Eigen bedrijf<select name="company">'+this.offerCompanies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>'
         +'<label>Offertesoort<select name="offerType" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>'
         +field('Projectnaam','name','','text','required maxlength="180"')+'</div>'+this.offerFields()
         +'<button class="offers-primary" name="action" value="createOffer">Offerte opslaan</button></form>';
@@ -205,7 +205,7 @@ class SteelWorkspace extends HTMLElement{
   settings(co){
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
     const cs=this.data.companies;
-    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
+    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<label>Redenen offerte niet gekregen (één per regel)<textarea name="lossReasons" rows="4">'+escape(g.lossReasons.join('\n'))+'</textarea></label><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
     (person?'<details><summary>Werkrollen en extra calculatiebedrijven</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><fieldset><legend>Ook calculeren voor</legend>'+checks('companies',cs.filter(c=>c.id!==person.company).map(c=>[c.id,c.name]),person.companies||[])+'</fieldset>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
   }
   async submit(form,button){
