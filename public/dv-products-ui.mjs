@@ -48,7 +48,7 @@ export function mountDvProducts(root, {api}) {
     selected = product;
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?'Bewerk artikel':'Nieuw artikel'}</h2>
       <button class="button secondary" type="button" data-product-close aria-label="Sluiten">×</button></div>
-      <form><div class="customer-field-grid">
+      <form><div class="form-grid customer-field-grid">
         <label class="field"><span>Artikelnummer *</span><input name="articleNumber" required maxlength="80" value="${escape(product?.articleNumber)}"></label>
         <label class="field"><span>Artikelnaam *</span><input name="name" required maxlength="180" value="${escape(product?.name)}"></label>
         <label class="field"><span>Eenheid *</span><input name="unit" list="dv-product-units" required maxlength="30" value="${escape(product?.unit)}"></label>

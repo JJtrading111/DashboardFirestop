@@ -90,7 +90,7 @@ export function mountCustomers(root, {api}) {
       <div class="customer-section-head"><h3>Contactpersonen</h3><button class="button secondary" type="button" data-contact-new>Contactpersoon toevoegen</button></div>
       ${editingContact ? `<form data-contact-form class="customer-contact-form">
         <h4>${editingContact.id ? 'Contactpersoon wijzigen' : 'Nieuwe contactpersoon'}</h4>
-        <div class="customer-field-grid">${selected.definitions.contact.map(field => fieldControl(field,editingContact.values?.[field.key],'contact')).join('')}</div>
+        <div class="form-grid customer-field-grid">${selected.definitions.contact.map(field => fieldControl(field,editingContact.values?.[field.key],'contact')).join('')}</div>
         <div class="customer-actions"><button class="button secondary" type="button" data-contact-cancel>Annuleren</button><button class="button primary" type="submit">Contactpersoon opslaan</button></div>
       </form>` : ''}
       ${contacts.length ? `<ul class="customer-contacts">${contacts.map(person => `<li>
@@ -108,9 +108,10 @@ export function mountCustomers(root, {api}) {
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="customer-dialog-title">${escape(customer?.values.name || 'Nieuwe klant')}</h2>
       <button class="button secondary" type="button" data-customer-close aria-label="Sluiten">×</button></div>
       <form data-company-form>
-        <div class="customer-field-grid">${fields.map(field => fieldControl(field,customer?.values[field.key],'customer')).join('')}</div>
+        <div class="form-grid customer-field-grid">${fields.map(field => fieldControl(field,customer?.values[field.key],'customer')).join('')}</div>
         <div class="customer-actions">${customer ? '<button class="button secondary customer-remove" type="button" data-customer-delete>Klant verwijderen</button>' : ''}<button class="button primary" type="submit">Klant opslaan</button></div>
-      </form><div data-customer-contacts></div><p class="customer-feedback" role="status"></p>`;
+      </form><div data-customer-contacts></div><p class="customer-feedback" role="status"></p>
+      ${customer ? '<footer class="customer-dialog-footer"><button class="button secondary" type="button" data-customer-close>Klaar</button></footer>' : ''}`;
     drawContacts();
   }
   function dialogMessage(text, error = false) {
@@ -157,6 +158,10 @@ export function mountCustomers(root, {api}) {
 
   search.addEventListener('input', () => { if (data) drawTable(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    const opener = selected?.customer && table.querySelector(`[data-customer-open="${selected.customer.id}"]`);
+    (opener || newButton).focus({preventScroll:true});
+  });
   root.addEventListener('click', async event => {
     const control = event.target.closest('button');
     if (!control || busy || !data) return;

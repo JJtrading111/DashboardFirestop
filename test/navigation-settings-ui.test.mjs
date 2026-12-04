@@ -222,7 +222,8 @@ test('menu order and per-user section visibility work through the real browser a
   await dialog.getByText('Sam Proef',{exact:true}).waitFor();
   await f.tick();
   await dialog.getByText('Sam Proef',{exact:true}).waitFor();
-  await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();
+  await dialog.getByRole('button',{name:'Klaar',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
   await f.page.getByRole('cell',{name:'AC-124',exact:true}).waitFor();
   await f.page.getByRole('button',{name:'Proefklant Noord',exact:true}).click();
   f.page.once('dialog',confirmation=>confirmation.accept());
@@ -251,6 +252,50 @@ test('menu order and per-user section visibility work through the real browser a
   await f.page.getByRole('button',{name:'Contactpersonen',exact:true}).click();
   await f.page.getByText('Technisch calculator · Projectleider · Werkvoorbereider · Onbekend · Inspecteur',{exact:true}).waitFor();
   assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('klant- en contactvelden blijven uitgelijnd op desktop en mobiel',async t=>{
+  for(const mobile of [false,true]){
+   const f=await fixture(t,{mobile});
+   const status=await f.dispatch('/api/customer-fields',{method:'POST',headers:f.owner.headers,body:{
+    action:'save',scope:'customer',key:'kvk',label:'Handelsregisternummer voor internationale projectadministratie',required:false,
+   }});
+   assert.equal(status.status,200);
+   await f.navigate('customers');
+   await f.page.getByRole('button',{name:'Nieuwe klant',exact:true}).click();
+   const dialog=f.page.getByRole('dialog');
+   async function assertGrid(selector){
+    const bounds=await dialog.locator(selector+' .customer-field-grid > .field').evaluateAll(fields=>fields.map(field=>{
+     const label=field.querySelector('span').getBoundingClientRect();
+     const control=field.querySelector('input,select,textarea').getBoundingClientRect();
+     return {labelTop:label.top,top:control.top,left:control.left,width:control.width};
+    }));
+    assert.ok(bounds.length>=6);
+    if(mobile){
+     for(let i=1;i<bounds.length;i++){
+      assert.ok(Math.abs(bounds[i].left-bounds[0].left)<=1);
+      assert.ok(bounds[i].top>bounds[i-1].top);
+     }
+    }else{
+     for(let i=0;i<bounds.length;i+=2){
+      const [left,right]=bounds.slice(i,i+2);
+      assert.ok(Math.abs(left.labelTop-right.labelTop)<=1,JSON.stringify([left,right]));
+      assert.ok(Math.abs(left.top-right.top)<=1,JSON.stringify([left,right]));
+      assert.ok(Math.abs(left.width-right.width)<=1);
+      assert.ok(left.left<right.left);
+     }
+    }
+   }
+   await assertGrid('[data-company-form]');
+   for(const [label,value] of [
+    ['Bedrijfsnaam','Test uitlijning'],['Straat en huisnummer','Dorpsstraat 8'],['Postcode','1234 AB'],
+    ['Plaats','Utrecht'],['Algemeen e-mailadres','info@example.test'],
+   ])await dialog.getByLabel(new RegExp(label)).fill(value);
+   await dialog.getByRole('button',{name:'Klant opslaan'}).click();
+   await dialog.getByRole('button',{name:'Contactpersoon toevoegen'}).click();
+   await assertGrid('[data-contact-form]');
+   assert.deepEqual(f.errors,[]);
+  }
  });
 
  await t.test('artikelbestand DV laat artikelen zoeken, bijwerken en verwijderen en houdt de footer onderaan',async t=>{
