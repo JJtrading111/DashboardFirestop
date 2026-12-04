@@ -1,0 +1,178 @@
+export const columns = [
+  ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Bedrijf'],
+  ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
+  ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
+];
+export const initialOfferView = () => ({
+  type: 'all', query: '', priority: '', requestType: '', density: 'comfortable',
+  sort: 'contactDate', direction: 'asc',
+});
+
+const dayMs = 86_400_000;
+const amsterdamDay = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Amsterdam',
+});
+const shortDate = new Intl.DateTimeFormat('nl-NL', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
+const amounts = new Intl.NumberFormat('nl-NL', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0});
+const order = new Intl.Collator('nl-NL', {numeric: true, sensitivity: 'base'});
+const priorities = {laag: 1, gemiddeld: 2, hoog: 3};
+const labels = {laag: 'Laag', gemiddeld: 'Gemiddeld', hoog: 'Hoog', aanbesteding: 'Aanbesteding', opdracht: 'Opdracht'};
+const glyph = '<span class="offers-missing" aria-label="Onbekend">–</span>';
+const escape = value => String(value ?? '').replace(/[<>&"']/g, char => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[char]));
+const money = cents => amounts.format(cents / 100);
+const normalized = text => String(text ?? '').toLocaleLowerCase('nl-NL');
+
+export function offerToday(now = Date.now()) {
+  return amsterdamDay.format(now);
+}
+
+export function nextOfferSort(view, key) {
+  return {
+    sort: key,
+    direction: view.sort === key ? (view.direction === 'asc' ? 'desc' : 'asc')
+      : ['amount', 'priority'].includes(key) ? 'desc' : 'asc',
+  };
+}
+
+function daysUntil(date, today) {
+  return Math.round((Date.parse(date) - Date.parse(today)) / dayMs);
+}
+
+export function relativeContact(date, today) {
+  const days = daysUntil(date, today);
+  if (days < 0) return {text: Math.abs(days) + (days === -1 ? ' dag te laat' : ' dagen te laat'), tone: 'overdue'};
+  if (days === 0) return {text: 'Vandaag', tone: 'today'};
+  if (days === 1) return {text: 'Morgen', tone: 'soon'};
+  if (days < 14) return {text: 'over ' + days + ' dagen', tone: days <= 7 ? 'this-week' : 'later'};
+  return {text: 'over ' + Math.round(days / 7) + ' weken', tone: 'later'};
+}
+
+export function offerRow(job) {
+  const year = offerToday(job.created).slice(0, 4);
+  return {
+    ...job,
+    type: job.offerType,
+    number: job.offerNumber || (job.offerSequence ? job.offerType + '-' + year + '-' + String(job.offerSequence).padStart(4, '0') : null),
+    company: job.customer || null,
+    amount: job.issuedCents ?? job.cents ?? job.manualAmountCents ?? null,
+    priority: job.offerPriority,
+  };
+}
+
+function compare(a, b, direction = 'asc') {
+  if (a == null || b == null) return (a == null) - (b == null);
+  const result = typeof a === 'number' && typeof b === 'number' ? a - b : order.compare(a, b);
+  return direction === 'asc' ? result : -result;
+}
+
+export function offerSummary(rows, view, today = offerToday()) {
+  const counts = {all: rows.length, ST: 0, DV: 0};
+  for (const row of rows) if (row.type === 'ST' || row.type === 'DV') counts[row.type]++;
+  const query = normalized(view.query).trim();
+  const filtered = rows.filter(row =>
+    (view.type === 'all' || row.type === view.type) &&
+    (!view.priority || row.priority === view.priority) &&
+    (!view.requestType || row.requestType === view.requestType) &&
+    (!query || [row.number, row.name, row.company].some(value => normalized(value).includes(query))));
+  const sortValue = row => view.sort === 'priority' ? priorities[row.priority] : row[view.sort];
+  filtered.sort((a, b) => compare(sortValue(a), sortValue(b), view.direction) ||
+    compare(a.contactDate, b.contactDate) || b.created - a.created || order.compare(a.id, b.id));
+  let total = 0, due = 0, overdue = 0, high = 0, highTotal = 0;
+  for (const row of filtered) {
+    total += row.amount ?? 0;
+    if (row.contactDate) {
+      const days = daysUntil(row.contactDate, today);
+      if (days <= 7) due++;
+      if (days < 0) overdue++;
+    }
+    if (row.priority === 'hoog') {
+      high++;
+      highTotal += row.amount ?? 0;
+    }
+  }
+  return {counts, filtered, total, due, overdue, high, highTotal};
+}
+
+function contact(date, today) {
+  if (!date) return glyph;
+  const relative = relativeContact(date, today);
+  const year = date.slice(0, 4);
+  return `<time datetime="${escape(date)}">${shortDate.format(Date.parse(date))}${year !== today.slice(0, 4) ? ' ' + year : ''}</time>
+    <small class="offer-contact-${relative.tone}">${relative.text}</small>`;
+}
+
+function executionWeek(value) {
+  if (!value) return glyph;
+  const [year, week] = value.split('-W');
+  return `Week ${Number(week)} <span class="offers-year">${escape(year)}</span>`;
+}
+
+function priority(value) {
+  if (!priorities[value]) return glyph;
+  return `<span class="offer-priority offer-priority-${value}"><span class="offer-bars" aria-hidden="true">${[1, 2, 3].map(bar =>
+    `<i class="${bar <= priorities[value] ? 'is-filled' : ''}"></i>`).join('')}</span>${labels[value]}</span>`;
+}
+
+export function offerLink(row) {
+  return `<a href="#offerte-${escape(row.id)}" data-offer-open="${escape(row.id)}" title="${escape(row.number ?? row.name)}">${escape(row.number ?? row.name)}</a>`;
+}
+
+function tableRow(row, today) {
+  return `<tr>
+    <td class="offer-number"><span class="offer-kind offer-kind-${escape(row.type)}">${escape(row.type)}</span>${offerLink(row)}</td>
+    <td><span class="offers-truncate" title="${escape(row.name)}">${escape(row.name)}</span></td>
+    <td><span class="offers-truncate" title="${escape(row.company)}">${row.company ? escape(row.company) : glyph}</span></td>
+    <td>${contact(row.contactDate, today)}</td>
+    <td class="offer-amount">${row.amount == null ? glyph : money(row.amount)}</td>
+    <td>${executionWeek(row.executionWeek)}</td>
+    <td>${priority(row.priority)}</td>
+    <td>${labels[row.requestType] ? `<span class="offer-request offer-request-${row.requestType}">${labels[row.requestType]}</span>` : glyph}</td>
+  </tr>`;
+}
+
+const countLabel = n => n + (n === 1 ? ' offerte' : ' offertes');
+const stat = (label, value, meta, late = false) => `<div class="offers-stat"><span>${label}</span><strong>${value}</strong><small class="${late ? 'offer-contact-overdue' : ''}">${meta}</small></div>`;
+const option = (value, label, selected) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
+
+export function offersShell(view, canCreate) {
+  const search = '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>';
+  return `<section class="offers-page" aria-labelledby="offers-title">
+    <header class="offers-header"><div><h1 id="offers-title">Offertes</h1><p>Bekijk lopende ST- en DV-offertes en het eerstvolgende contactmoment.</p></div>
+      ${canCreate ? '<button type="button" class="offers-primary" data-offer-new><span aria-hidden="true">+</span> Nieuwe offerte</button>' : ''}
+    </header>
+    <div class="offers-stats" aria-label="Samenvatting"></div>
+    <div class="offers-toolbar">
+      <div class="offers-tabs" role="group" aria-label="Offertesoort"></div>
+      <div class="offers-filters">
+        <label class="offers-search">${search}<input type="search" name="offerQuery" aria-label="Zoek nummer, project of bedrijf" placeholder="Zoek nummer, project of bedrijf" value="${escape(view.query)}"></label>
+        <label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>
+        <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>
+        <label class="offers-density"><span>Rijhoogte</span><select name="offerDensity">${option('comfortable', 'Ruim', view.density)}${option('compact', 'Compact', view.density)}</select></label>
+      </div>
+    </div>
+    <div class="offers-table-frame">
+      <div class="offers-scroll" role="region" aria-label="Offertetabel" tabindex="0">
+        <table aria-label="Lopende offertes"><colgroup>${columns.map(([key]) => `<col class="offer-col-${key}">`).join('')}</colgroup><thead></thead><tbody></tbody></table>
+      </div>
+      <footer class="offers-footer" aria-live="polite"></footer>
+    </div>
+  </section>`;
+}
+
+export function renderOfferResults(root, rows, view, today = offerToday()) {
+  const {counts, filtered, total, due, overdue, high, highTotal} = offerSummary(rows, view, today);
+  root.querySelector('.offers-stats').innerHTML = stat('Totaal offertebedrag', money(total), countLabel(filtered.length) + ' in dit overzicht') +
+    stat('Contact binnen 7 dagen', due, overdue ? 'waarvan ' + overdue + ' te laat' : 'Niets te laat', overdue > 0) +
+    stat('Hoge prioriteit', high, money(highTotal) + ' aan offertebedrag');
+  root.querySelector('.offers-tabs').innerHTML = ['all','ST','DV'].map(type => `<button type="button" data-offer-tab="${type}" aria-pressed="${type === view.type}">${type === 'all' ? 'Alle' : type} <span>${counts[type]}</span></button>`).join('');
+  root.querySelector('.offers-table-frame').dataset.density = view.density;
+  root.querySelector('.offers-scroll thead').innerHTML = '<tr>' + columns.map(([key,label]) => {
+    const active = key === view.sort;
+    const shortLabel = key === 'requestType' ? 'Aanb. / opdracht' : label;
+    return `<th scope="col"${active ? ` aria-sort="${view.direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><button type="button" data-offer-sort="${key}" aria-label="${label}">${shortLabel}${active ? ` <span aria-hidden="true">${view.direction === 'asc' ? '↑' : '↓'}</span>` : ''}</button></th>`;
+  }).join('') + '</tr>';
+  root.querySelector('.offers-scroll tbody').innerHTML = filtered.length ? filtered.map(row => tableRow(row, today)).join('') :
+    '<tr><td class="offers-empty" colspan="8">Geen offertes gevonden met deze filters.</td></tr>';
+  const column = columns.find(([key]) => key === view.sort)?.[1];
+  root.querySelector('.offers-footer').innerHTML = `<span>${countLabel(filtered.length)} · gesorteerd op ${normalized(column)} (${view.direction === 'asc' ? 'oplopend' : 'aflopend'})</span><span>Totaal <strong>${money(total)}</strong></span>`;
+}

@@ -15,7 +15,9 @@ const permissions=(allowed=true)=>Object.fromEntries(routeIds.map(route=>[route,
 test('menu order and per-user section visibility work through the real browser and API',{skip:!chromium||!executablePath?'Install scraper dependencies and Chromium for menu browser checks':false},async t=>{
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
  async function fixture(t,{role='hoofdbeheerder',mobile=false}={}){
-  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Menu hoofdbeheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:''});t.after(()=>app.close());
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Menu hoofdbeheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:'',
+   steelCalculator:({purpose,exchange,code})=>{assert.equal(purpose,'sent-list');exchange(code,purpose);return [];}});
+  t.after(()=>app.close());
   let queue=Promise.resolve();
   function dispatch(path,{method='GET',headers={},body,bytes}={}){
    const task=queue.then(async()=>{
@@ -130,27 +132,66 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal((await result).status(),200);
   await f.page.getByRole('button',{name:'Lead sluiten',exact:true}).click();
   await f.navigate('offers');
-  await f.page.getByRole('heading',{name:f.lead.title,exact:true}).waitFor();
-  assert.equal(await f.page.locator('steel-workspace[view="offers"] article').count(),1);
+  const rows=f.page.locator('steel-workspace[view="offers"] tbody tr');
+  await rows.getByText(f.lead.title,{exact:true}).waitFor();
+  assert.equal(await rows.count(),1);
+  await rows.getByRole('link').click();
+  await f.page.getByRole('dialog').getByRole('heading',{name:f.lead.title,exact:true}).waitFor();
   assert.deepEqual(f.errors,[]);
  });
 
- await t.test('offertekaarten tonen alle bedrijven voor hoofdbeheer en alleen het eigen bedrijf voor bedrijfsbeheer',async t=>{
+ await t.test('het offerteoverzicht toont alle bedrijven voor hoofdbeheer en alleen het eigen bedrijf voor bedrijfsbeheer',async t=>{
   for(const role of ['hoofdbeheerder','bedrijfsbeheerder']){
    const f=await fixture(t,{role}),other=f.otherCompany.id;
    const request=async company=>assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{company,action:'request',lead:f.lead.id}})).status,200);
    const now=Date.now(),clock=t.mock.method(Date,'now',()=>now-60000);
    try{await request('c-noord');clock.mock.mockImplementation(()=>now);await request(other);}finally{clock.mock.restore();}
    await f.navigate('offers');
-   const panel=f.page.locator('steel-workspace[view="offers"]'),cards=panel.locator('article');
-   await cards.first().waitFor();
+   const panel=f.page.locator('steel-workspace[view="offers"]'),rows=panel.locator('tbody tr');
+   await rows.first().getByRole('link').waitFor();
    assert.equal(await panel.locator('[name=chooseCompany]').count(),0);
    if(role==='hoofdbeheerder'){
     assert.equal(await f.page.locator('#company-switch').count(),0);
-    assert.equal(await cards.count(),2);assert.ok((await cards.first().innerText()).includes(f.otherCompany.name));
-    const dates=await cards.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime));assert.ok(dates[0]>=dates[1]);
-   }else{assert.equal(await cards.count(),1);assert.ok(!(await panel.innerText()).includes(f.otherCompany.name));}
+    assert.equal(await rows.count(),2);
+    await rows.first().getByRole('link').click();
+    assert.ok((await panel.getByRole('dialog').innerText()).includes(f.otherCompany.name));
+   }else{
+    assert.equal(await rows.count(),1);
+    await rows.first().getByRole('link').click();
+    assert.ok(!(await panel.getByRole('dialog').innerText()).includes(f.otherCompany.name));
+   }
   }
+ });
+
+ await t.test('DV-dossier opslaan en het overzicht zoeken, sorteren en compact weergeven',async t=>{
+  const f=await fixture(t,{mobile:true});
+  await f.navigate('offers');
+  const panel=f.page.locator('steel-workspace[view="offers"]');
+  await panel.getByRole('button',{name:'Nieuwe offerte'}).click();
+  const dialog=panel.getByRole('dialog');
+  await dialog.getByLabel('Offertesoort').selectOption('DV');
+  await dialog.getByLabel('Projectnaam').fill('Test Havenkwartier');
+  await dialog.getByLabel('Bedrijf (klant)').fill('Test Bouwgroep');
+  await dialog.getByLabel('Contactdatum').fill('2026-12-01');
+  await dialog.getByLabel('Prioriteit',{exact:true}).selectOption('hoog');
+  await dialog.getByLabel('Aanbesteding / opdracht').selectOption('opdracht');
+  await dialog.getByLabel('Offertebedrag (€)').fill('28600');
+  await dialog.getByRole('button',{name:'Offerte opslaan',exact:true}).click();
+  await dialog.getByRole('heading',{name:/^DV-/}).waitFor();
+  await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();
+  await panel.getByRole('button',{name:'DV 1',exact:true}).click();
+  await panel.getByRole('searchbox').fill('bouwgroep');
+  assert.equal(await panel.locator('tbody tr').count(),1);
+  await panel.locator('tbody').getByText('Test Havenkwartier',{exact:true}).waitFor();
+  await panel.getByLabel('Rijhoogte').selectOption('compact');
+  assert.equal(await panel.locator('.offers-table-frame').getAttribute('data-density'),'compact');
+  await panel.getByRole('button',{name:'Offertebedrag',exact:true}).click();
+  assert.equal(await panel.getByRole('columnheader',{name:'Offertebedrag'}).getAttribute('aria-sort'),'descending');
+  assert.ok(await panel.locator('.offers-scroll').evaluate(el=>el.scrollWidth>el.clientWidth));
+  assert.ok(await f.page.evaluate(()=>document.documentElement.scrollWidth===document.documentElement.clientWidth));
+  await panel.getByRole('searchbox').fill('onbekende zoekterm');
+  await panel.getByText('Geen offertes gevonden met deze filters.',{exact:true}).waitFor();
+  assert.deepEqual(f.errors,[]);
  });
 
  await t.test('hoofdbeheer kan een account na bevestiging verwijderen en de historie blijft zichtbaar',async t=>{
