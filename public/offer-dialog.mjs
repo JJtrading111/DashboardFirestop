@@ -28,8 +28,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
     ${choices('Aanbesteding / opdracht','requestType',[['aanbesteding','Aanbesteding'],['opdracht','Opdracht']],job.requestType)}
     ${choices('Prioriteit','priority',[['laag','Laag'],['gemiddeld','Gemiddeld'],['hoog','Hoog']],job.offerPriority)}
     <label>Verwachte uitvoerweek<input type="week" name="executionWeek" value="${esc(job.executionWeek)}"></label>
-    <h3>Opvolging</h3><label>Contactdatum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small>
-    <label>Opvolgnotitie<textarea name="note" rows="4" maxlength="2000" placeholder="Wat is er besproken en wat is de volgende stap?">${esc(job.note)}</textarea></label></fieldset>
+    <h3>Opvolging</h3><label>Opvolgnotitie<textarea name="note" rows="4" maxlength="2000" placeholder="Wat is er besproken en wat is de volgende stap?">${esc(job.note)}</textarea></label>
+    <label>Nieuwe contact datum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small></fieldset>
     <h4>Geschiedenis</h4><div data-history>${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${esc(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
     <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-person></div></aside></div>
     <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button><span></span><button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
