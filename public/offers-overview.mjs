@@ -1,5 +1,5 @@
 export const columns = [
-  ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Klant'], ['ownCompany', 'Eigen bedrijf'],
+  ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Klant'], ['ownCompany', 'Bedrijf'],
   ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
   ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
 ];

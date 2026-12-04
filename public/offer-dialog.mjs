@@ -22,7 +22,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
   const drawing=job.calc?'https://firestop-calculatie-production.up.railway.app/projects/'+encodeURIComponent(job.calc)+'/draw':null;
   dialog.innerHTML=`<header><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div><button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></header>
     <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><span>excl. btw</span></div></div></div>
-    <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen','PDF · versie '+job.version,pdf)}${documentLink('Tekening openen','Nieuw tabblad',drawing)}</nav>
+    <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen','PDF · versie '+job.version,pdf)}<span data-drawing-slot hidden></span></nav>
     <form data-detail><input type="hidden" name="company" value="${esc(job.company)}"><input type="hidden" name="job" value="${esc(job.id)}">
     <div class="offer-columns"><section><fieldset class="offer-controls" ${canEdit?'':'disabled'}><h3>Kenmerken</h3>
     ${choices('Aanbesteding / opdracht','requestType',[['aanbesteding','Aanbesteding'],['opdracht','Opdracht']],job.requestType)}
@@ -33,10 +33,22 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <h4>Geschiedenis</h4><div data-history>${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${esc(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
     <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-company-contact></div><div data-person></div></aside></div>
     <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button><span></span><button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
+    <dialog class="offer-customer-picker" aria-labelledby="offer-picker-title">
+      <h2 id="offer-picker-title">Klantenbestand</h2>
+      <label>Zoek een klant<input type="search" data-customer-search placeholder="Bedrijfsnaam, plaats of postcode"></label>
+      <div data-customer-results></div>
+      <footer><button type="button" data-manual>Handmatig invullen</button><button type="button" data-picker-cancel>Annuleren</button></footer>
+    </dialog>
     <dialog class="offer-loss" aria-labelledby="loss-title"><h2 id="loss-title">Offerte niet gekregen</h2><p>${esc(row.number)} · ${esc(job.name)}</p>
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
     <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
+  if(drawing){
+    const slot=q('[data-drawing-slot]');
+    host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
+      if(slot.isConnected&&result.available&&result.calc===job.calc)slot.outerHTML=documentLink('Tekening openen','Nieuw tabblad',drawing);
+    }).catch(()=>{ /* Toon de knop alleen bij een bevestigde tekening. */ });
+  }
   const paintStatus=()=>{q('[data-status]').textContent=status(job);q('[data-status]').classList.toggle('is-lost',!!job.lossReason||!!job.closed);};
   paintStatus();
   const relative=()=>{const hint=q('[data-relative]'),r=el.contactDate.value?relativeContact(el.contactDate.value,offerToday()):null;
@@ -86,13 +98,12 @@ export function showOfferDetail(host,dialog,job,canEdit){
   async function directory(){
     try{const data=await host.api('customers');if(!form.isConnected)return;
       const customers=data.customers.slice().sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
-      q('[data-directory]').innerHTML='<label>Klant uit klantenbestand<select name="customerId" aria-label="Klant uit klantenbestand">'+option('','Handmatig invullen')+customers.map(c=>option(c.id,c.values.name)).join('')+'</select></label>';
+      q('[data-directory]').innerHTML='<input type="hidden" name="customerId">'+(canEdit?'<button type="button" data-book aria-haspopup="dialog">Boek om</button>':'');
       const select=el.customerId;select.disabled=!canEdit;
       const matches=job.sentCalc?customers.filter(c=>normalizedName(c.values.name)===normalizedName(job.customer)):[];
       const source=customers.find(c=>c.id===job.sourceCustomerRef);
       select.value=job.customerRef||source?.id||(matches.length===1?matches[0].id:'');
       if(select.value){el.customer.value=customers.find(c=>c.id===select.value)?.values.name||el.customer.value;title();}
-      if(job.customerRef&&!select.value){select.add(new Option(job.customer||'Huidige klant',job.customerRef,true,true));}
       el.customer.readOnly=!canEdit||!!select.value;
       function showCompanyContact(){
         const values=customers.find(c=>c.id===select.value)?.values;
@@ -105,6 +116,24 @@ export function showOfferDetail(host,dialog,job,canEdit){
       }
       showCompanyContact();
       select.onchange=()=>{showCompanyContact();el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
+      if(canEdit){
+        const picker=q('.offer-customer-picker'),search=q('[data-customer-search]'),results=q('[data-customer-results]');
+        function renderList(){
+          const query=normalizedName(search.value);
+          const matches=customers.filter(({values:v})=>normalizedName([v.name,v.city,v.postalCode].join(' ')).includes(query));
+          results.innerHTML=matches.map(({id,values:v})=>'<button type="button" data-pick="'+esc(id)+'"><strong>'+esc(v.name)+'</strong><small>'+esc([v.streetAndNumber,v.postalCode,v.city].filter(Boolean).join(', '))+'</small></button>').join('')||'<p>Geen klanten gevonden.</p>';
+        }
+        function choose(id){
+          if(id!==select.value){select.value=id;select.onchange();}
+          picker.close();
+          if(!id)el.customer.focus();
+        }
+        q('[data-book]').onclick=()=>{search.value='';renderList();picker.showModal();search.focus();};
+        search.oninput=renderList;
+        results.onclick=e=>{const button=e.target.closest('[data-pick]');if(button)choose(button.dataset.pick);};
+        q('[data-manual]').onclick=()=>choose('');
+        q('[data-picker-cancel]').onclick=()=>picker.close();
+      }
       await loadPeople(select.value,true,!!job.sentCalc&&(!job.customerRef||!job.sourceCustomerRef||job.customerRef===job.sourceCustomerRef));
     }catch{/* The existing customer remains linked when directory access is unavailable. */}
   }

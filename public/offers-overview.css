@@ -187,3 +187,9 @@
 .offer-loss button[data-report]:disabled {background:#5f6875}
 .offer-detail [hidden]{display:none}
 @media(max-width:680px){.offer-columns{grid-template-columns:minmax(0,1fr)}.offer-documents{justify-content:flex-start}.offer-detail footer span{display:none}}
+
+.offer-customer-picker {width:min(540px,calc(100vw - 24px));max-height:85dvh;box-sizing:border-box;border:0;border-radius:14px;padding:24px;color:#14181f}
+.offer-customer-picker::backdrop {background:rgb(20 24 31 / 55%)}
+.offer-customer-picker [data-customer-results] {display:grid;gap:6px;max-height:44dvh;overflow:auto;margin:12px 0}
+.offer-customer-picker [data-pick] {text-align:left;overflow-wrap:anywhere}
+.offer-customer-picker footer {justify-content:space-between}

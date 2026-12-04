@@ -322,6 +322,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
+    if(p.action==='checkDrawing'){
+      context(u,cid,'offers');
+      const project=one('SELECT coalesce(v.calc,x.calc) AS calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.id=?',j.id);
+      const nativeId=settings(cid).nativeId;
+      if(!project?.calc||!nativeId)return {available:false};
+      const result=await sentOffers.checkDrawing(project.calc,nativeId);
+      return {available:result?.available===true,calc:project.calc};
+    }
     if(p.action==='updateOffer'){
       need(u,cid,'aanvragen');
       const details=offerDetails(p),previous=one('SELECT customer_ref FROM steel_offer_details WHERE job=?',j.id);

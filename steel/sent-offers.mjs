@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
-const servicePurposes=new Set(['sent-list','sent-snapshot']);
+const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check']);
 
 export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -111,5 +111,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {synchronize,pending,exchange,handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {synchronize,pending,exchange,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }
