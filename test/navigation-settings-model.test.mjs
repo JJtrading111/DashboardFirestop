@@ -8,7 +8,7 @@ const user=(role='verkoper',extra={})=>({id:'person',companyId:'c-noord',role,..
 test('menu order is deterministic, non-mutating and appends sections and items missing from saved preferences',()=>{
  const original=JSON.stringify(navigationSections),settings={navigationOrder:{sections:['calculator','management'],items:{sales:['reports','calls'],management:['settings','team']}}};
  const result=orderedNavigation(settings);
- assert.deepEqual(result.map(section=>section.key),['calculator','management','sales','offers','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['calculator','management','sales','offers','archive','customers','dv-products','projects','uren']);
  assert.deepEqual(result.find(section=>section.key==='sales').items.map(([route])=>route),['reports','calls',...routes.filter(route=>navigationSections[0].items.some(([id])=>id===route)&&!['reports','calls'].includes(route))]);
  assert.deepEqual(result[1].items.slice(0,2).map(([route])=>route),['settings','team']);
  assert.equal(JSON.stringify(navigationSections),original);
@@ -18,7 +18,7 @@ test('menu order is deterministic, non-mutating and appends sections and items m
 test('old, malformed or partially stale stored menu order safely falls back to known routes',()=>{
  for(const settings of [undefined,null,{}, {navigationOrder:null},{navigationOrder:{sections:'invalid',items:[]}}])assert.deepEqual(orderedNavigation(settings).map(section=>section.key),navigationSections.map(section=>section.key));
  const result=orderedNavigation({navigationOrder:{sections:['unknown','management','management',null],items:{sales:['calls','unknown','calls',3],management:['calculator','settings']}}});
- assert.deepEqual(result.map(section=>section.key),['management','sales','calculator','offers','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['management','sales','calculator','offers','archive','customers','dv-products','projects','uren']);
  assert.equal(result[1].items[0][0],'calls');assert.equal(result[0].items[0][0],'settings');
  assert.equal(new Set(result.flatMap(section=>section.items.map(([route])=>route))).size,routes.length);
 });

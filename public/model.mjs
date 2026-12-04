@@ -7,6 +7,7 @@ export const navigationSections=[
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings'],['offer-settings','Offertes','mail']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
+ {key:'archive',access:'offers',title:'Archief',shape:'layers',directRoute:'archive',items:[['archive','Archief','layers']]},
  {key:'customers',title:'Klanten bestand',shape:'users',directRoute:'customers',items:[['customers','Klanten bestand','users']]},
  {key:'dv-products',title:'Producten DV',shape:'layers',directRoute:'dv-products',items:[['dv-products','Producten DV','layers']]},
  {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
@@ -46,6 +47,8 @@ export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
  if(isAccessOwner(user))return true;
+ if(route==='archive'&&!hasRouteAccess(user,'offers'))return false;
+ if(route==='archive')return user.menuAccess?.archive!==false;
  const override=user.menuAccess?.[route];
  if(typeof override==='boolean')return override;
  if(route==='uren')return !!user.urenRole;

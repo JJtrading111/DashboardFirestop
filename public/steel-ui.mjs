@@ -21,19 +21,21 @@ class SteelWorkspace extends HTMLElement{
   constructor(){super();this.attachShadow({mode:'open'});}
   connectedCallback(){
     this.key=cacheKey(this);this.view=this.getAttribute('view');this.cid=this.getAttribute('company')||'';
+    this.isOfferPage=['offers','archive'].includes(this.view);
     this.offerView=initialOfferView();
-    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.view==='offers'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
-      const filter={offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density'}[e.target.name];
-      if(this.view==='offers'&&filter){this.offerView[filter]=e.target.value;this.drawOfferResults();}
-      if(e.target.name==='customerId'&&this.view==='offers'&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
+      const filter={offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density',offerReasonFilter:'reason'}[e.target.name];
+      if(this.isOfferPage&&filter){this.offerView[filter]=e.target.value;this.drawOfferResults();}
+      if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
-      if(this.view==='offers'&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
+      if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(this.view==='offers')this.offerClick(e);});
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(this.isOfferPage)this.offerClick(e);});
     void this.load();
   }
   disconnectedCallback(){
@@ -48,7 +50,7 @@ class SteelWorkspace extends HTMLElement{
   msg(s){(this.shadowRoot.querySelector('dialog[open] [data-offers-message]')||this.shadowRoot.querySelector('#message')).textContent=s;}
   async load(){
     try{
-      const [session,state]=await Promise.all([this.api('session'),this.api(this.view==='offers'?'steel/state?view=offers':'steel/state')]);if(!this.isConnected)return;
+      const [session,state]=await Promise.all([this.api('session'),this.api(this.isOfferPage?'steel/state?view=offers':'steel/state')]);if(!this.isConnected)return;
       if(!session.authenticated||session.user.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan.');
       this.csrf=session.csrfToken;this.data=state;
       const d=draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
@@ -70,7 +72,7 @@ class SteelWorkspace extends HTMLElement{
       const visible=d.jobs.filter(j=>(j.lead||!j.sentCalc)&&companies.some(c=>c.id===j.company));
       html=visible.length?'<details><summary>Staalcalculaties uit leads ('+visible.length+')</summary>'+this.jobCards(visible,true)+'</details>':'';
     }
-    if(view==='offers'){
+    if(this.isOfferPage){
       this.drawOffers(companies);
       return;
     }
@@ -95,14 +97,15 @@ class SteelWorkspace extends HTMLElement{
     const root=this.shadowRoot, active=root.activeElement, scroll=root.querySelector('.offers-scroll')?.scrollLeft??0;
     const permitted=new Set(companies.map(company=>company.id));
     this.offerJobs=this.data.jobs.filter(job=>permitted.has(job.company));
-    const done=this.offerJobs.filter(job=>job.won||job.closed);
-    this.offerRows=this.offerJobs.filter(job=>!job.won&&!job.closed).map(offerRow);
+    const archive=this.offerView.archive;
+    const done=this.offerJobs.filter(job=>(job.won||job.closed)&&!job.lossReason);
+    this.offerRows=this.offerJobs.filter(job=>archive?!!job.lossReason:!job.won&&!job.closed).map(offerRow);
     this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
     const pending=(this.data.pendingOffers||[]).map(x=>'<article><h3>'+escape(x.name)+'</h3><p>'+escape(x.companyName||'Onbekend calculatorbedrijf')+' · Offerte verzonden</p><p>Koppel dit Calculator-bedrijf onder <a href="#settings">Beheer → Instellingen → Staaltraject</a> om de opvolging toe te wijzen.</p></article>').join('');
-    root.querySelector('#body').innerHTML=offersShell(this.offerView,this.offerCompanies.length>0)
+    root.querySelector('#body').innerHTML=offersShell(this.offerView,!archive&&this.offerCompanies.length>0,this.offerRows)
       +(this.data.offerSyncDelayed?'<p class="offers-status" role="status">Ophalen uit de Calculator is vertraagd. De opgeslagen offertes staan in het overzicht.</p>':'')
-      +(pending?'<details class="offers-extra"><summary>Nog te koppelen offertes</summary>'+pending+'</details>':'')
-      +(done.length?'<details class="offers-extra"><summary>Afgeronde offertes ('+done.length+')</summary><ul>'+done.map(job=>'<li>'+offerLink(offerRow(job))+' · '+escape(job.name)+'</li>').join('')+'</ul></details>':'')
+      +(pending&&!archive?'<details class="offers-extra"><summary>Nog te koppelen offertes</summary>'+pending+'</details>':'')
+      +(done.length&&!archive?'<details class="offers-extra"><summary>Afgeronde offertes ('+done.length+')</summary><ul>'+done.map(job=>'<li>'+offerLink(offerRow(job))+' · '+escape(job.name)+'</li>').join('')+'</ul></details>':'')
       +'<dialog class="offers-dialog" aria-labelledby="offer-dialog-title"></dialog>';
     this.drawOfferResults();
     root.querySelector('.offers-scroll').scrollLeft=scroll;

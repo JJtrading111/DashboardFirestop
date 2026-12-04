@@ -3,6 +3,7 @@ export const columns = [
   ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
   ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
 ];
+const archiveColumns = [columns[0], columns[1], columns[2], columns[3], ['lossReason', 'Verliesreden'], columns[5], ['lossDetail', 'Toelichting']];
 export const initialOfferView = () => ({
   type: 'all', query: '', priority: '', requestType: '', density: 'comfortable',
   sort: 'contactDate', direction: 'asc',
@@ -71,6 +72,7 @@ export function offerSummary(rows, view, today = offerToday()) {
   const query = normalized(view.query).trim();
   const filtered = rows.filter(row =>
     (view.type === 'all' || row.type === view.type) &&
+    (!view.reason || row.lossReason === view.reason) &&
     (!view.priority || row.priority === view.priority) &&
     (!view.requestType || row.requestType === view.requestType) &&
     (!query || [row.number, row.name, row.company, row.ownCompany].some(value => normalized(value).includes(query))));
@@ -117,17 +119,17 @@ export function offerLink(row) {
   return `<a href="#offerte-${escape(row.id)}" data-offer-open="${escape(row.id)}" title="${escape(row.number ?? row.name)}">${escape(row.number ?? row.name)}</a>`;
 }
 
-function tableRow(row, today) {
+function tableRow(row, today, archive) {
   return `<tr>
     <td class="offer-number"><span class="offer-kind offer-kind-${escape(row.type)}">${escape(row.type)}</span>${offerLink(row)}</td>
     <td><span class="offers-truncate" title="${escape(row.name)}">${escape(row.name)}</span></td>
     <td><span class="offers-truncate" title="${escape(row.company)}">${row.company ? escape(row.company) : glyph}</span></td>
     <td><span class="offers-truncate" title="${escape(row.ownCompany)}">${row.ownCompany ? escape(row.ownCompany) : glyph}</span></td>
-    <td>${contact(row.contactDate, today)}</td>
+    ${archive ? `<td>${escape(row.lossReason)}</td>` : `<td>${contact(row.contactDate, today)}</td>`}
     <td class="offer-amount">${row.amount == null ? glyph : money(row.amount)}</td>
-    <td>${executionWeek(row.executionWeek)}</td>
+    ${archive ? `<td style="white-space:pre-wrap;overflow-wrap:anywhere">${row.lossDetail ? escape(row.lossDetail) : glyph}</td>` : `<td>${executionWeek(row.executionWeek)}</td>
     <td>${priority(row.priority)}</td>
-    <td>${labels[row.requestType] ? `<span class="offer-request offer-request-${row.requestType}">${labels[row.requestType]}</span>` : glyph}</td>
+    <td>${labels[row.requestType] ? `<span class="offer-request offer-request-${row.requestType}">${labels[row.requestType]}</span>` : glyph}</td>`}
   </tr>`;
 }
 
@@ -135,10 +137,13 @@ const countLabel = n => n + (n === 1 ? ' offerte' : ' offertes');
 const stat = (label, value, meta, late = false) => `<div class="offers-stat"><span>${label}</span><strong>${value}</strong><small class="${late ? 'offer-contact-overdue' : ''}">${meta}</small></div>`;
 const option = (value, label, selected) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
 
-export function offersShell(view, canCreate) {
+export function offersShell(view, canCreate, rows = []) {
+  const reasons = new Map();
+  if (view.archive) for (const row of rows) reasons.set(row.lossReason, (reasons.get(row.lossReason) || 0) + 1);
+  const reasonFilter = `<label>Verliesreden<select name="offerReasonFilter"><option value="">Alle redenen</option>${[...reasons].sort(([a],[b]) => order.compare(a,b)).map(([reason,count]) => `<option value="${escape(reason)}"${view.reason === reason ? ' selected' : ''}>${escape(reason)} (${count})</option>`).join('')}</select></label>`;
   const search = '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>';
   return `<section class="offers-page" aria-labelledby="offers-title">
-    <header class="offers-header"><div><h1 id="offers-title">Offertes</h1><p>Bekijk lopende ST- en DV-offertes en het eerstvolgende contactmoment.</p></div>
+    <header class="offers-header"><div><h1 id="offers-title">${view.archive ? 'Archief' : 'Offertes'}</h1><p>${view.archive ? 'Niet gekregen offertes en de reden van verlies.' : 'Bekijk lopende ST- en DV-offertes en het eerstvolgende contactmoment.'}</p></div>
       ${canCreate ? '<button type="button" class="offers-primary" data-offer-new><span aria-hidden="true">+</span> Nieuwe offerte</button>' : ''}
     </header>
     <div class="offers-stats" aria-label="Samenvatting"></div>
@@ -146,14 +151,14 @@ export function offersShell(view, canCreate) {
       <div class="offers-tabs" role="group" aria-label="Offertesoort"></div>
       <div class="offers-filters">
         <label class="offers-search">${search}<input type="search" name="offerQuery" aria-label="Zoek nummer, project of bedrijf" placeholder="Zoek nummer, project of bedrijf" value="${escape(view.query)}"></label>
-        <label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>
+        ${view.archive ? reasonFilter : `<label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
         <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>
         <label class="offers-density"><span>Rijhoogte</span><select name="offerDensity">${option('comfortable', 'Ruim', view.density)}${option('compact', 'Compact', view.density)}</select></label>
       </div>
     </div>
     <div class="offers-table-frame">
       <div class="offers-scroll" role="region" aria-label="Offertetabel" tabindex="0">
-        <table aria-label="Lopende offertes"><colgroup>${columns.map(([key]) => `<col class="offer-col-${key}">`).join('')}</colgroup><thead></thead><tbody></tbody></table>
+        <table aria-label="${view.archive ? 'Niet gekregen offertes' : 'Lopende offertes'}"><colgroup>${(view.archive ? archiveColumns : columns).map(([key]) => `<col class="offer-col-${key}">`).join('')}</colgroup><thead></thead><tbody></tbody></table>
       </div>
       <footer class="offers-footer" aria-live="polite"></footer>
     </div>
@@ -162,18 +167,20 @@ export function offersShell(view, canCreate) {
 
 export function renderOfferResults(root, rows, view, today = offerToday()) {
   const {counts, filtered, total, due, overdue, high, highTotal} = offerSummary(rows, view, today);
-  root.querySelector('.offers-stats').innerHTML = stat('Totaal offertebedrag', money(total), countLabel(filtered.length) + ' in dit overzicht') +
+  const visibleColumns = view.archive ? archiveColumns : columns;
+  root.querySelector('.offers-stats').innerHTML = view.archive ?
+    stat('Niet gekregen offertes', filtered.length, 'Binnen de gekozen filters') + stat('Offertebedrag', money(total), 'Binnen de gekozen filters') : stat('Totaal offertebedrag', money(total), countLabel(filtered.length) + ' in dit overzicht') +
     stat('Contact binnen 7 dagen', due, overdue ? 'waarvan ' + overdue + ' te laat' : 'Niets te laat', overdue > 0) +
     stat('Hoge prioriteit', high, money(highTotal) + ' aan offertebedrag');
   root.querySelector('.offers-tabs').innerHTML = ['all','ST','DV'].map(type => `<button type="button" data-offer-tab="${type}" aria-pressed="${type === view.type}">${type === 'all' ? 'Alle' : type} <span>${counts[type]}</span></button>`).join('');
   root.querySelector('.offers-table-frame').dataset.density = view.density;
-  root.querySelector('.offers-scroll thead').innerHTML = '<tr>' + columns.map(([key,label]) => {
+  root.querySelector('.offers-scroll thead').innerHTML = '<tr>' + visibleColumns.map(([key,label]) => {
     const active = key === view.sort;
     const shortLabel = key === 'requestType' ? 'Aanb. / opdracht' : label;
     return `<th scope="col"${active ? ` aria-sort="${view.direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><button type="button" data-offer-sort="${key}" aria-label="${label}">${shortLabel}${active ? ` <span aria-hidden="true">${view.direction === 'asc' ? '↑' : '↓'}</span>` : ''}</button></th>`;
   }).join('') + '</tr>';
-  root.querySelector('.offers-scroll tbody').innerHTML = filtered.length ? filtered.map(row => tableRow(row, today)).join('') :
-    '<tr><td class="offers-empty" colspan="9">Geen offertes gevonden met deze filters.</td></tr>';
-  const column = columns.find(([key]) => key === view.sort)?.[1];
+  root.querySelector('.offers-scroll tbody').innerHTML = filtered.length ? filtered.map(row => tableRow(row, today, view.archive)).join('') :
+    `<tr><td class="offers-empty" colspan="${visibleColumns.length}">Geen offertes gevonden met deze filters.</td></tr>`;
+  const column = visibleColumns.find(([key]) => key === view.sort)?.[1];
   root.querySelector('.offers-footer').innerHTML = `<span>${countLabel(filtered.length)} · gesorteerd op ${normalized(column)} (${view.direction === 'asc' ? 'oplopend' : 'aflopend'})</span><span>Totaal <strong>${money(total)}</strong></span>`;
 }
