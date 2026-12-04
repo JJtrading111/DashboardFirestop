@@ -742,9 +742,17 @@ export function createApp(options={}){
    if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
    if(url.pathname==='/api/steel/customers'&&req.method==='POST'){
     rate('calculator-customers:'+ip,240,60000);
-    const input=await body(req,4096);
+    const input=await body(req,32768);
     const actor=steel.identity.customerWorkspace(input.lease,input.nativeId);
     requireSection(actor,'customers');
+    // The Calculator may add a customer to this shared file; changing and deleting stay in the dashboard.
+    if(input.create!==undefined){
+     if(input.id!==undefined)fail(400,'Een nieuwe klant heeft nog geen nummer.');
+     rate('calculator-customer-create:'+actor.id,30,60000);
+     const result=customerStore.saveCustomer({values:input.create,confirmedDuplicates:input.confirmedDuplicates});
+     if(result.duplicate)return json(res,409,{...result,error:'Er staat al een klant op dit adres.'});
+     return json(res,200,result);
+    }
     if(!input.id)return json(res,200,customerStore.list());
     if(typeof input.id!=='string')fail(400,'Kies een geldige klant.');
     return json(res,200,customerStore.details(input.id));
