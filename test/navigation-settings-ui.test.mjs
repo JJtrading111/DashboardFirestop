@@ -238,6 +238,41 @@ test('menu order and per-user section visibility work through the real browser a
   assert.deepEqual(f.errors,[]);
  });
 
+ await t.test('klantenbestand opent een overeenkomende klant of contactpersoon vanuit de waarschuwing',async t=>{
+  const f=await fixture(t);
+  const post=(path,values)=>f.dispatch(path,{method:'POST',headers:f.owner.headers,body:{values}});
+  const result=await post('/api/customers',{name:'Bestaand Bouwbedrijf',streetAndNumber:'Dorpsstraat 8',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test'});
+  assert.equal(result.status,200);
+  const {customer}=result.json();
+  const saved=await post(`/api/customers/${customer.id}/contacts`,{role:'calculator',salutation:'dhr',firstName:'Sam',lastName:'Proef',email:'sam@example.test'});
+  assert.equal(saved.status,200);
+  await f.navigate('customers');
+  await f.page.getByRole('button',{name:'Nieuwe klant',exact:true}).click();
+  const dialog=f.page.getByRole('dialog');
+  for(const [label,value] of [
+   ['Bedrijfsnaam','Nieuwe Klant'],['Straat en huisnummer','dorpsstraat 8'],['Postcode','1234ab'],
+   ['Plaats','Utrecht'],['Algemeen e-mailadres','nieuw@example.test'],
+  ])await dialog.getByLabel(new RegExp(label)).fill(value);
+  await dialog.getByRole('button',{name:'Klant opslaan',exact:true}).click();
+  await dialog.getByText('Er bestaat al een klant op dit adres. Bedoel je deze klant?',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'Open Bestaand Bouwbedrijf'}).click();
+  await dialog.getByRole('heading',{name:'Bestaand Bouwbedrijf'}).waitFor();
+  await dialog.getByRole('button',{name:'Contactpersoon toevoegen'}).click();
+  const contact=dialog.locator('[data-contact-form]');
+  await contact.getByLabel(/Aanhef/).selectOption('dhr');
+  await contact.getByLabel(/Voornaam/).fill('sam');
+  await contact.getByLabel(/Achternaam/).fill('PROEF');
+  await contact.getByLabel(/E-mailadres/).fill('nieuw@example.test');
+  await contact.getByRole('button',{name:'Contactpersoon opslaan',exact:true}).click();
+  await contact.getByText('Er bestaat al een contactpersoon met deze naam bij dit klantbedrijf. Bedoel je deze contactpersoon?',{exact:true}).waitFor();
+  await contact.getByRole('button',{name:'Open Sam Proef'}).click();
+  await contact.getByRole('heading',{name:'Contactpersoon wijzigen'}).waitFor();
+  assert.equal(await contact.getByLabel(/E-mailadres/).inputValue(),'sam@example.test');
+  assert.equal(await dialog.locator('.customer-contacts li').count(),1);
+  assert.equal(await f.page.getByRole('table').getByRole('row').count(),2);
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('klantenbeheer laat functieopties bekijken, hernoemen en toevoegen',async t=>{
   const f=await fixture(t);
   await f.navigate('customer-fields');

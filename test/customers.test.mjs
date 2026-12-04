@@ -42,7 +42,7 @@ test('werkbedrijven delen klanten, contactpersonen en Calculator-keuzes met beho
   const contactFields=await post('/api/customer-fields',{action:'save',scope:'contact',label:'Afdeling',type:'text'});
   const department=contactFields.contact.find(field=>field.label==='Afdeling').key;
   const north=(await seller('/api/customers',{body:{values:{...sample,[key]:'AC-124'}}})).customer;
-  const west=(await otherSeller('/api/customers',{body:{values:{...sample,name:'Klant Zuid',billingEmail:'billing@example.test'}}})).customer;
+  const west=(await otherSeller('/api/customers',{body:{values:{...sample,name:'Klant Zuid',streetAndNumber:'Dorpsstraat 10',billingEmail:'billing@example.test'}}})).customer;
   assert.equal(Object.hasOwn(west,'companyId'),false);
   await post('/api/customers',{values:{...sample,email:''}},400);
   await admin('/api/customers',{body:{values:sample},status:403,skipCsrf:true});
@@ -105,6 +105,36 @@ test('werkbedrijven delen klanten, contactpersonen en Calculator-keuzes met beho
   await steel({action:'saveOfferDetails',job:offer.id,customer:'Historische klant'},south);
 });
 
+test('nieuwe klanten en contactpersonen vragen om bevestiging bij een overeenkomst',async t=>{
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:email,adminPassword:password,seedDemoData:false});
+  t.after(()=>app.close());
+  const request=client(app);
+  const post=(path,body,status)=>request(path,{body,status});
+  await post('/api/auth/login',{email,password});
+  const customers='/api/customers';
+  const original=(await post(customers,{values:{...sample,streetAndNumber:'Dorpsstraat 8 A'}})).customer;
+  const sameAddress={...sample,name:'Klant West',streetAndNumber:' dorpsstraat 8a ',postalCode:'1234ab'};
+  const warning=await post(customers,{values:sameAddress},409);
+  assert.equal(warning.duplicate,'customer');
+  assert.deepEqual(warning.matches.map(({id,values})=>[id,values.name]),[[original.id,sample.name]]);
+  assert.equal((await request(customers)).customers.length,1);
+  const other=(await post(customers,{values:{...sameAddress,streetAndNumber:'Dorpsstraat 8 B'}})).customer;
+  const confirmed=(await post(customers,{values:sameAddress,confirmedDuplicates:[original.id]})).customer;
+  assert.notEqual(confirmed.id,original.id);
+  assert.deepEqual(new Set((await post(customers,{values:sameAddress,confirmedDuplicates:[original.id]},409)).matches.map(match=>match.id)),new Set([original.id,confirmed.id]));
+
+  const values={role:'calculator',salutation:'dhr',firstName:'Sam',lastName:'Van Dijk',email:'sam@example.test'};
+  const contacts=`${customers}/${original.id}/contacts`;
+  const person=(await post(contacts,{values})).contacts[0];
+  const sameName={...values,firstName:' SAM ',lastName:'van   dijk',email:'andere-sam@example.test'};
+  const matching=await post(contacts,{values:sameName},409);
+  assert.equal(matching.duplicate,'contact');
+  assert.deepEqual(matching.matches.map(({id,values})=>[id,values.email]),[[person.id,values.email]]);
+  assert.equal((await request(`${customers}/${original.id}`)).contacts.length,1);
+  assert.equal((await post(`${customers}/${other.id}/contacts`,{values:sameName})).contacts.length,1);
+  assert.equal((await post(contacts,{values:sameName,confirmedDuplicates:[person.id]})).contacts.length,2);
+});
+
 test('bestaande klanten komen in de gedeelde lijst en de keuzelijst bewaart gebruikte opties',()=>{
   const db=new DatabaseSync(':memory:');
   try{
@@ -127,7 +157,7 @@ test('bestaande klanten komen in de gedeelde lijst en de keuzelijst bewaart gebr
     assert.equal(store.saveContact(next.id,{id:contact.id,version:contact.version,values:{role:'calculator',phone:'06 12345678'}}).contacts[0].values.role,'calculator');
     assert.throws(()=>store.saveContact(next.id,{values:person}),{status:400});
     const inspector=edited.options.find(([,label])=>label==='Inspecteur')[0];
-    assert.ok(store.saveContact(next.id,{values:{...person,role:inspector}}).contacts.some(item=>item.values.role===inspector));
+    assert.ok(store.saveContact(next.id,{values:{...person,firstName:'Robin',role:inspector}}).contacts.some(item=>item.values.role===inspector));
     const custom=store.saveField({action:'save',scope:'customer',type:'select',label:'Klantsegment',options:[{label:'Zakelijk'}]});
     assert.equal(custom.customer.find(field=>field.label==='Klantsegment').options[0][1],'Zakelijk');
   }finally{db.close();}

@@ -775,7 +775,9 @@ export function createApp(options={}){
     const input=await body(req,32768),current=authorized(req).user;
     requireSection(current,'customers');
     if(remove)return json(res,200,contacts?customerStore.deleteContact(customerId,contactId,input.version):customerStore.deleteCustomer(customerId,input.version));
-    return json(res,200,contacts?customerStore.saveContact(customerId,input):customerStore.saveCustomer(input));
+    const result=contacts?customerStore.saveContact(customerId,input):customerStore.saveCustomer(input);
+    if(result.duplicate)return json(res,409,{...result,error:contacts?'Er bestaat al een contactpersoon met deze naam.':'Er staat al een klant op dit adres.'});
+    return json(res,200,result);
    }
    const productPath=/^\/api\/dv-products(?:\/([\da-f-]{36}))?$/.exec(url.pathname);
    if(productPath){

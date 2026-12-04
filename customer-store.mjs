@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 const scopes = new Set(['customer', 'contact']);
 const fieldTypes = new Set(['text', 'textarea', 'email', 'tel', 'number', 'date', 'select']);
+const fold = value => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase('nl-NL').replace(/\s+/g,' ');
+const postalCodeKey = value => fold(value).replace(/\s/g,'');
+const streetAddressKey = value => fold(value).replace(/(\d)\s+(?=\p{L}$)/u,'$1');
+const addressKeys = [['postalCode',postalCodeKey],['streetAndNumber',streetAddressKey]];
+const personNameKeys = [['firstName',fold],['lastName',fold]];
 const selectOptions = {
   role: [['calculator', 'Calculator'], ['projectleider', 'Projectleider'], ['werkvoorbereider', 'Werkvoorbereider'], ['onbekend', 'Onbekend']],
   salutation: [['dhr', 'Dhr.'], ['mevr', 'Mevr.']],
@@ -204,6 +209,17 @@ export function createCustomerStore({db, transaction, fail, text}) {
     return JSON.stringify(result);
   }
 
+  function duplicateRecords(rows, values, keys, confirmed, visible) {
+    const entered = keys.map(([key,normalize])=>normalize(values[key]));
+    if (entered.some(value=>!value)) return [];
+    const approved = new Set(Array.isArray(confirmed) ? confirmed : []);
+    const matches = rows.filter(row=>{
+      const current = JSON.parse(row.values_json);
+      return keys.every(([key,normalize],index)=>normalize(current[key])===entered[index]);
+    });
+    return matches.every(row=>approved.has(row.id)) ? [] : matches.map(row=>decode(row,visible));
+  }
+
   function list() {
     const definitions = schema(false);
     const rows = q(`SELECT c.*, (SELECT count(*) FROM crm_contacts p WHERE p.customer_id=c.id AND p.deleted_at IS NULL) AS contact_count
@@ -220,6 +236,12 @@ export function createCustomerStore({db, transaction, fail, text}) {
       const previous = input.id ? customerIn(input.id) : null;
       const active = fields('customer'), values = recordValues(active, previous, input.values);
       const id = previous?.id ?? randomUUID();
+      if (!previous) {
+        const matches = duplicateRecords(q('SELECT id,version,values_json FROM crm_customers WHERE deleted_at IS NULL'),
+          JSON.parse(values),addressKeys,input.confirmedDuplicates,
+          active.filter(field=>['name','postalCode','streetAndNumber','city'].includes(field.key)));
+        if (matches.length) return {duplicate:'customer',matches};
+      }
       if (previous) {
         if (input.version !== previous.version) fail(409, 'Deze klant is inmiddels gewijzigd. Sluit het venster en open de klant opnieuw.');
         run('UPDATE crm_customers SET values_json=?,version=version+1 WHERE id=?', values, id);
@@ -234,7 +256,13 @@ export function createCustomerStore({db, transaction, fail, text}) {
       customerIn(customerId);
       const existing = input.id ? contactIn(customerId, input.id) : null;
       if (existing && input.version !== existing.version) fail(409, 'Deze contactpersoon is inmiddels gewijzigd. Open de klant opnieuw.');
-      const values = recordValues(fields('contact'), existing, input.values);
+      const active = fields('contact'), values = recordValues(active, existing, input.values);
+      if (!existing) {
+        const matches = duplicateRecords(q('SELECT id,version,values_json FROM crm_contacts WHERE customer_id=? AND deleted_at IS NULL',customerId),
+          JSON.parse(values),personNameKeys,input.confirmedDuplicates,
+          active.filter(field=>['firstName','lastName','email'].includes(field.key)));
+        if (matches.length) return {duplicate:'contact',matches};
+      }
       if (existing) run('UPDATE crm_contacts SET values_json=?,version=version+1 WHERE id=?', values, existing.id);
       else run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)', randomUUID(), customerId, values);
       return details(customerId);

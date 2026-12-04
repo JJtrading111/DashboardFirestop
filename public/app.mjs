@@ -126,7 +126,7 @@ async function api(path,{method='GET',body,publicRequest=false,csrfToken=session
  if(csrfToken&&method!=='GET')headers['X-CSRF-Token']=csrfToken;
  let response;try{response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',...(signal?{signal}:{})});}catch{throw Error('Geen verbinding met de server. Probeer het opnieuw.');}
  const result=await response.json().catch(()=>({error:'De server gaf geen geldig antwoord.'}));
- if(!response.ok){if(response.status===401&&!publicRequest&&!loggingOut&&requestGeneration===authGeneration&&session===requestSession){session=null;state=null;refreshVersion++;ui.modal=null;ui.drawer=null;authError='Je sessie is verlopen. Log opnieuw in.';renderAuth();}const error=Error(result.error||'De actie kon niet worden uitgevoerd.');error.status=response.status;throw error;}
+ if(!response.ok){if(response.status===401&&!publicRequest&&!loggingOut&&requestGeneration===authGeneration&&session===requestSession){session=null;state=null;refreshVersion++;ui.modal=null;ui.drawer=null;authError='Je sessie is verlopen. Log opnieuw in.';renderAuth();}const error=Error(result.error||'De actie kon niet worden uitgevoerd.');error.status=response.status;error.details=result;throw error;}
  return result;
 }
 function applyServer(result){if(!session?.authenticated)throw Error('Je sessie is verlopen. Log opnieuw in.');state=result.state;ui.userId=result.userId;ui.companyId=result.companyId;lastSync=new Date();save();markControlekamerSync();}

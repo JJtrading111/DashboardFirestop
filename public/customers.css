@@ -59,6 +59,11 @@
 .customer-feedback.has-error { color:#af2018; }
 .customer-feedback:empty { display:none; }
 .customer-remove { color:#b42318; }
+.customer-dialog [hidden] { display:none; }
+.customer-duplicate { margin-top:12px; padding:12px; border:1px solid #e8c981; border-radius:8px; background:#fff9e9; color:#664510; }
+.customer-duplicate ul { margin:8px 0 12px; padding:0; list-style:none; }
+.customer-duplicate li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:7px 0; }
+.customer-duplicate small { display:block; }
 .customer-choice-preview { overflow-wrap:anywhere; }
 .customer-choice-editor { margin:12px 0 0; padding:12px; border:1px solid #d5e0ed; border-radius:8px; }
 .customer-choice-editor legend { padding:0 6px; font-weight:650; }

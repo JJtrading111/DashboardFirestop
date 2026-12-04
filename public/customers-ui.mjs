@@ -91,7 +91,8 @@ export function mountCustomers(root, {api}) {
       ${editingContact ? `<form data-contact-form class="customer-contact-form">
         <h4>${editingContact.id ? 'Contactpersoon wijzigen' : 'Nieuwe contactpersoon'}</h4>
         <div class="form-grid customer-field-grid">${selected.definitions.contact.map(field => fieldControl(field,editingContact.values?.[field.key],'contact')).join('')}</div>
-        <div class="customer-actions"><button class="button secondary" type="button" data-contact-cancel>Annuleren</button><button class="button primary" type="submit">Contactpersoon opslaan</button></div>
+        <div class="customer-duplicate" data-duplicate-notice role="alert" tabindex="-1" hidden></div>
+        <div class="customer-actions"><button class="button secondary" type="button" data-contact-cancel>Annuleren</button><button class="button primary" type="submit" data-crm-save>Contactpersoon opslaan</button></div>
       </form>` : ''}
       ${contacts.length ? `<ul class="customer-contacts">${contacts.map(person => `<li>
         <div><strong>${escape(nameOf(person))}</strong><dl>${selected.definitions.contact.filter(field => !['firstName','lastName'].includes(field.key)).flatMap(field => {
@@ -109,7 +110,8 @@ export function mountCustomers(root, {api}) {
       <button class="button secondary" type="button" data-customer-close aria-label="Sluiten">×</button></div>
       <form data-company-form>
         <div class="form-grid customer-field-grid">${fields.map(field => fieldControl(field,customer?.values[field.key],'customer')).join('')}</div>
-        <div class="customer-actions">${customer ? '<button class="button secondary customer-remove" type="button" data-customer-delete>Klant verwijderen</button>' : ''}<button class="button primary" type="submit">Klant opslaan</button></div>
+        <div class="customer-duplicate" data-duplicate-notice role="alert" tabindex="-1" hidden></div>
+        <div class="customer-actions">${customer ? '<button class="button secondary customer-remove" type="button" data-customer-delete>Klant verwijderen</button>' : ''}<button class="button primary" type="submit" data-crm-save>Klant opslaan</button></div>
       </form><div data-customer-contacts></div><p class="customer-feedback" role="status"></p>
       ${customer ? '<footer class="customer-dialog-footer"><button class="button secondary" type="button" data-customer-close>Klaar</button></footer>' : ''}`;
     drawContacts();
@@ -127,6 +129,47 @@ export function mountCustomers(root, {api}) {
     if (index >= 0) data.customers[index] = result.customer;
     else data.customers.push(result.customer);
     drawTable();
+  }
+  function showDuplicates(form, {duplicate, matches}) {
+    const notice = form.querySelector('[data-duplicate-notice]'), contact=duplicate==='contact';
+    const subject=contact?'contactpersoon':'klant';
+    const description=contact?'met deze naam bij dit klantbedrijf':'op dit adres';
+    notice.innerHTML = `<strong>${matches.length===1 ? `Er bestaat al een ${subject} ${description}. Bedoel je deze ${subject}?`
+      : `Er zijn meerdere ${contact?'contactpersonen':'klanten'} ${description}. Bedoel je een van deze?`}</strong>
+      <ul>${matches.map(match=>{
+        const name=contact?nameOf(match):match.values.name;
+        const detail=contact?match.values.email:[match.values.streetAndNumber,match.values.postalCode,match.values.city].filter(Boolean).join(', ');
+        return `<li><div><strong>${escape(name)}</strong>${detail?`<small>${escape(detail)}</small>`:''}</div>
+          <button type="button" class="button secondary small" data-duplicate-open="${escape(match.id)}" aria-label="Open ${escape(name)}">Open bestaande ${subject}</button></li>`;
+      }).join('')}</ul><button class="button secondary small" type="submit" data-duplicate-confirm>Toch als nieuwe ${subject} opslaan</button>`;
+    notice.hidden = false;
+    form.querySelector('[data-crm-save]').hidden = true;
+    dialogMessage('');
+    notice.focus();
+  }
+  async function openMatchedRecord(control) {
+    const contact=control.closest('[data-contact-form]'), id=control.dataset.duplicateOpen;
+    busy=true;
+    control.disabled=true;
+    try {
+      const result=await api('/api/customers/'+encodeURIComponent(contact?selected.customer.id:id));
+      if(!root.isConnected)return;
+      if(contact){
+        const match=result.contacts.find(person=>person.id===id);
+        if(!match)throw Error('Deze contactpersoon staat inmiddels niet meer bij de klant.');
+        reflect(result);
+        editingContact=match;
+        drawContacts();
+        dialog.querySelector('[data-contact-form] :is(input,select)')?.focus();
+      }else{
+        reflect(result);
+        editingContact=null;
+        drawDialog();
+        dialog.querySelector('[data-company-form] input')?.focus();
+      }
+      dialogMessage(contact?'Bestaande contactpersoon geopend.':'Bestaande klant geopend.');
+    }catch(error){if(root.isConnected)dialogMessage(error.message,true);}
+    finally{busy=false;control.disabled=false;}
   }
   async function removeCustomerRecord(control, person) {
     const customer = selected.customer;
@@ -158,6 +201,13 @@ export function mountCustomers(root, {api}) {
 
   search.addEventListener('input', () => { if (data) drawTable(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('input',event=>{
+    const form=event.target.closest('form'), notice=form?.querySelector('[data-duplicate-notice]');
+    if(!notice||notice.hidden)return;
+    notice.hidden=true;
+    notice.replaceChildren();
+    form.querySelector('[data-crm-save]').hidden=false;
+  });
   dialog.addEventListener('close', () => {
     const opener = selected?.customer && table.querySelector(`[data-customer-open="${selected.customer.id}"]`);
     (opener || newButton).focus({preventScroll:true});
@@ -166,6 +216,7 @@ export function mountCustomers(root, {api}) {
     const control = event.target.closest('button');
     if (!control || busy || !data) return;
     if (control.hasAttribute('data-customer-close')) { dialog.close(); return; }
+    if (control.dataset.duplicateOpen) { void openMatchedRecord(control); return; }
     const customerId = control.dataset.customerOpen;
     if (customerId || control.hasAttribute('data-customer-new')) {
       busy = true;
@@ -197,10 +248,13 @@ export function mountCustomers(root, {api}) {
   root.addEventListener('submit', async event => {
     event.preventDefault();
     if (busy) return;
-    const form = event.target, fields = new FormData(form), submit = form.querySelector('button[type=submit]');
+    const form = event.target, fields = new FormData(form), submit = event.submitter ?? form.querySelector('[data-crm-save]');
     const contact = form.hasAttribute('data-contact-form');
     const item = contact ? editingContact : selected?.customer;
     const body = {id:item?.id, version:item?.version, values:Object.fromEntries(fields)};
+    if(submit.hasAttribute('data-duplicate-confirm')){
+      body.confirmedDuplicates=[...form.querySelectorAll('[data-duplicate-open]')].map(button=>button.dataset.duplicateOpen);
+    }
     busy = true;
     submit.disabled = true;
     try {
@@ -212,7 +266,8 @@ export function mountCustomers(root, {api}) {
       else drawDialog();
       dialogMessage(contact ? 'Contactpersoon opgeslagen.' : 'Klant opgeslagen.');
     } catch (error) {
-      if (root.isConnected) dialogMessage(error.message,true);
+      if (root.isConnected && error.status===409 && error.details?.duplicate && error.details.matches?.length) showDuplicates(form,error.details);
+      else if (root.isConnected) dialogMessage(error.message,true);
     } finally { busy = false; submit.disabled = false; }
   });
   void refresh();
