@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
-const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','accept-sent']);
+const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','accept-sent','archive-lost']);
 
 export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -14,6 +14,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
   const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'});
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS steel_accepted_offers(job TEXT PRIMARY KEY,cents INTEGER NOT NULL)');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_archive_queue(job TEXT PRIMARY KEY,calc INTEGER NOT NULL,native_id INTEGER NOT NULL,retry INTEGER NOT NULL DEFAULT 0)');
   const tickets=new Map();
   function exchange(code,purpose){
     const ticket=tickets.get(code);
@@ -32,6 +33,30 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
       if(!response.ok)throw Error('Calculator antwoordde met '+response.status);
       return await response.json();
     }finally{tickets.delete(code);}
+  }
+  function queueArchive(job){
+    const source=one(`SELECT coalesce(x.calc,v.calc) AS calc,coalesce(x.native_id,s.native_id) AS native_id
+      FROM steel_jobs j JOIN steel_settings s ON s.company=j.company
+      LEFT JOIN steel_sent_offers x ON x.job=j.id LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
+      WHERE j.id=?`,job);
+    if(source?.calc&&source.native_id)run('INSERT OR IGNORE INTO steel_archive_queue(job,calc,native_id) VALUES(?,?,?)',job,source.calc,source.native_id);
+  }
+  async function drainArchives(){
+    const due=db.prepare('SELECT * FROM steel_archive_queue WHERE retry<=? ORDER BY retry LIMIT 10').all(Date.now());
+    await Promise.all(due.map(async row=>{
+      if(!run('UPDATE steel_archive_queue SET retry=? WHERE job=? AND retry=?',Date.now()+60000,row.job,row.retry).changes)return;
+      try{
+        const result=await fetchFromCalculator('archive-lost',row.calc,row.native_id);
+        if(!['archived','protected','missing'].includes(result.status))throw Error('Ongeldige archiefbevestiging');
+        transaction(()=>{
+          run('DELETE FROM steel_archive_queue WHERE job=?',row.job);
+          const message=result.status==='archived'?'Verplaatst naar Archief in Calculator':result.status==='protected'?'Calculator-project is al geaccepteerd of in uitvoering':'Gekoppeld Calculator-project niet gevonden';
+          run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',row.job,Date.now(),'Calculator',message);
+        });
+      }catch(error){
+        console.warn('Archiveren van calculatorofferte wordt opnieuw geprobeerd:',row.calc,error.message);
+      }
+    }));
   }
   function link(row,companies){
     if(!row.native_id)return;
@@ -135,5 +160,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {synchronize,pending,exchange,accept,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }

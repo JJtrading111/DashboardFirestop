@@ -242,6 +242,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }finally{processing=false;}
   }
   async function tick(){
+    await sentOffers.drainArchives();
     if(!mail.ready())return;
     for(const j of query('SELECT j.*,c.email FROM steel_jobs j JOIN steel_contacts c ON c.job=j.id WHERE j.won IS NULL AND c.closed=0 AND c.due<=?',ts())){
       const cfg=settings(j.company);
@@ -370,7 +371,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         run('INSERT INTO steel_offer_followup(job,lossReason,lossDetail) VALUES(?,?,?) ON CONFLICT(job) DO UPDATE SET lossReason=excluded.lossReason,lossDetail=excluded.lossDetail',j.id,reason,detail);
         run('UPDATE steel_contacts SET closed=1,due=NULL WHERE job=?',j.id);
         event(j.id,u,'Niet gekregen · '+reason+(detail?' · '+detail:''));
+        sentOffers.queueArchive(j.id);
       });
+      void sentOffers.drainArchives().catch(error=>console.warn('Archiveren wordt opnieuw geprobeerd:',error.message));
       return {ok:true};
     }
     if(p.action==='saveOfferDetails'){
