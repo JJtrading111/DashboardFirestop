@@ -19,6 +19,7 @@ function fieldControl(field, current, prefix) {
   } else {
     const type = ['email','date','tel','number'].includes(field.type) ? field.type : 'text';
     const extra = field.type === 'kvk' ? ' inputmode="numeric" pattern="[0-9 ]{8,12}" maxlength="12"'
+      : field.key === 'phone' && prefix === 'customer' ? ' autocomplete="section-company work tel" placeholder="Bijv. 0318 51 01 07" maxlength="254"'
       : type === 'number' ? ' step="any"' : type === 'date' ? '' : ' maxlength="254"';
     control = `<input ${attributes} type="${type}" value="${escape(value)}"${extra}>`;
   }

@@ -237,7 +237,7 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal(await dialog.getByLabel(/Werkbedrijf/).count(),0);
   for(const [label,value] of [
    ['Bedrijfsnaam','Proefklant Noord'],['Straat en huisnummer','Dorpsstraat 8'],['Postcode','1234 AB'],
-   ['Plaats','Utrecht'],['Algemeen e-mailadres','info@example.test'],['Klantreferentie','AC-124'],
+   ['Plaats','Utrecht'],['Algemeen telefoonnummer','0318 51 01 07'],['Algemeen e-mailadres','info@example.test'],['Klantreferentie','AC-124'],
   ])await dialog.getByLabel(new RegExp(label)).fill(value);
   await dialog.getByRole('button',{name:'Klant opslaan'}).click();
   await dialog.getByRole('heading',{name:'Proefklant Noord'}).waitFor();
@@ -269,7 +269,7 @@ test('menu order and per-user section visibility work through the real browser a
  await t.test('klantenbestand opent een overeenkomende klant of contactpersoon vanuit de waarschuwing',async t=>{
   const f=await fixture(t);
   const post=(path,values)=>f.dispatch(path,{method:'POST',headers:f.owner.headers,body:{values}});
-  const result=await post('/api/customers',{name:'Bestaand Bouwbedrijf',streetAndNumber:'Dorpsstraat 8',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test'});
+  const result=await post('/api/customers',{name:'Bestaand Bouwbedrijf',phone:'0318510107',streetAndNumber:'Dorpsstraat 8',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test'});
   assert.equal(result.status,200);
   const {customer}=result.json();
   const saved=await post(`/api/customers/${customer.id}/contacts`,{role:'calculator',salutation:'dhr',firstName:'Sam',lastName:'Proef',email:'sam@example.test'});
@@ -279,7 +279,7 @@ test('menu order and per-user section visibility work through the real browser a
   const dialog=f.page.getByRole('dialog');
   for(const [label,value] of [
    ['Bedrijfsnaam','Nieuwe Klant'],['Straat en huisnummer','dorpsstraat 8'],['Postcode','1234ab'],
-   ['Plaats','Utrecht'],['Algemeen e-mailadres','nieuw@example.test'],
+   ['Plaats','Utrecht'],['Algemeen telefoonnummer','0318 51 01 07'],['Algemeen e-mailadres','nieuw@example.test'],
   ])await dialog.getByLabel(new RegExp(label)).fill(value);
   await dialog.getByRole('button',{name:'Klant opslaan',exact:true}).click();
   await dialog.getByText('Er bestaat al een klant op dit adres. Bedoel je deze klant?',{exact:true}).waitFor();
@@ -354,7 +354,7 @@ test('menu order and per-user section visibility work through the real browser a
    await assertGrid('[data-company-form]');
    for(const [label,value] of [
     ['Bedrijfsnaam','Test uitlijning'],['Straat en huisnummer','Dorpsstraat 8'],['Postcode','1234 AB'],
-    ['Plaats','Utrecht'],['Algemeen e-mailadres','info@example.test'],
+    ['Plaats','Utrecht'],['Algemeen telefoonnummer','0318 51 01 07'],['Algemeen e-mailadres','info@example.test'],
    ])await dialog.getByLabel(new RegExp(label)).fill(value);
    await dialog.getByRole('button',{name:'Klant opslaan'}).click();
    await dialog.getByRole('button',{name:'Contactpersoon toevoegen'}).click();

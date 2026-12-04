@@ -21,7 +21,7 @@ const defaults = {
     ['kvk', 'KvK-nummer', 'kvk', 0],
     ['email', 'Algemeen e-mailadres', 'email', 1],
     ['billingEmail', 'Facturatie-e-mailadres', 'email', 0],
-    ['phone', 'Algemeen telefoonnummer', 'tel', 0],
+    ['phone', 'Algemeen telefoonnummer', 'tel', 1, 1],
   ],
   contact: [
     ['role', 'Functie', 'select', 1],
@@ -67,6 +67,7 @@ export function createCustomerStore({db, transaction, fail, text}) {
           scope, key, label, type, required, locked, position);
       });
     }
+    run("UPDATE crm_fields SET required=1,locked=1,active=1 WHERE scope='customer' AND key='phone' AND (required=0 OR locked=0 OR active=0)");
     for (const [key, options] of Object.entries(selectOptions)) {
       run("UPDATE crm_fields SET options_json=? WHERE scope='contact' AND key=? AND options_json IS NULL",JSON.stringify(options),key);
     }
@@ -123,7 +124,7 @@ export function createCustomerStore({db, transaction, fail, text}) {
       if (key && !current) fail(404, 'Dit veld is niet gevonden.');
       if (['hide', 'restore'].includes(action)) {
         if (!current) fail(400, 'Kies een veld.');
-        if (current.locked) fail(400, 'Dit naamveld is nodig om het dossier herkenbaar te houden.');
+        if (current.locked) fail(400, 'Dit veld is verplicht en kan niet worden verborgen.');
         run('UPDATE crm_fields SET active=? WHERE scope=? AND key=?', Number(action === 'restore'), scope, key);
         return schema(true);
       }
@@ -233,15 +234,22 @@ export function createCustomerStore({db, transaction, fail, text}) {
       FROM crm_customers c WHERE c.deleted_at IS NULL`);
     return {definitions, customers: rows.map(row => decode(row, definitions.customer))};
   }
+  function customerFieldsForEdit(active, customer) {
+    if (customer && !JSON.parse(customer.values_json).phone) {
+      return active.map(field => field.key === 'phone' ? {...field, required:false} : field);
+    }
+    return active;
+  }
   function details(id) {
     const customer = customerIn(id), definitions = schema(false);
+    definitions.customer = customerFieldsForEdit(definitions.customer,customer);
     const contacts = q('SELECT * FROM crm_contacts WHERE customer_id=? AND deleted_at IS NULL', id).map(row => decode(row, definitions.contact));
     return {customer: decode({...customer, contact_count: contacts.length}, definitions.customer), contacts, definitions};
   }
   function saveCustomer(input) {
     return transaction(() => {
       const previous = input.id ? customerIn(input.id) : null;
-      const active = fields('customer'), values = recordValues(active, previous, input.values);
+      const active = customerFieldsForEdit(fields('customer'),previous), values = recordValues(active, previous, input.values);
       const id = previous?.id ?? randomUUID();
       if (!previous) {
         const matches = duplicateRecords(q('SELECT id,version,values_json FROM crm_customers WHERE deleted_at IS NULL'),
