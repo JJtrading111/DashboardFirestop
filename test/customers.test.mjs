@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
+import {DatabaseSync} from 'node:sqlite';
 import {createApp} from '../server.mjs';
+import {createCustomerStore} from '../customer-store.mjs';
 
 const origin='https://crm.example.test', email='crm-owner@example.test', password='Crm-systeemproef-2026!';
 function client(app) {
   let cookie='', csrf='';
-  return async (url,{body,status=200,skipCsrf=false}={}) => {
-    const req=Object.assign(Readable.from(body?[Buffer.from(JSON.stringify(body))]:[]),{url,method:body?'POST':'GET',
+  return async (url,{body,status=200,skipCsrf=false,method=body?'POST':'GET'}={}) => {
+    const req=Object.assign(Readable.from(body?[Buffer.from(JSON.stringify(body))]:[]),{url,method,
       socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,cookie,'content-type':'application/json','x-csrf-token':skipCsrf?'':csrf}});
     const res={headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;},writeHead(s,h){this.status=s;this.headersSent=true;Object.assign(this.headers,h);},end(data){this.bytes=Buffer.from(data||'');}};
     await app.handler(req,res);
@@ -20,29 +22,32 @@ function client(app) {
 }
 const sample={name:'Klant Noord',streetAndNumber:'Dorpsstraat 8',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test'};
 
-test('klanten, contactpersonen en klantvelden volgen werkbedrijfrechten, versiecontrole en de Calculator-koppeling',async t=>{
+test('werkbedrijven delen klanten, contactpersonen en Calculator-keuzes met behoud van menutoegang en historische offertes',async t=>{
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:email,adminPassword:password,seedDemoData:false});
   t.after(()=>app.close());
-  const admin=client(app),seller=client(app),anonymous=client(app);
+  const admin=client(app),seller=client(app),otherSeller=client(app),anonymous=client(app);
   const post=(path,body,status)=>admin(path,{body,status});
   await post('/api/auth/login',{email,password});
   const action=(type,payload,companyId='c-noord')=>post('/api/action',{type,companyId,payload});
   const south=(await action('company.create',{name:'Klantteam Zuid'})).result.company.id;
   const invite=(await action('invitation.create',{name:'CRM verkoper',email:'crm-seller@example.test',companyId:'c-noord',role:'verkoper'})).result;
   const {user}=await seller('/api/auth/activate',{body:{token:invite.token,name:'CRM verkoper',password}});
+  const inviteSouth=(await action('invitation.create',{name:'CRM Zuid',email:'crm-south@example.test',companyId:south,role:'verkoper'},south)).result;
+  await otherSeller('/api/auth/activate',{body:{token:inviteSouth.token,name:'CRM Zuid',password}});
   await anonymous('/api/customers',{status:401});
-  await seller('/api/customers',{status:403});
+  assert.deepEqual((await seller('/api/customers')).customers,[]);
   await seller('/api/customer-fields',{status:403});
   const added=await post('/api/customer-fields',{action:'save',scope:'customer',label:'Klantcode',type:'text'});
   const key=added.customer.find(field=>field.label==='Klantcode').key;
   const contactFields=await post('/api/customer-fields',{action:'save',scope:'contact',label:'Afdeling',type:'text'});
   const department=contactFields.contact.find(field=>field.label==='Afdeling').key;
-  const north=(await post('/api/customers',{companyId:'c-noord',values:{...sample,[key]:'AC-124'}})).customer;
-  const west=(await post('/api/customers',{companyId:south,values:{...sample,name:'Vertrouwelijk Zuid',billingEmail:'billing@example.test'}})).customer;
-  await post('/api/customers',{companyId:'c-noord',values:{...sample,email:''}},400);
-  await admin('/api/customers',{body:{companyId:'c-noord',values:sample},status:403,skipCsrf:true});
+  const north=(await seller('/api/customers',{body:{values:{...sample,[key]:'AC-124'}}})).customer;
+  const west=(await otherSeller('/api/customers',{body:{values:{...sample,name:'Klant Zuid',billingEmail:'billing@example.test'}}})).customer;
+  assert.equal(Object.hasOwn(west,'companyId'),false);
+  await post('/api/customers',{values:{...sample,email:''}},400);
+  await admin('/api/customers',{body:{values:sample},status:403,skipCsrf:true});
   const contact={role:'calculator',salutation:'dhr',firstName:'Jan',lastName:'Proef',email:'jan@example.test',[department]:'Techniek'};
-  const saved=await post('/api/customers/'+north.id+'/contacts',{values:contact});
+  const saved=await otherSeller('/api/customers/'+north.id+'/contacts',{body:{values:contact}});
   const person=saved.contacts[0];
   assert.equal(saved.customer.contactCount,1);
   assert.equal(person.values[department],'Techniek');
@@ -62,23 +67,68 @@ test('klanten, contactpersonen en klantvelden volgen werkbedrijfrechten, versiec
   assert.equal(restored.customer.values[key],'AC-124');
   assert.equal(restored.contacts[0].values[department],'Techniek');
 
+  assert.deepEqual(new Set((await seller('/api/customers')).customers.map(customer=>customer.id)),new Set([north.id,west.id]));
+  assert.equal((await seller('/api/customers/'+west.id)).customer.values.name,'Klant Zuid');
+  await action('user.menu-access',{userId:user.id,permissions:{customers:false}});
+  await seller('/api/customers',{status:403});
+  await seller('/api/customers/'+west.id,{method:'DELETE',body:{version:west.version},status:403});
   await action('user.menu-access',{userId:user.id,permissions:{customers:true}});
-  assert.deepEqual((await seller('/api/customers')).customers.map(customer=>customer.id),[north.id]);
-  await seller('/api/customers/'+west.id,{status:404});
-  await seller('/api/customers',{body:{companyId:south,values:sample},status:403});
   await seller('/api/customer-fields',{status:403});
+  await seller('/api/dv-products',{status:403});
+  const product=await post('/api/dv-products',{articleNumber:'DV-1',name:'Manchet',unit:'stuk'});
+  await action('user.menu-access',{userId:user.id,permissions:{'dv-products':true}});
+  assert.equal((await seller('/api/dv-products')).products[0].id,product.id);
+  await otherSeller('/api/dv-products/'+product.id,{method:'DELETE',body:{version:product.version},status:403});
 
-  const co=(await admin('/api/steel/state')).companies.find(company=>company.id==='c-noord');
-  const steel=body=>post('/api/steel/action',{company:'c-noord',...body});
-  await steel({action:'settings',...co.config,nativeId:31});
+  const firms=(await admin('/api/steel/state')).companies;
+  const steel=(body,company='c-noord')=>post('/api/steel/action',{company,...body});
+  await steel({action:'settings',...firms.find(company=>company.id==='c-noord').config,nativeId:31});
+  await steel({action:'settings',...firms.find(company=>company.id===south).config,nativeId:32},south);
   const launch=await steel({action:'openWorkspace'});
   const {lease}=await anonymous('/api/steel/identity',{body:{code:launch.code,purpose:'open'}});
   const fromCalculator=await anonymous('/api/steel/customers',{body:{lease,nativeId:31}});
-  assert.deepEqual(fromCalculator.customers.map(customer=>customer.id),[north.id]);
+  assert.deepEqual(new Set(fromCalculator.customers.map(customer=>customer.id)),new Set([north.id,west.id]));
+  assert.deepEqual(await anonymous('/api/steel/customers',{body:{lease,nativeId:32}}),fromCalculator);
   await anonymous('/api/steel/customers',{body:{lease:launch.code,nativeId:31},status:401});
-  await anonymous('/api/steel/customers',{body:{lease,nativeId:31,id:west.id},status:404});
+  assert.equal((await anonymous('/api/steel/customers',{body:{lease,nativeId:31,id:west.id}})).customer.id,west.id);
   assert.equal((await anonymous('/api/steel/customers',{body:{lease,nativeId:31,id:north.id}})).contacts[0].values[department],'Techniek');
-  const offer=await steel({action:'createOffer',offerType:'ST',requestType:'opdracht',name:'Testofferte',customerId:north.id});
-  await post('/api/customers',{id:north.id,version:updated.customer.version,values:{name:'Gedeelde nieuwe klantnaam'}});
+  const offer=await steel({action:'createOffer',offerType:'ST',requestType:'opdracht',name:'Testofferte',customerId:north.id},south);
+  const renamed=await otherSeller('/api/customers',{body:{id:north.id,version:updated.customer.version,values:{name:'Gedeelde nieuwe klantnaam'}}});
   assert.equal((await admin('/api/steel/state')).jobs.find(job=>job.id===offer.id).customer,'Gedeelde nieuwe klantnaam');
+  await seller('/api/customers/'+north.id+'/contacts/'+person.id,{method:'DELETE',body:{version:0},status:409});
+  const afterContact=await seller('/api/customers/'+north.id+'/contacts/'+person.id,{method:'DELETE',body:{version:person.version}});
+  assert.deepEqual(afterContact.contacts,[]);
+  await otherSeller('/api/customers/'+north.id,{method:'DELETE',body:{version:renamed.customer.version}});
+  assert.deepEqual((await seller('/api/customers')).customers.map(customer=>customer.id),[west.id]);
+  await anonymous('/api/steel/customers',{body:{lease,nativeId:31,id:north.id},status:404});
+  assert.equal((await admin('/api/steel/state')).jobs.find(job=>job.id===offer.id).customer,'Klant Noord nieuw');
+  await steel({action:'saveOfferDetails',job:offer.id,customer:'Historische klant'},south);
+});
+
+test('bestaande klanten komen in de gedeelde lijst en de keuzelijst bewaart gebruikte opties',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec(`CREATE TABLE crm_customers (id TEXT PRIMARY KEY,company_id TEXT NOT NULL,values_json TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+      INSERT INTO crm_customers VALUES('one','verwijderd-bedrijf','{"name":"Bestaand bedrijf"}',1)`);
+    const transaction=fn=>{db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
+    const text=raw=>raw.trim(),fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const store=createCustomerStore({db,transaction,text,fail});
+    assert.equal(store.list().customers[0].values.name,'Bestaand bedrijf');
+    const next=store.saveCustomer({values:sample}).customer;
+    assert.equal(db.prepare('SELECT company_id FROM crm_customers WHERE id=?').get(next.id).company_id,'');
+    const person={role:'calculator',salutation:'dhr',firstName:'Sam',lastName:'Proef',email:'sam@example.test'};
+    const contact=store.saveContact(next.id,{values:person}).contacts[0];
+    const initial=store.schema(false).contact.find(field=>field.key==='role');
+    const edited=store.saveField({action:'save',scope:'contact',key:'role',label:'Functie',required:true,options:[
+      ...initial.options.map(([key,label])=>({key,label:key==='calculator'?'Kostenadviseur':label,hidden:key==='calculator'})),
+      {label:'Inspecteur'},
+    ]}).contact.find(field=>field.key==='role');
+    assert.deepEqual(edited.options.find(([key])=>key==='calculator'),['calculator','Kostenadviseur',true]);
+    assert.equal(store.saveContact(next.id,{id:contact.id,version:contact.version,values:{role:'calculator',phone:'06 12345678'}}).contacts[0].values.role,'calculator');
+    assert.throws(()=>store.saveContact(next.id,{values:person}),{status:400});
+    const inspector=edited.options.find(([,label])=>label==='Inspecteur')[0];
+    assert.ok(store.saveContact(next.id,{values:{...person,role:inspector}}).contacts.some(item=>item.values.role===inspector));
+    const custom=store.saveField({action:'save',scope:'customer',type:'select',label:'Klantsegment',options:[{label:'Zakelijk'}]});
+    assert.equal(custom.customer.find(field=>field.label==='Klantsegment').options[0][1],'Zakelijk');
+  }finally{db.close();}
 });

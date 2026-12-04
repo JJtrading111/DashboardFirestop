@@ -1,0 +1,101 @@
+const escape = value => String(value ?? '').replace(/[<>&"']/g, char => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[char]));
+const ordered = new Intl.Collator('nl-NL',{numeric:true,sensitivity:'base'});
+const euros = new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
+const price = cents => cents == null ? '–' : euros.format(cents / 100);
+const formPrice = cents => cents == null ? '' : (cents / 100).toFixed(2).replace('.',',');
+
+export function mountDvProducts(root, {api}) {
+  let products = [], selected = null, loading = false, busy = false;
+  root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Producten DV</h1><p>Artikelbestand voor doorvoeringen.</p></div>
+    <button class="button primary" type="button" data-product-new hidden>Nieuw artikel</button></div>
+    <section class="panel customer-list">
+      <div class="toolbar customer-toolbar"><input type="search" aria-label="Zoek een artikel" placeholder="Zoek op artikelnummer, artikelnaam of eenheid"></div>
+      <p class="customer-status" role="status">Artikelen laden.</p>
+      <div class="table-wrap customer-table" role="region" aria-label="Producten DV" tabindex="0"></div>
+    </section>
+    <dialog class="customer-dialog product-dv-dialog" aria-labelledby="product-dialog-title"></dialog>`;
+  const search = root.querySelector('input[type=search]'), table = root.querySelector('.customer-table');
+  const dialog = root.querySelector('dialog'), status = root.querySelector('[role=status]'), newButton = root.querySelector('[data-product-new]');
+  function drawTable() {
+    const query = search.value.trim().toLocaleLowerCase('nl-NL');
+    const list = products.filter(product => !query || [product.articleNumber,product.name,product.unit].some(
+      value=>value.toLocaleLowerCase('nl-NL').includes(query),
+    )).sort((a,b)=>ordered.compare(a.articleNumber,b.articleNumber));
+    status.textContent = list.length ? `${list.length} ${list.length===1?'artikel':'artikelen'}` :
+      (query?'Geen artikelen gevonden.':'Er zijn nog geen artikelen toegevoegd.');
+    table.innerHTML = list.length ? `<table><thead><tr>
+      <th scope="col">Artikelnummer</th><th scope="col">Artikelnaam</th><th scope="col">Eenheid</th>
+      <th scope="col" class="product-price">Inkoopprijs excl. btw</th><th scope="col" class="product-price">Verkoopprijs excl. btw</th>
+      </tr></thead><tbody>${list.map(product=>`<tr><td><button class="text-link" type="button" data-product-open="${escape(product.id)}">${escape(product.articleNumber)}</button></td>
+        <td>${escape(product.name)}</td><td>${escape(product.unit)}</td><td class="product-price">${price(product.purchaseCents)}</td><td class="product-price">${price(product.saleCents)}</td></tr>`).join('')}</tbody></table>`:'';
+  }
+  async function refresh() {
+    if (loading || busy || dialog.open || !root.isConnected) return;
+    loading = true;
+    try {
+      ({products} = await api('/api/dv-products'));
+      if (!root.isConnected || dialog.open) return;
+      newButton.hidden = false;
+      drawTable();
+    } catch (error) {
+      if (root.isConnected) {
+        status.textContent = error.message;
+        if (error.status===403) { products=[]; table.replaceChildren(); newButton.hidden=true; }
+      }
+    } finally { loading = false; }
+  }
+  function open(product) {
+    selected = product;
+    dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?'Bewerk artikel':'Nieuw artikel'}</h2>
+      <button class="button secondary" type="button" data-product-close aria-label="Sluiten">×</button></div>
+      <form><div class="customer-field-grid">
+        <label class="field"><span>Artikelnummer *</span><input name="articleNumber" required maxlength="80" value="${escape(product?.articleNumber)}"></label>
+        <label class="field"><span>Artikelnaam *</span><input name="name" required maxlength="180" value="${escape(product?.name)}"></label>
+        <label class="field"><span>Eenheid *</span><input name="unit" list="dv-product-units" required maxlength="30" value="${escape(product?.unit)}"></label>
+        <datalist id="dv-product-units"><option value="stuk"><option value="meter"><option value="m²"><option value="kg"><option value="set"><option value="verpakking"></datalist>
+        <label class="field"><span>Inkoopprijs excl. btw <small>optioneel</small></span><input name="purchasePrice" inputmode="decimal" maxlength="13" value="${formPrice(product?.purchaseCents)}"></label>
+        <label class="field"><span>Verkoopprijs excl. btw <small>optioneel</small></span><input name="salePrice" inputmode="decimal" maxlength="13" value="${formPrice(product?.saleCents)}"></label>
+      </div>
+      <div class="customer-actions">${product?'<button class="button secondary customer-remove" type="button" data-product-delete>Artikel verwijderen</button>':''}
+        <button class="button primary" type="submit">Artikel opslaan</button></div>
+      <p class="customer-feedback has-error" role="status"></p></form>`;
+    dialog.showModal();
+  }
+  async function mutate(control, body) {
+    const deleted = !body;
+    busy = true;
+    control.disabled = true;
+    try {
+      const result = await api('/api/dv-products' + (deleted?'/'+encodeURIComponent(selected.id):''),{
+        method:deleted?'DELETE':'POST',body:body??{version:selected.version},
+      });
+      if (!root.isConnected) return;
+      products = products.filter(product=>product.id!==result.id);
+      if (!deleted) products.push(result);
+      dialog.close();
+      drawTable();
+      status.textContent = deleted?'Artikel verwijderd.':'Artikel opgeslagen.';
+      (table.querySelector(`[data-product-open="${result.id}"]`)??newButton).focus();
+    } catch (error) {
+      if (root.isConnected) dialog.querySelector('[role=status]').textContent=error.message;
+    } finally { busy = false; control.disabled = false; }
+  }
+  search.addEventListener('input',drawTable);
+  dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+  root.addEventListener('click',event=>{
+    const control=event.target.closest('button');
+    if(!control||busy)return;
+    if(control.hasAttribute('data-product-new'))open(null);
+    if(control.dataset.productOpen)open(products.find(product=>product.id===control.dataset.productOpen));
+    if(control.hasAttribute('data-product-close'))dialog.close();
+    if(control.hasAttribute('data-product-delete')&&selected&&confirm(`${selected.articleNumber} uit Producten DV verwijderen?`))void mutate(control,null);
+  });
+  root.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(busy)return;
+    const form=event.target,values=Object.fromEntries(new FormData(form));
+    void mutate(form.querySelector('[type=submit]'),{...values,id:selected?.id,version:selected?.version});
+  });
+  void refresh();
+  return {refresh};
+}

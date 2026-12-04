@@ -8,6 +8,7 @@ export const navigationSections=[
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
  {key:'customers',title:'Klanten bestand',shape:'users',directRoute:'customers',items:[['customers','Klanten bestand','users']]},
+ {key:'dv-products',title:'Producten DV',shape:'layers',directRoute:'dv-products',items:[['dv-products','Producten DV','layers']]},
  {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
@@ -16,7 +17,7 @@ export const accessAreas=[
  {key:'sources',title:'Bronnen en logboek',description:'Bronkoppelingen, importbeheer en het logboek.',enabled:true},
  {key:'people',title:'Bedrijven en gebruikers',description:'Bedrijfsbeheer, gebruikersgegevens en uitnodigingen.',enabled:true},
  {key:'settings',title:'Instellingen',description:'De pagina voor dashboardinstellingen.',enabled:true},
- ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:['offers','projects'].includes(key)}))
+ ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:['offers','projects','customers'].includes(key)}))
 ];
 
 const routeAccess={

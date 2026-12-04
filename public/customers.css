@@ -44,6 +44,16 @@
 .customer-feedback { margin:10px 0 0; color:#176f55; }
 .customer-feedback.has-error { color:#af2018; }
 .customer-feedback:empty { display:none; }
+.customer-remove { color:#b42318; }
+.customer-choice-preview { overflow-wrap:anywhere; }
+.customer-choice-editor { margin:12px 0 0; padding:12px; border:1px solid #d5e0ed; border-radius:8px; }
+.customer-choice-editor legend { padding:0 6px; font-weight:650; }
+.customer-choice-row { display:flex; align-items:end; gap:9px; margin-bottom:9px; }
+.customer-choice-row > :first-child { flex:1; min-width:90px; }
+.customer-choice-row > span { overflow-wrap:anywhere; }
+.customer-choice-row small { color:#526580; }
+.product-dv-dialog { max-width:620px; }
+.customer-table .product-price { text-align:right; font-variant-numeric:tabular-nums; }
 @media(max-width:610px) {
   .customer-heading,.customer-section-head { align-items:flex-start; flex-wrap:wrap; }
   .customer-field-grid { grid-template-columns:minmax(0,1fr); gap:10px; }

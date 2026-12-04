@@ -26,11 +26,6 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density'}[e.target.name];
       if(this.view==='offers'&&filter){this.offerView[filter]=e.target.value;this.drawOfferResults();}
-      if(this.view==='offers'&&e.target.matches('dialog select[name="company"]')){
-        const form=e.target.form;
-        if(form.elements.namedItem('customerId')?.value)form.elements.namedItem('customer').value='';
-        this.showOfferCustomerOptions(form);
-      }
       if(e.target.name==='customerId'&&this.view==='offers')this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
@@ -146,8 +141,7 @@ class SteelWorkspace extends HTMLElement{
   showOfferCustomerOptions(form){
     const placeholder=form?.querySelector('[data-offer-crm]');
     if(!placeholder||!this.offerDirectory)return;
-    const company=form.elements.namedItem('company')?.value||this.cid;
-    const customers=this.offerDirectory.customers.filter(customer=>customer.companyId===company)
+    const customers=[...this.offerDirectory.customers]
       .sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
     placeholder.innerHTML='<label>Klant uit klantenbestand<select name="customerId">'+option('','Handmatig invullen',placeholder.dataset.customerRef)
       +customers.map(customer=>option(customer.id,customer.values.name,placeholder.dataset.customerRef)).join('')+'</select></label><div data-offer-crm-values></div>';

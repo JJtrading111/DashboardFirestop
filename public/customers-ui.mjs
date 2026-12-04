@@ -12,8 +12,8 @@ function fieldControl(field, current, prefix) {
   const attributes = `id="${identifier}" name="${field.key}"${field.required ? ' required' : ''}`;
   let control;
   if (field.type === 'select') {
-    control = `<select ${attributes}><option value="">Kies een optie</option>${field.options.map(([key,label]) =>
-      `<option value="${escape(key)}"${value === key ? ' selected' : ''}>${escape(label)}</option>`).join('')}</select>`;
+    control = `<select ${attributes}><option value="">Kies een optie</option>${field.options.filter(([key,,hidden])=>!hidden||current===key).map(([key,label,hidden]) =>
+      `<option value="${escape(key)}"${value === key ? ' selected' : ''}>${escape(label)}${hidden ? ' (verborgen)' : ''}</option>`).join('')}</select>`;
   } else if (field.type === 'textarea') {
     control = `<textarea ${attributes} rows="3" maxlength="2000">${escape(value)}</textarea>`;
   } else {
@@ -30,17 +30,16 @@ function valueOf(field, values) {
   return field.options?.find(([key]) => key === raw)?.[1] ?? raw ?? '';
 }
 
-function customerTableColumns(fields, includeOwner) {
+function customerTableColumns(fields) {
   const address = fields.filter(field => addressKeys.includes(field.key));
   const columns = fields.filter(field => !addressKeys.includes(field.key));
   if (address.length) columns.splice(1, 0, {
     key:'address', label:'Adres', render: values => addressKeys.filter(key => address.some(field => field.key === key)).map(key => values[key]).filter(Boolean).join(', '),
   });
-  if (includeOwner) columns.splice(1, 0, {key:'owner', label:'Werkbedrijf'});
   return columns;
 }
 
-export function mountCustomers(root, {api, companyId}) {
+export function mountCustomers(root, {api}) {
   let data, selected, editingContact, busy = false, loading = false;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klanten bestand</h1><p>Beheer klantbedrijven en hun contactpersonen.</p></div>
     <button class="button primary" type="button" data-customer-new hidden>Nieuwe klant</button></div>
@@ -53,22 +52,18 @@ export function mountCustomers(root, {api, companyId}) {
   const dialog = root.querySelector('dialog'), search = root.querySelector('input[type=search]');
   const message = root.querySelector('[role=status]'), table = root.querySelector('.customer-table');
   const newButton = root.querySelector('[data-customer-new]');
-  const companyOptions = current => data.companies.map(company =>
-    `<option value="${escape(company.id)}"${company.id === current ? ' selected' : ''}>${escape(company.name)}</option>`).join('');
-
   function drawTable() {
-    const companies = new Map(data.companies.map(company => [company.id, company.name]));
-    const columns = customerTableColumns(data.definitions.customer, companies.size > 1);
+    const columns = customerTableColumns(data.definitions.customer);
     const query = search.value.trim().toLocaleLowerCase('nl-NL');
     const rows = data.customers.filter(customer => !query ||
-      [...Object.values(customer.values), companies.get(customer.companyId)].some(value => String(value ?? '').toLocaleLowerCase('nl-NL').includes(query)));
+      Object.values(customer.values).some(value => String(value ?? '').toLocaleLowerCase('nl-NL').includes(query)));
     rows.sort((a,b) => ordered.compare(a.values.name,b.values.name));
-    newButton.hidden = !companies.size;
+    newButton.hidden = false;
     message.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? 'klant' : 'klanten'}` :
       (query ? 'Geen klanten gevonden.' : 'Er zijn nog geen klanten toegevoegd.');
     table.innerHTML = rows.length ? `<table><thead><tr>${columns.map(column => `<th scope="col">${escape(column.label)}</th>`).join('')}<th scope="col">Contactpersonen</th></tr></thead><tbody>
       ${rows.map(customer => `<tr>${columns.map(column => {
-        const value = column.key === 'owner' ? companies.get(customer.companyId) : column.render ? column.render(customer.values) : valueOf(column, customer.values);
+        const value = column.render ? column.render(customer.values) : valueOf(column, customer.values);
         return `<td>${column.key === 'name' ? `<button type="button" class="text-link" data-customer-open="${escape(customer.id)}">${escape(value)}</button>` : value ? escape(value) : empty}</td>`;
       }).join('')}<td>${customer.contactCount}</td></tr>`).join('')}</tbody></table>` : '';
   }
@@ -102,21 +97,19 @@ export function mountCustomers(root, {api, companyId}) {
         <div><strong>${escape(nameOf(person))}</strong><dl>${selected.definitions.contact.filter(field => !['firstName','lastName'].includes(field.key)).flatMap(field => {
           const value = valueOf(field,person.values);
           return value ? [`<div><dt>${escape(field.label)}</dt><dd>${escape(value)}</dd></div>`] : [];
-        }).join('')}</dl></div><button class="button secondary small" type="button" data-contact-edit="${escape(person.id)}" aria-label="Bewerk ${escape(nameOf(person))}">Wijzigen</button>
+        }).join('')}</dl></div><div class="customer-field-buttons"><button class="button secondary small" type="button" data-contact-edit="${escape(person.id)}" aria-label="Bewerk ${escape(nameOf(person))}">Wijzigen</button>
+        <button class="button secondary small customer-remove" type="button" data-contact-delete="${escape(person.id)}" aria-label="Verwijder ${escape(nameOf(person))}">Verwijderen</button></div>
       </li>`).join('')}</ul>` : '<p class="muted">Er zijn nog geen contactpersonen toegevoegd.</p>'}
     </section>`;
   }
 
   function drawDialog() {
     const customer = selected?.customer, fields = selected?.definitions.customer ?? data.definitions.customer;
-    const company = data.companies.find(item => item.id === customer?.companyId);
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="customer-dialog-title">${escape(customer?.values.name || 'Nieuwe klant')}</h2>
       <button class="button secondary" type="button" data-customer-close aria-label="Sluiten">×</button></div>
       <form data-company-form>
-        ${!customer && data.companies.length > 1 ? `<label class="field"><span>Werkbedrijf *</span><select name="companyId" required>${companyOptions(companyId)}</select></label>`
-          : data.companies.length > 1 && company ? `<p class="muted">${escape(company.name)}</p>` : ''}
         <div class="customer-field-grid">${fields.map(field => fieldControl(field,customer?.values[field.key],'customer')).join('')}</div>
-        <div class="customer-actions"><button class="button primary" type="submit">Klant opslaan</button></div>
+        <div class="customer-actions">${customer ? '<button class="button secondary customer-remove" type="button" data-customer-delete>Klant verwijderen</button>' : ''}<button class="button primary" type="submit">Klant opslaan</button></div>
       </form><div data-customer-contacts></div><p class="customer-feedback" role="status"></p>`;
     drawContacts();
   }
@@ -133,6 +126,33 @@ export function mountCustomers(root, {api, companyId}) {
     if (index >= 0) data.customers[index] = result.customer;
     else data.customers.push(result.customer);
     drawTable();
+  }
+  async function removeCustomerRecord(control, person) {
+    const customer = selected.customer;
+    if (!confirm(person ? `Contactpersoon ${nameOf(person)} verwijderen?` : `${customer.values.name} en de bijbehorende contactpersonen uit het klantenbestand verwijderen?`)) return;
+    busy = true;
+    control.disabled = true;
+    try {
+      const path = '/api/customers/' + encodeURIComponent(customer.id) + (person ? '/contacts/' + encodeURIComponent(person.id) : '');
+      const result = await api(path,{method:'DELETE',body:{version:(person ?? customer).version}});
+      if (!root.isConnected) return;
+      if (person) {
+        if (editingContact?.id === person.id) editingContact = null;
+        reflect(result);
+        drawContacts();
+        dialog.querySelector('[data-contact-new]')?.focus();
+        dialogMessage('Contactpersoon verwijderd.');
+      } else {
+        dialog.close();
+        data.customers = data.customers.filter(item=>item.id!==result.id);
+        selected = null;
+        drawTable();
+        message.textContent = 'Klant verwijderd.';
+        newButton.focus();
+      }
+    } catch (error) {
+      if (root.isConnected) dialogMessage(error.message,true);
+    } finally { busy = false; control.disabled = false; }
   }
 
   search.addEventListener('input', () => { if (data) drawTable(); });
@@ -157,6 +177,12 @@ export function mountCustomers(root, {api, companyId}) {
       return;
     }
     if (control.hasAttribute('data-contact-cancel')) { editingContact = null; drawContacts(); return; }
+    if (control.hasAttribute('data-customer-delete')) { void removeCustomerRecord(control,null); return; }
+    if (control.dataset.contactDelete) {
+      const person = selected.contacts.find(item=>item.id===control.dataset.contactDelete);
+      if (person) void removeCustomerRecord(control,person);
+      return;
+    }
     if (control.hasAttribute('data-contact-new') || control.dataset.contactEdit) {
       editingContact = control.dataset.contactEdit ? selected.contacts.find(person => person.id === control.dataset.contactEdit) : {};
       drawContacts();
@@ -170,10 +196,6 @@ export function mountCustomers(root, {api, companyId}) {
     const contact = form.hasAttribute('data-contact-form');
     const item = contact ? editingContact : selected?.customer;
     const body = {id:item?.id, version:item?.version, values:Object.fromEntries(fields)};
-    if (!contact) {
-      body.companyId = item?.companyId ?? fields.get('companyId') ?? data.companies[0]?.id;
-      delete body.values.companyId;
-    }
     busy = true;
     submit.disabled = true;
     try {
@@ -193,7 +215,7 @@ export function mountCustomers(root, {api, companyId}) {
 }
 
 export function mountCustomerFields(root, {api}) {
-  let definitions, scope = 'customer', editing, busy = false;
+  let definitions, scope = 'customer', editing, choices = [], busy = false;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klantvelden</h1><p>Stel de velden voor klantbedrijven en contactpersonen in.</p></div></div>
     <section class="panel customer-fields-panel">
       <div class="customer-section-head"><div class="customer-scope" role="group" aria-label="Gegevenssoort">${scopes.map(([key,label]) =>
@@ -211,7 +233,8 @@ export function mountCustomerFields(root, {api}) {
     root.querySelector('[data-field-new]').hidden = false;
     for (const button of root.querySelectorAll('[data-field-scope]')) button.setAttribute('aria-pressed',String(button.dataset.fieldScope === scope));
     const rows = (items, hidden = false) => `<ul class="customer-field-list">${items.map(field => `<li><div><strong>${escape(field.label)}</strong>
-      <small>${typeNames[field.type] ?? ''} · ${field.required ? 'Verplicht' : 'Optioneel'}</small></div>
+      <small>${typeNames[field.type] ?? ''} · ${field.required ? 'Verplicht' : 'Optioneel'}</small>
+      ${field.type === 'select' ? `<small class="customer-choice-preview">${field.options.filter(([, , hidden])=>!hidden).map(([,label])=>escape(label)).join(' · ')}</small>` : ''}</div>
       <div class="customer-field-buttons">${hidden ? `<button type="button" class="button secondary small" data-field-restore="${field.key}">Herstellen</button>` :
         `<button type="button" class="button secondary small" data-field-edit="${field.key}" aria-label="Wijzig veld ${escape(field.label)}">Wijzigen</button>
         ${field.locked ? '' : `<button type="button" class="button ghost small" data-field-hide="${field.key}" aria-label="Verwijder veld ${escape(field.label)}">Verwijderen</button>`}`}</div></li>`).join('')}</ul>`;
@@ -220,15 +243,36 @@ export function mountCustomerFields(root, {api}) {
   }
   function openField(field) {
     editing = field;
+    choices = (field?.options ?? []).map(([key,label,hidden])=>({key,label,hidden:!!hidden}));
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="field-dialog-title">${field ? 'Veld wijzigen' : 'Veld toevoegen'}</h2>
       <button class="button secondary" type="button" data-field-close aria-label="Sluiten">×</button></div><form>
       <label class="field"><span>Veldnaam *</span><input name="label" required maxlength="65" value="${escape(field?.label)}"></label>
-      ${field ? `<p class="muted">Veldtype ${typeNames[field.type]}</p>` : `<label class="field"><span>Veldtype *</span><select name="type" required>${Object.entries(typeNames).filter(([key]) => !['select','kvk'].includes(key)).map(([key,label]) =>
+      ${field ? `<p class="muted">Veldtype ${typeNames[field.type]}</p>` : `<label class="field"><span>Veldtype *</span><select name="type" required>${Object.entries(typeNames).filter(([key]) => key !== 'kvk').map(([key,label]) =>
         `<option value="${key}">${label}</option>`).join('')}</select></label>`}
+      <div data-choice-editor></div>
       <label class="customer-required"><input type="checkbox" name="required"${field?.required ? ' checked' : ''}${field?.locked ? ' disabled' : ''}> Verplicht invullen</label>
       <div class="customer-actions"><button class="button primary" type="submit">Veld opslaan</button></div>
       <p class="customer-feedback" role="status"></p></form>`;
+    drawChoices();
     dialog.showModal();
+  }
+  function drawChoices() {
+    const pane = dialog.querySelector('[data-choice-editor]');
+    if ((editing?.type ?? dialog.querySelector('[name=type]')?.value) !== 'select') {
+      pane.replaceChildren();
+      return;
+    }
+    if (!choices.length) choices.push({label:'',hidden:false});
+    pane.innerHTML = `<fieldset class="customer-choice-editor"><legend>Keuzes</legend>
+      ${choices.map((choice,index)=>choice.hidden ?
+        `<div class="customer-choice-row"><span>${escape(choice.label)} <small>verborgen</small></span><button class="button secondary small" type="button" data-choice-restore="${index}">Herstellen</button></div>` :
+        `<div class="customer-choice-row"><label class="field"><span>Keuze ${index+1}</span><input data-choice-label="${index}" required maxlength="85" value="${escape(choice.label)}"></label>
+          <button class="button secondary small" type="button" data-choice-hide="${index}" aria-label="Verberg keuze ${escape(choice.label || String(index+1))}">Verbergen</button></div>`).join('')}
+      <button class="button secondary small" type="button" data-choice-add>Keuze toevoegen</button>
+    </fieldset>`;
+  }
+  function readChoices() {
+    for (const input of dialog.querySelectorAll('[data-choice-label]')) choices[Number(input.dataset.choiceLabel)].label=input.value;
   }
   async function saveField(input, inside) {
     busy = true;
@@ -242,6 +286,7 @@ export function mountCustomerFields(root, {api}) {
     finally { busy = false; }
   }
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener('change', event => { if (event.target.name==='type') drawChoices(); });
   root.addEventListener('click', event => {
     const control = event.target.closest('button');
     if (!control || !definitions || busy) return;
@@ -251,12 +296,27 @@ export function mountCustomerFields(root, {api}) {
     if (control.dataset.fieldEdit) openField(definitions[scope].find(field => field.key === control.dataset.fieldEdit));
     if (control.dataset.fieldHide) void saveField({action:'hide',key:control.dataset.fieldHide},false);
     if (control.dataset.fieldRestore) void saveField({action:'restore',key:control.dataset.fieldRestore},false);
+    if (control.hasAttribute('data-choice-add') || control.dataset.choiceHide!==undefined || control.dataset.choiceRestore!==undefined) {
+      readChoices();
+      if (control.hasAttribute('data-choice-add')) choices.push({label:'',hidden:false});
+      else if (control.dataset.choiceHide!==undefined) {
+        const index=Number(control.dataset.choiceHide);
+        if (choices[index].key) choices[index].hidden=true;
+        else choices.splice(index,1);
+      } else choices[Number(control.dataset.choiceRestore)].hidden=false;
+      drawChoices();
+      if (control.hasAttribute('data-choice-add')) dialog.querySelector('[data-choice-label="'+(choices.length-1)+'"]')?.focus();
+    }
   });
   root.addEventListener('submit', event => {
     event.preventDefault();
     if (busy) return;
     const form = new FormData(event.target);
-    void saveField({action:'save',key:editing?.key,label:form.get('label'),type:form.get('type'),required:form.has('required')},true);
+    const type=editing?.type??form.get('type');
+    readChoices();
+    void saveField({action:'save',key:editing?.key,label:form.get('label'),type,required:form.has('required'),
+      ...(type==='select'?{options:choices}:{}),
+    },true);
   });
   void api('/api/customer-fields').then(result => {
     if (!root.isConnected) return;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 const scopes = new Set(['customer', 'contact']);
-const fieldTypes = new Set(['text', 'textarea', 'email', 'tel', 'number', 'date']);
+const fieldTypes = new Set(['text', 'textarea', 'email', 'tel', 'number', 'date', 'select']);
 const selectOptions = {
   role: [['calculator', 'Calculator'], ['projectleider', 'Projectleider'], ['werkvoorbereider', 'Werkvoorbereider'], ['onbekend', 'Onbekend']],
   salutation: [['dhr', 'Dhr.'], ['mevr', 'Mevr.'], ['neutraal', 'Neutraal']],
@@ -27,44 +27,76 @@ const defaults = {
   ],
 };
 
-export function createCustomerStore({db, readState, transaction, fail, text}) {
+export function createCustomerStore({db, transaction, fail, text}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS crm_fields (
       scope TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, type TEXT NOT NULL,
       required INTEGER NOT NULL, locked INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
-      position INTEGER NOT NULL, PRIMARY KEY(scope,key)
+      position INTEGER NOT NULL, options_json TEXT, PRIMARY KEY(scope,key)
     );
     CREATE TABLE IF NOT EXISTS crm_customers (
-      id TEXT PRIMARY KEY, company_id TEXT NOT NULL, values_json TEXT NOT NULL,
-      version INTEGER NOT NULL DEFAULT 1
+      id TEXT PRIMARY KEY, values_json TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1, deleted_at INTEGER
     );
-    CREATE INDEX IF NOT EXISTS crm_customers_company ON crm_customers(company_id);
     CREATE TABLE IF NOT EXISTS crm_contacts (
       id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES crm_customers(id) ON DELETE CASCADE,
-      values_json TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1
+      values_json TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, deleted_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS crm_contacts_customer ON crm_contacts(customer_id);
   `);
   const q = (sql, ...args) => db.prepare(sql).all(...args);
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
+  const previousCompanyColumn = q('PRAGMA table_info(crm_customers)').some(column => column.name === 'company_id');
   transaction(() => {
+    if (!q('PRAGMA table_info(crm_fields)').some(column => column.name === 'options_json')) db.exec('ALTER TABLE crm_fields ADD COLUMN options_json TEXT');
+    for (const table of ['crm_customers', 'crm_contacts']) {
+      if (!q(`PRAGMA table_info(${table})`).some(column => column.name === 'deleted_at')) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN deleted_at INTEGER`);
+      }
+    }
     for (const [scope, fields] of Object.entries(defaults)) {
       fields.forEach(([key, label, type, required, locked = 0], position) => {
         run('INSERT OR IGNORE INTO crm_fields(scope,key,label,type,required,locked,position) VALUES(?,?,?,?,?,?,?)',
           scope, key, label, type, required, locked, position);
       });
     }
+    for (const [key, options] of Object.entries(selectOptions)) {
+      run("UPDATE crm_fields SET options_json=? WHERE scope='contact' AND key=? AND options_json IS NULL",JSON.stringify(options),key);
+    }
   });
 
   function fields(scope, includeHidden = false) {
-    return q(`SELECT key,label,type,required,locked,active FROM crm_fields WHERE scope=?
-      AND (? OR active=1) ORDER BY position,key`, scope, Number(includeHidden)).map(row => ({
+    return q(`SELECT key,label,type,required,locked,active,options_json FROM crm_fields WHERE scope=?
+      AND (? OR active=1) ORDER BY position,key`, scope, Number(includeHidden)).map(({options_json,...row}) => ({
       ...row, required: !!row.required, locked: !!row.locked, active: !!row.active,
-      ...(row.type === 'select' ? {options: selectOptions[row.key]} : {}),
+      ...(row.type === 'select' ? {options: JSON.parse(options_json || '[]')} : {}),
     }));
   }
   const schema = includeHidden => Object.fromEntries([...scopes].map(scope => [scope, fields(scope, includeHidden)]));
+
+  function saveOptions(input, current) {
+    const previous = JSON.parse(current?.options_json || '[]');
+    if (input === undefined && current) return current.options_json;
+    if (!Array.isArray(input) || input.length > 100) fail(400, 'Vul maximaal honderd keuzes in.');
+    const remaining = new Map(previous.map(option => [option[0],option]));
+    const labels = new Set(), options = [];
+    for (const item of input) {
+      if (!item || typeof item !== 'object') fail(400, 'Controleer de keuzes.');
+      const key = item.key || 'choice-' + randomUUID();
+      if (item.key && !remaining.delete(key)) fail(400, 'Deze optie hoort niet bij deze keuzelijst.');
+      const label = text(item.label,'Keuze',85), hidden = item.hidden === true;
+      if (!hidden) {
+        const normalized = label.toLocaleLowerCase('nl-NL');
+        if (labels.has(normalized)) fail(409, 'Een keuze komt meer dan één keer voor.');
+        labels.add(normalized);
+      }
+      options.push([key,label,hidden]);
+    }
+    if (!labels.size) fail(400, 'Laat minstens één keuze zichtbaar.');
+    for (const [key,label] of remaining.values()) options.push([key,label,true]);
+    return JSON.stringify(options);
+  }
 
   function saveField(input) {
     const {scope, key, action} = input;
@@ -84,24 +116,27 @@ export function createCustomerStore({db, readState, transaction, fail, text}) {
       if (duplicate) fail(409, 'Er bestaat al een veld met deze naam.');
       const required = Number(!!current?.locked || input.required === true);
       if (current) {
-        run('UPDATE crm_fields SET label=?,required=? WHERE scope=? AND key=?', label, required, scope, key);
+        const options = current.type === 'select' ? saveOptions(input.options,current) : null;
+        run('UPDATE crm_fields SET label=?,required=?,options_json=? WHERE scope=? AND key=?', label, required, options, scope, key);
       } else {
         if (!fieldTypes.has(input.type)) fail(400, 'Kies een geldig veldtype.');
-        run(`INSERT INTO crm_fields(scope,key,label,type,required,position)
-          VALUES(?,?,?,?,?,(SELECT coalesce(max(position),0)+1 FROM crm_fields WHERE scope=?))`,
-        scope, 'field-' + randomUUID(), label, input.type, required, scope);
+        const options = input.type === 'select' ? saveOptions(input.options,null) : null;
+        run(`INSERT INTO crm_fields(scope,key,label,type,required,options_json,position)
+          VALUES(?,?,?,?,?,?,(SELECT coalesce(max(position),0)+1 FROM crm_fields WHERE scope=?))`,
+        scope, 'field-' + randomUUID(), label, input.type, required, options, scope);
       }
       return schema(true);
     });
   }
 
-  function companiesFor(actor) {
-    return readState().companies.filter(company => actor.role === 'hoofdbeheerder' || company.id === actor.companyId)
-      .map(({id, name}) => ({id, name}));
+  function customerIn(id) {
+    const row = one('SELECT * FROM crm_customers WHERE id=? AND deleted_at IS NULL', id);
+    if (!row) fail(404, 'Deze klant is niet gevonden.');
+    return row;
   }
-  function customerIn(actor, id) {
-    const row = one('SELECT * FROM crm_customers WHERE id=?', id);
-    if (!row || !companiesFor(actor).some(company => company.id === row.company_id)) fail(404, 'Deze klant is niet gevonden.');
+  function contactIn(customerId, id) {
+    const row = one('SELECT * FROM crm_contacts WHERE id=? AND customer_id=? AND deleted_at IS NULL', id, customerId);
+    if (!row) fail(404, 'Deze contactpersoon is niet gevonden.');
     return row;
   }
 
@@ -110,11 +145,11 @@ export function createCustomerStore({db, readState, transaction, fail, text}) {
     return {
       id: row.id, version: row.version,
       values: Object.fromEntries(active.filter(field => Object.hasOwn(values, field.key)).map(field => [field.key, values[field.key]])),
-      ...(row.company_id ? {companyId: row.company_id, contactCount: row.contact_count ?? 0} : {}),
+      ...(row.contact_count !== undefined ? {contactCount: row.contact_count} : {}),
     };
   }
 
-  function normalizeValue(field, raw) {
+  function normalizeValue(field, raw, previous) {
     if (typeof raw !== 'string') fail(400, `Vul een geldige waarde in bij ${field.label}.`);
     const value = raw.trim();
     if (!value) {
@@ -141,7 +176,7 @@ export function createCustomerStore({db, readState, transaction, fail, text}) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) fail(400, `Vul een geldige datum in bij ${field.label}.`);
         return value;
       case 'select':
-        if (!field.options.some(([option]) => option === value)) fail(400, `Kies een optie bij ${field.label}.`);
+        if (!field.options.some(([option,,hidden]) => option === value && (!hidden || previous === value))) fail(400, `Kies een zichtbare optie bij ${field.label}.`);
         return value;
       default:
         return value;
@@ -152,58 +187,73 @@ export function createCustomerStore({db, readState, transaction, fail, text}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'Controleer de ingevulde gegevens.');
     const result = previous ? JSON.parse(previous.values_json) : {};
     for (const field of active) {
-      if (Object.hasOwn(input, field.key) || !previous) result[field.key] = normalizeValue(field, input[field.key] ?? '');
+      if (Object.hasOwn(input, field.key) || !previous) result[field.key] = normalizeValue(field, input[field.key] ?? '',result[field.key]);
       else if (field.required && !result[field.key]) fail(400, `Vul ${field.label} in.`);
     }
     return JSON.stringify(result);
   }
 
-  function list(actor, companyFilter) {
-    const companies = companiesFor(actor).filter(company => !companyFilter || company.id === companyFilter), definitions = schema(false);
-    const rows = q(`SELECT c.*, (SELECT count(*) FROM crm_contacts p WHERE p.customer_id=c.id) AS contact_count
-      FROM crm_customers c WHERE (? OR c.company_id=?)`, Number(actor.role === 'hoofdbeheerder'), actor.companyId || '');
-    const names = new Set(companies.map(company => company.id));
-    return {companies, definitions, customers: rows.filter(row => names.has(row.company_id)).map(row => decode(row, definitions.customer))};
+  function list() {
+    const definitions = schema(false);
+    const rows = q(`SELECT c.*, (SELECT count(*) FROM crm_contacts p WHERE p.customer_id=c.id AND p.deleted_at IS NULL) AS contact_count
+      FROM crm_customers c WHERE c.deleted_at IS NULL`);
+    return {definitions, customers: rows.map(row => decode(row, definitions.customer))};
   }
-  function details(actor, id) {
-    const customer = customerIn(actor, id), definitions = schema(false);
-    const contacts = q('SELECT * FROM crm_contacts WHERE customer_id=?', id).map(row => decode(row, definitions.contact));
+  function details(id) {
+    const customer = customerIn(id), definitions = schema(false);
+    const contacts = q('SELECT * FROM crm_contacts WHERE customer_id=? AND deleted_at IS NULL', id).map(row => decode(row, definitions.contact));
     return {customer: decode({...customer, contact_count: contacts.length}, definitions.customer), contacts, definitions};
   }
-  function saveCustomer(actor, input) {
+  function saveCustomer(input) {
     return transaction(() => {
-      const previous = input.id ? customerIn(actor, input.id) : null;
-      const companyId = previous?.company_id ?? input.companyId;
-      if (!companiesFor(actor).some(company => company.id === companyId)) fail(403, 'Kies een bedrijf waarvoor je klanten mag beheren.');
+      const previous = input.id ? customerIn(input.id) : null;
       const active = fields('customer'), values = recordValues(active, previous, input.values);
       const id = previous?.id ?? randomUUID();
       if (previous) {
         if (input.version !== previous.version) fail(409, 'Deze klant is inmiddels gewijzigd. Sluit het venster en open de klant opnieuw.');
         run('UPDATE crm_customers SET values_json=?,version=version+1 WHERE id=?', values, id);
-      } else {
-        run('INSERT INTO crm_customers(id,company_id,values_json) VALUES(?,?,?)', id, companyId, values);
-      }
-      return details(actor, id);
+      } else if (previousCompanyColumn) {
+        run("INSERT INTO crm_customers(id,company_id,values_json) VALUES(?,'',?)", id, values);
+      } else run('INSERT INTO crm_customers(id,values_json) VALUES(?,?)', id, values);
+      return details(id);
     });
   }
-  function saveContact(actor, customerId, input) {
+  function saveContact(customerId, input) {
     return transaction(() => {
-      customerIn(actor, customerId);
-      const existing = input.id ? one('SELECT * FROM crm_contacts WHERE id=? AND customer_id=?', input.id, customerId) : null;
-      if (input.id && !existing) fail(404, 'Deze contactpersoon is niet gevonden.');
+      customerIn(customerId);
+      const existing = input.id ? contactIn(customerId, input.id) : null;
       if (existing && input.version !== existing.version) fail(409, 'Deze contactpersoon is inmiddels gewijzigd. Open de klant opnieuw.');
       const values = recordValues(fields('contact'), existing, input.values);
       if (existing) run('UPDATE crm_contacts SET values_json=?,version=version+1 WHERE id=?', values, existing.id);
       else run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)', randomUUID(), customerId, values);
-      return details(actor, customerId);
+      return details(customerId);
     });
   }
 
-  function linkedName(companyId, id) {
+  function deleteCustomer(id, version) {
+    return transaction(() => {
+      const row = customerIn(id);
+      if (row.version !== version) fail(409, 'Deze klant is inmiddels gewijzigd. Open de klant opnieuw.');
+      run('UPDATE crm_customers SET deleted_at=?,version=version+1 WHERE id=?', Date.now(), id);
+      return {id};
+    });
+  }
+
+  function deleteContact(customerId, id, version) {
+    return transaction(() => {
+      customerIn(customerId);
+      const row = contactIn(customerId, id);
+      if (row.version !== version) fail(409, 'Deze contactpersoon is inmiddels gewijzigd. Open de klant opnieuw.');
+      run('UPDATE crm_contacts SET deleted_at=?,version=version+1 WHERE id=?', Date.now(), id);
+      return details(customerId);
+    });
+  }
+
+  function linkedName(id) {
     if (!id) return '';
-    const row = one('SELECT values_json FROM crm_customers WHERE id=? AND company_id=?', id, companyId);
+    const row = one('SELECT values_json FROM crm_customers WHERE id=? AND deleted_at IS NULL', id);
     return row ? JSON.parse(row.values_json).name : '';
   }
 
-  return {list, details, saveCustomer, saveContact, schema, saveField, linkedName};
+  return {list, details, saveCustomer, saveContact, deleteCustomer, deleteContact, schema, saveField, linkedName};
 }

@@ -41,9 +41,8 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     if(!row)fail(401,'De dashboardaanmelding is verlopen.');
     const state=readState(),actor=state.users.find(user=>user.id===row.user_id&&user.status==='actief');
     const company=state.companies.find(candidate=>settings(candidate.id).nativeId===nativeId);
-    if(!actor||!company||row.company&&row.company!==company.id||!canCalculate(actor,company.id)||
-      actor.role!=='hoofdbeheerder'&&actor.companyId!==company.id)fail(403,'Geen toegang tot het klantenbestand van dit bedrijf.');
-    return {actor, companyId:company.id};
+    if(!actor||!company||row.company&&row.company!==company.id||!canCalculate(actor,company.id))fail(403,'Geen calculatierechten voor dit werkbedrijf.');
+    return actor;
   }
   return {issue,exchange,customerWorkspace};
 }

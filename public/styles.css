@@ -702,7 +702,6 @@ details[open]>.ck-actions-heading .ck-actions-chevron{transform:rotate(225deg)}
 
 /* FireStop Calculator (iframe) */
 .main.main-calculator{padding:0;max-width:none;margin:0}
-.main-calculator .page-footer{display:none}
 ms-calculator{display:block}
 ms-calculator p,ms-calculator button{margin:1rem}
 .embedded-calculator{display:block;width:100%;height:calc(100dvh - 64px);min-height:320px;border:0;background:#fff}
@@ -725,3 +724,22 @@ ms-calculator p,ms-calculator button{margin:1rem}
  body.hours-open .top-actions,body.hours-open .mobile-company-logo{display:none}
  body.hours-open .breadcrumbs{display:flex}
 }
+
+.workspace{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+.workspace>.topbar{flex:none}
+.workspace>.main{flex:1 0 auto;width:100%;margin-block:0}
+.page-footer-wrap{width:100%;max-width:1668px;flex:none;margin-inline:auto;padding:0 34px 22px}
+.page-footer-wrap.page-footer-wide{max-width:none}
+.page-footer-wrap>.page-footer{margin:0;padding-top:16px}
+.main.main-calculator{display:flex;flex-direction:column}
+.main-calculator>ms-calculator{flex:1 0 auto;position:relative;min-height:320px}
+.main-calculator .embedded-calculator{position:absolute;inset:0;height:100%;min-height:0}
+.navigation-disclosure{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 5px 0 0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.navigation-disclosure:hover{color:#204bc1}
+.navigation-disclosure:focus-visible{outline:2px solid #2559db;outline-offset:3px;border-radius:4px}
+.navigation-chevron{display:inline-flex;align-items:center}
+.navigation-disclosure[aria-expanded=true] .navigation-chevron svg{transform:rotate(90deg)}
+.navigation-settings [hidden]{display:none}
+@media(max-width:1250px){.page-footer-wrap{padding-inline:24px}}
+@media(max-width:700px){.page-footer-wrap{padding:0 14px 16px}.page-footer-wrap>.page-footer{padding-top:12px}}
+@media print{.workspace{display:block;min-height:0}.page-footer-wrap{display:none}}
