@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {steelWorkflow} from './steel/workflow.mjs';
 import {steelHourStores} from './steel/hours.mjs';
+import {createCustomerStore} from './customer-store.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID,createHash,scrypt as scryptCallback,scryptSync,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -196,6 +197,7 @@ export function createApp(options={}){
  const readState=()=>{const s=JSON.parse(db.prepare('SELECT json FROM app_state WHERE id=1').get().json);s.settings.cooldownUnit=s.settings.cooldownUnit==='days'?'days':'hours';const credentials=new Map(db.prepare('SELECT source_id,enabled FROM source_import_credentials').all().map(row=>[row.source_id,row])),statuses=new Map(db.prepare('SELECT * FROM source_import_status').all().map(row=>[row.source_id,row]));for(const source of s.sources){const credential=credentials.get(source.id),status=statuses.get(source.id);source.provider=sourceProvider(source);source.filterUrl??='';source.filterParameters??=[];source.filterSummary??='';source.importConfigured=!source.deleted&&!!credential;source.importEnabled=source.importConfigured&&!!credential.enabled;source.lastImportAt=status?.last_import_at??null;source.lastImportCounts=status?.counts_json?JSON.parse(status.counts_json):null;source.lastImportError=status?.last_error??null;source.enabled=source.importEnabled&&!!source.lastImportAt;}return s;};
  const writeState=s=>{const copy={...s,invitations:[]};db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(copy));};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
+ const customerStore=createCustomerStore({db,readState,transaction,fail,text});
  function excludeLeadImports(s,lead,deletedAt){
   const insert=db.prepare('INSERT OR IGNORE INTO lead_import_exclusions(provider,scope_id,external_id,lead_id,deleted_at) VALUES(?,?,?,?,?)');
   const exclude=(provider,sourceId,externalId)=>{if(externalId)insert.run(provider,provider==='bouwberichten'?'':sourceId,externalId,lead.id,deletedAt);};
@@ -661,12 +663,12 @@ export function createApp(options={}){
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  const steelHours=steelHourStores(dataDir);
- const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator});
+ const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator,customerStore});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt'].map(file=>['/'+file,file])]);
+  ...['offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css'].map(file=>['/'+file,file])]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
@@ -736,6 +738,42 @@ export function createApp(options={}){
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
    if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
+   if(url.pathname==='/api/steel/customers'&&req.method==='POST'){
+    rate('calculator-customers:'+ip,240,60000);
+    const input=await body(req,4096);
+    const {actor,companyId}=steel.identity.customerWorkspace(input.lease,input.nativeId);
+    requireSection(actor,'customers');
+    if(!input.id)return json(res,200,customerStore.list(actor,companyId));
+    if(typeof input.id!=='string')fail(400,'Kies een geldige klant.');
+    const result=customerStore.details(actor,input.id);
+    if(result.customer.companyId!==companyId)fail(404,'Deze klant is niet gevonden.');
+    return json(res,200,result);
+   }
+   if(url.pathname==='/api/customer-fields'){
+    const session=authorized(req),actor=session.user;
+    if(!hasRouteAccess(actor,'customer-fields')||!hasRouteAccess(actor,'settings')||!isNavigationAdmin(actor))fail(403,'Alleen hoofdbeheer kan klantvelden wijzigen.');
+    if(req.method==='GET')return json(res,200,customerStore.schema(true));
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    rate('customer-fields:'+actor.id,80,60000);
+    const input=await body(req,4096);
+    const current=authorized(req).user;
+    if(!hasRouteAccess(current,'customer-fields')||!hasRouteAccess(current,'settings')||!isNavigationAdmin(current))fail(403,'De rechten voor klantvelden zijn gewijzigd.');
+    return json(res,200,customerStore.saveField(input));
+   }
+   const customerPath=/^\/api\/customers(?:\/([\da-f-]{36})(\/contacts)?)?$/.exec(url.pathname);
+   if(customerPath){
+    const session=authorized(req),actor=session.user;
+    requireSection(actor,'customers');
+    const [,customerId,contacts]=customerPath;
+    if(req.method==='GET'&&!contacts)return json(res,200,customerId?customerStore.details(actor,customerId):customerStore.list(actor));
+    if(req.method!=='POST'||customerId&&!contacts)fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    rate('customers:'+actor.id,120,60000);
+    const input=await body(req,32768),current=authorized(req).user;
+    requireSection(current,'customers');
+    return json(res,200,contacts?customerStore.saveContact(current,customerId,input):customerStore.saveCustomer(current,input));
+   }
    if(url.pathname.startsWith('/api/steel/')){
     const session=authorized(req);
     if(url.pathname==='/api/steel/state'&&req.method==='GET'){

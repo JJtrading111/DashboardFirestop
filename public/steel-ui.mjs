@@ -26,6 +26,12 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density'}[e.target.name];
       if(this.view==='offers'&&filter){this.offerView[filter]=e.target.value;this.drawOfferResults();}
+      if(this.view==='offers'&&e.target.matches('dialog select[name="company"]')){
+        const form=e.target.form;
+        if(form.elements.namedItem('customerId')?.value)form.elements.namedItem('customer').value='';
+        this.showOfferCustomerOptions(form);
+      }
+      if(e.target.name==='customerId'&&this.view==='offers')this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
       if(this.view==='offers'&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
@@ -121,13 +127,41 @@ class SteelWorkspace extends HTMLElement{
   }
   offerFields(job){
     const request=job?.requestType, priority=job?.offerPriority, amount=job?.manualAmountCents;
-    return '<div class="grid">'+field('Bedrijf (klant)','customer',job?.customer,'text',job?'maxlength="180"':'required maxlength="180"')
+    return '<div data-offer-crm data-customer-ref="'+escape(job?.customerRef)+'"></div><div class="grid">'+field('Bedrijf (klant)','customer',job?.customer,'text',job?'maxlength="180"':'required maxlength="180"')
       +field('Offertenummer','offerNumber',job?.offerNumber,'text','maxlength="80" placeholder="Automatisch"')
       +field('Contactdatum','contactDate',job?.contactDate,'date','')
       +field('Uitvoerweek','executionWeek',job?.executionWeek,'week','pattern="[0-9]{4}-W[0-9]{2}" placeholder="2027-W04"')
       +'<label>Prioriteit<select name="priority" aria-label="Prioriteit">'+option('','Onbekend',priority)+option('laag','Laag',priority)+option('gemiddeld','Gemiddeld',priority)+option('hoog','Hoog',priority)+'</select></label>'
       +'<label>Aanbesteding / opdracht<select name="requestType" aria-label="Aanbesteding / opdracht" '+(job?'':'required')+'>'+option('','Kies een optie',request)+option('aanbesteding','Aanbesteding',request)+option('opdracht','Opdracht',request)+'</select></label>'
       +(!job?.version?field('Offertebedrag (€)','manualAmount',amount==null?'':amount/100,'text','inputmode="decimal"'):'')+'</div>';
+  }
+  async loadOfferCustomers(dialog,placeholder){
+    try{
+      const directory=await this.api('customers');
+      if(!dialog.open||!placeholder.isConnected)return;
+      this.offerDirectory=directory;
+      this.showOfferCustomerOptions(placeholder.closest('form'));
+    }catch{ /* Offertes blijven beschikbaar voor gebruikers zonder klantenrechten. */ }
+  }
+  showOfferCustomerOptions(form){
+    const placeholder=form?.querySelector('[data-offer-crm]');
+    if(!placeholder||!this.offerDirectory)return;
+    const company=form.elements.namedItem('company')?.value||this.cid;
+    const customers=this.offerDirectory.customers.filter(customer=>customer.companyId===company)
+      .sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
+    placeholder.innerHTML='<label>Klant uit klantenbestand<select name="customerId">'+option('','Handmatig invullen',placeholder.dataset.customerRef)
+      +customers.map(customer=>option(customer.id,customer.values.name,placeholder.dataset.customerRef)).join('')+'</select></label><div data-offer-crm-values></div>';
+    this.reflectOfferCustomer(form);
+  }
+  reflectOfferCustomer(form){
+    const selected=form.elements.namedItem('customerId')?.value;
+    const customer=this.offerDirectory?.customers.find(item=>item.id===selected),name=form.elements.namedItem('customer');
+    if(customer)name.value=customer.values.name;
+    name.readOnly=!!customer;
+    const detail=form.querySelector('[data-offer-crm-values]');
+    detail.innerHTML=customer?'<details><summary>Klantgegevens</summary><dl>'+this.offerDirectory.definitions.customer.filter(field=>field.key!=='name'&&customer.values[field.key])
+      .map(field=>'<div><dt>'+escape(field.label)+'</dt><dd>'+escape(customer.values[field.key])+'</dd></div>').join('')
+      +'</dl><a href="#customers">Open Klanten bestand</a></details>':'';
   }
   openOffer(id){
     const dialog=this.shadowRoot.querySelector('.offers-dialog'), job=this.offerJobs.find(j=>j.id===id);
@@ -147,6 +181,8 @@ class SteelWorkspace extends HTMLElement{
       dialog.addEventListener('close',()=>{if(this.shadowRoot.querySelector('.offers-dialog')===dialog)this.offerDialogId=null;},{once:true});
       dialog.showModal();
     }
+    const placeholder=dialog.querySelector('[data-offer-crm]');
+    if(placeholder)void this.loadOfferCustomers(dialog,placeholder);
   }
   jobCards(jobs,calc){
     const companies=new Map(this.data.companies.map(c=>[c.id,c]));

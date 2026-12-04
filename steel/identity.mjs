@@ -34,5 +34,16 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     return {userId:user.id,name:user.name,email:user.email,companyId:company.id,companyName:company.name,nativeId:config.nativeId||null,sender:config.sender,projectId:Number(row.project)||0,job:purpose==='create'?JSON.parse(row.project):null,
       ...(purpose==='open'?{lease:issue({user,expires_at:row.expires_at,token_hash:row.session_hash},company.id,'session')}:{} )};
   }
-  return {issue,exchange};
+  function customerWorkspace(code,nativeId){
+    if(typeof code!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(code)||!Number.isSafeInteger(nativeId)||nativeId<1)fail(401,'Ongeldige Calculator-aanmelding.');
+    const row=db.prepare(`SELECT i.company,s.user_id FROM steel_identity i JOIN sessions s ON s.token_hash=i.session_hash
+      WHERE i.digest=? AND i.purpose='session' AND min(i.expires,s.expires_at)>?`).get(hash(code),Date.now());
+    if(!row)fail(401,'De dashboardaanmelding is verlopen.');
+    const state=readState(),actor=state.users.find(user=>user.id===row.user_id&&user.status==='actief');
+    const company=state.companies.find(candidate=>settings(candidate.id).nativeId===nativeId);
+    if(!actor||!company||row.company&&row.company!==company.id||!canCalculate(actor,company.id)||
+      actor.role!=='hoofdbeheerder'&&actor.companyId!==company.id)fail(403,'Geen toegang tot het klantenbestand van dit bedrijf.');
+    return {actor, companyId:company.id};
+  }
+  return {issue,exchange,customerWorkspace};
 }

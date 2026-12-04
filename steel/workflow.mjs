@@ -12,7 +12,7 @@ const calculator='https://firestop-calculatie-production.up.railway.app';
 const email=v=>typeof v==='string'&&v.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v);
 const chief=u=>u?.role==='hoofdbeheerder';
 const ts=()=>Date.now();
-export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,hours,mail=graphMail(),transport,writeState}){
+export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,hours,mail=graphMail(),transport,writeState,customerStore}){
   db.exec(`CREATE TABLE IF NOT EXISTS steel_settings(company TEXT PRIMARY KEY,native_id INTEGER UNIQUE,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_profile_recovery(profile TEXT PRIMARY KEY,company TEXT);
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
@@ -33,13 +33,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   db.exec(`CREATE TABLE IF NOT EXISTS steel_offer_details(
     sequence INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL DEFAULT 'ST' CHECK(kind IN ('ST','DV')),
-    official_number TEXT, customer TEXT, contact_date TEXT, execution_week TEXT, priority TEXT, request_type TEXT, manual_cents INTEGER);
+    official_number TEXT, customer TEXT, customer_ref TEXT, contact_date TEXT, execution_week TEXT, priority TEXT, request_type TEXT, manual_cents INTEGER);
     CREATE TRIGGER IF NOT EXISTS steel_new_offer_details AFTER INSERT ON steel_jobs BEGIN
       INSERT INTO steel_offer_details(job) VALUES (NEW.id);
     END;
     INSERT INTO steel_offer_details(job)
       SELECT id FROM steel_jobs AS jobs WHERE NOT EXISTS (SELECT 1 FROM steel_offer_details WHERE job=jobs.id)
       ORDER BY created,id;`);
+  if(!query('PRAGMA table_info(steel_offer_details)').some(column=>column.name==='customer_ref'))db.exec('ALTER TABLE steel_offer_details ADD COLUMN customer_ref TEXT');
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
   // Capture the existing workspace once. New or renamed companies must be linked by a chief.
   const profileKey=name=>String(name||'').trim().toLowerCase().replace(/\s+b\.?v\.?$/,'');
@@ -91,10 +92,24 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       manualCents:amount?Math.round(Number(amount)*100):null
     };
   }
-  function saveOfferDetails(job,kind,details,hasVersion=false){
-    run(`UPDATE steel_offer_details SET kind=?,official_number=?,customer=?,contact_date=?,execution_week=?,priority=?,request_type=?,
+  function useOfferCustomer(u,companyId,p,details,previous=null){
+    let ref=previous;
+    if(Object.hasOwn(p,'customerId')){
+      if(!hasRouteAccess(u,'customers'))fail(403,'Je hebt geen toegang tot het klantenbestand.');
+      ref=p.customerId||null;
+      if(ref!==null&&typeof ref!=='string')fail(400,'Kies een geldige klant.');
+    }
+    if(ref){
+      const currentName=customerStore.linkedName(companyId,ref);
+      if(!currentName)fail(400,'Kies een klant van het eigen werkbedrijf.');
+      details.customer=currentName;
+    }
+    return ref;
+  }
+  function saveOfferDetails(job,kind,details,hasVersion=false,customerRef=null){
+    run(`UPDATE steel_offer_details SET kind=?,official_number=?,customer=?,customer_ref=?,contact_date=?,execution_week=?,priority=?,request_type=?,
       manual_cents=CASE WHEN ? THEN manual_cents ELSE ? END WHERE job=?`,
-      kind,details.officialNumber,details.customer,details.contactDate,details.executionWeek,details.priority,details.requestType,
+      kind,details.officialNumber,details.customer,customerRef,details.contactDate,details.executionWeek,details.priority,details.requestType,
       hasVersion?1:0,details.manualCents,job);
   }
   async function remote(session,cid,purpose,project=0,job=null){
@@ -140,7 +155,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
       for(const row of query(`SELECT j.*,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
         x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,
-        o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.contact_date AS contactDate,
+        o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.customer_ref AS customerRef,o.contact_date AS contactDate,
         o.execution_week AS executionWeek,o.priority AS offerPriority,o.request_type AS requestType,o.manual_cents AS manualAmountCents
         FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id
         LEFT JOIN steel_offer_details o ON o.job=j.id WHERE j.company=? ORDER BY j.created DESC`,c.id)){
@@ -162,8 +177,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const deliveries=query('SELECT id,v,email,kind,status,created,error FROM steel_mail WHERE job=? ORDER BY created DESC',row.id);
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
-        const customer=row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
-        jobs.push({...row,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
+        const customer=customerStore.linkedName(c.id,row.customerRef)||row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
+        jobs.push({...row,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     const reports=[];
@@ -277,10 +292,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!['ST','DV'].includes(p.offerType))fail(400,'Kies offertesoort ST of DV.');
       if(!p.requestType)fail(400,'Kies Aanbesteding of Opdracht.');
       const name=text(p.name,180),details=offerDetails(p),id=randomUUID();
+      const customerRef=useOfferCustomer(u,cid,p,details);
       if(!details.customer)fail(400,'Vul de klant in.');
       transaction(()=>{
         run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',id,cid,name,ts());
-        saveOfferDetails(id,p.offerType,details);
+        saveOfferDetails(id,p.offerType,details,false,customerRef);
         event(id,u,'Offertedossier aangemaakt');
       });
       return {id};
@@ -289,8 +305,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!j)fail(404,'Dossier niet gevonden.');
     if(p.action==='saveOfferDetails'){
       need(u,cid,'aanvragen');
-      const kind=one('SELECT kind FROM steel_offer_details WHERE job=?',j.id).kind;
-      saveOfferDetails(j.id,kind,offerDetails(p),!!j.version);
+      const existing=one('SELECT kind,customer_ref FROM steel_offer_details WHERE job=?',j.id);
+      const details=offerDetails(p),customerRef=useOfferCustomer(u,cid,p,details,existing.customer_ref);
+      saveOfferDetails(j.id,existing.kind,details,!!j.version,customerRef);
       return {ok:true};
     }
     const marked=one('SELECT version FROM steel_sent_offers WHERE job=?',j.id);

@@ -4,9 +4,10 @@ export {buildCallReport} from './call-report.mjs';
 
 export const navigationSections=[
  {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
- {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings']]},
+ {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven & gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
+ {key:'customers',title:'Klanten bestand',shape:'users',directRoute:'customers',items:[['customers','Klanten bestand','users']]},
  {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
@@ -20,7 +21,7 @@ export const accessAreas=[
 
 const routeAccess={
  'seller-overview':'leads','all-companies':'leads','deleted-leads':'leads',
- sources:'sources',logbook:'sources',team:'people',settings:'settings'
+ sources:'sources',logbook:'sources',team:'people',settings:'settings','customer-fields':'settings'
 };
 export function accessAreaForRoute(route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
@@ -39,7 +40,7 @@ function legacySectionAccess(user,key){
  const override=user.sectionAccess?.[key];
  return typeof override==='boolean'?override:defaultSectionAccess(user,key);
 }
-const chiefDefaultRoutes=new Set(['seller-overview','logbook','all-companies','deleted-leads','calculator']);
+const chiefDefaultRoutes=new Set(['seller-overview','logbook','all-companies','deleted-leads','calculator','customer-fields']);
 export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
