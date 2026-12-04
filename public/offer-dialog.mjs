@@ -40,6 +40,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
       <footer><button type="button" data-manual>Handmatig invullen</button><button type="button" data-picker-cancel>Annuleren</button></footer>
     </dialog>
     <dialog class="offer-loss" aria-labelledby="loss-title"><h2 id="loss-title">Offerte niet gekregen</h2><p>${esc(row.number)} · ${esc(job.name)}</p>
+    ${job.calc?'<p>Na bevestiging gaat de gekoppelde offerte ook naar Archief in de Calculator.</p>':''}
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
     <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
