@@ -116,6 +116,31 @@ class SteelWorkspace extends HTMLElement{
       if(active.name==='offerQuery')next?.setSelectionRange(active.selectionStart,active.selectionEnd);
     }
     if(this.offerDialogId)this.openOffer(this.offerDialogId);
+    const calc=Number(new URLSearchParams(location.search).get('acceptCalc'));
+    if(calc>0 && this.view==='offers' && !this.acceptanceOpened)this.showAcceptance(calc);
+  }
+  showAcceptance(calc){
+    const job=this.offerJobs.find(j=>j.sentCalc===calc);
+    const dialog=this.shadowRoot.querySelector('.offers-dialog');
+    const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
+    const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!job.sentVersion||job.sentAmountCents==null?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
+    dialog.innerHTML='<h2 id="offer-dialog-title">Maak project aan</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
+      (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
+      '<p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
+    this.acceptanceOpened=true;
+    const close=()=>{dialog.close();window.close();};
+    dialog.querySelector('[data-finish]').onclick=close;
+    const form=dialog.querySelector('form');
+    if(form)form.onsubmit=async e=>{
+      e.preventDefault();e.stopPropagation();
+      const button=form.querySelector('button');button.disabled=true;
+      const status=dialog.querySelector('[data-status]');
+      try{
+        const result=await this.api('steel/action',{action:'acceptSentOffer',company:job.company,job:job.id,calc,version:job.sentVersion,cents:Math.round(form.elements.price.valueAsNumber*100)});
+        form.remove();status.textContent='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
+      }catch(error){status.textContent=error.message;button.disabled=false;}
+    };
+    dialog.showModal();
   }
   drawOfferResults(){
     renderOfferResults(this.shadowRoot,this.offerRows,this.offerView);
@@ -211,7 +236,7 @@ class SteelWorkspace extends HTMLElement{
   project(j){
     const f=hidden('job',j.id),co=this.co;
     const workers=this.data.workers.filter(w=>w.company===co.id);
-    return '<article><h3>'+escape(j.name)+'</h3><p>Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+btn('plan','Publiceer in Uren')+'</form></details>':'')+'</article>';
+    return '<article><h3>'+escape(j.name)+'</h3><p>Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur'+(j.acceptedCents!=null?' · Opdrachtbedrag '+money(j.acceptedCents)+' excl. btw':'')+' · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+btn('plan','Publiceer in Uren')+'</form></details>':'')+'</article>';
   }
   settings(co){
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];

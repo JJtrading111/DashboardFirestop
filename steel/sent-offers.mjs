@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
-const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check']);
+const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','accept-sent']);
 
 export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -13,20 +13,22 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
   if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='request_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN request_type TEXT');
   const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'});
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_accepted_offers(job TEXT PRIMARY KEY,cents INTEGER NOT NULL)');
   const tickets=new Map();
   function exchange(code,purpose){
     const ticket=tickets.get(code);
     if(!ticket||ticket.purpose!==purpose||!servicePurposes.has(purpose)||ticket.expires<=Date.now())fail(401,'De offertecontrole is verlopen.');
     tickets.delete(code);
-    return {projectId:ticket.calc,nativeId:ticket.nativeId};
+    return {projectId:ticket.calc,nativeId:ticket.nativeId,...ticket.acceptance};
   }
-  async function fetchFromCalculator(purpose,calc=0,nativeId=null){
+  async function fetchFromCalculator(purpose,calc=0,nativeId=null,acceptance=null){
     const code=randomBytes(32).toString('base64url');
-    tickets.set(code,{purpose,calc,nativeId,expires:Date.now()+60_000});
+    tickets.set(code,{purpose,calc,nativeId,acceptance,expires:Date.now()+60_000});
     try{
       if(transport)return await transport({code,purpose,exchange});
       const response=await fetch(calculatorUrl,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},
         body:JSON.stringify({code,purpose}),signal:AbortSignal.timeout(purpose==='sent-list'?8000:45000)});
+      if(purpose==='accept-sent'&&response.status===409)fail(409,'Deze offerte staat niet meer in Verzonden.');
       if(!response.ok)throw Error('Calculator antwoordde met '+response.status);
       return await response.json();
     }finally{tickets.delete(code);}
@@ -57,6 +59,27 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',job,row.moved??row.registered,'Calculator','Opgenomen vanuit Offerte verzonden');
     console.info('Calculator-offerte gekoppeld aan Offertes, calculatienummer '+row.calc);
   }
+  function applyAcceptance(calc,nativeId,amount,acceptedAt,actor){
+    const cents=Number(amount),at=Date.parse(acceptedAt);
+    if(!Number.isSafeInteger(cents)||cents<=0||!Number.isFinite(at))return false;
+    const offer=one(`SELECT x.job,x.customer FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job
+      JOIN steel_settings s ON s.company=j.company AND s.native_id=x.native_id WHERE x.calc=? AND x.native_id=?`,calc,nativeId);
+    if(!offer)return false;
+    if(run('INSERT OR IGNORE INTO steel_accepted_offers(job,cents) VALUES(?,?)',offer.job,cents).changes){
+      run('UPDATE steel_jobs SET won=coalesce(won,?),winner=coalesce(winner,?) WHERE id=?',at,offer.customer,offer.job);
+      run('UPDATE steel_contacts SET due=NULL WHERE job=?',offer.job);
+      run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND kind='herinnering' AND status='wacht'",offer.job);
+      run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',offer.job,at,actor||'Calculator','Offerte geaccepteerd voor project');
+    }
+    return true;
+  }
+  async function accept(calc,nativeId,cents,actor){
+    const result=await fetchFromCalculator('accept-sent',calc,nativeId,{acceptedCents:cents,actor});
+    transaction(()=>{
+      if(!applyAcceptance(calc,nativeId,result.cents,result.acceptedAt,result.actor))fail(409,'Controleer de bedrijfskoppeling voor deze offerte.');
+    });
+    return {cents:Number(result.cents)};
+  }
   function register(rows){
     if(!Array.isArray(rows))throw Error('Ongeldige lijst met calculatoroffertes');
     const companies=new Set(readState().companies.map(c=>c.id));
@@ -73,6 +96,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
           row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt),['aanbesteding','opdracht'].includes(row.requestType)?row.requestType:null);
       }
       for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
+      for(const row of rows)if(row.acceptedAt)applyAcceptance(row.calc,row.nativeId,row.acceptedCents,row.acceptedAt,row.acceptedBy);
     });
   }
   async function attach(row){
@@ -111,5 +135,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {synchronize,pending,exchange,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {synchronize,pending,exchange,accept,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }

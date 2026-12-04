@@ -26,6 +26,32 @@ function browser(app){
     cmd:async(companyId,type,payload)=>(await request('/api/action',{type,companyId,payload})).result,
     state:()=>request('/api/steel/state')};
 }
+test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken bedrag',async t=>{
+  const row={calc:7,nativeId:17,name:'Test opdracht',customer:'Testklant',registeredAt:'2026-12-04T10:00:00Z'};
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
+    steelCalculator:({purpose,exchange,code})=>{
+      const ticket=exchange(code,purpose);
+      if(purpose==='sent-list')return [row];
+      if(purpose==='sent-snapshot')return {projectId:7,cents:123450,days:1,pdf:Buffer.from('%PDF-test').toString('base64')};
+      assert.equal(purpose,'accept-sent');assert.equal(ticket.nativeId,17);assert.equal(ticket.projectId,7);
+      Object.assign(row,{acceptedCents:ticket.acceptedCents,acceptedAt:'2026-12-04T12:00:00Z',acceptedBy:ticket.actor});
+      return {cents:row.acceptedCents,acceptedAt:row.acceptedAt,actor:row.acceptedBy};
+    }});
+  t.after(()=>app.close());
+  const u=browser(app);await u.request('/api/auth/login',{email:'beheer@example.test',password});
+  const cfg=(await u.state()).companies.find(c=>c.id==='c-noord').config;
+  await u.act('c-noord','settings',{...cfg,nativeId:17});
+  const read=()=>u.request('/api/steel/state?view=offers');
+  const job=(await read()).jobs.find(j=>j.sentCalc===7);
+  assert.equal(job.sentAmountCents,123450);
+  const input={job:job.id,calc:7,version:job.sentVersion,cents:120010};
+  await u.act('c-noord','acceptSentOffer',{...input,cents:0},400);
+  await u.act('c-noord','acceptSentOffer',input);
+  await u.act('c-noord','acceptSentOffer',input,409);
+  const result=(await read()).jobs.filter(j=>j.sentCalc===7);
+  assert.equal(result.length,1);assert.equal(result[0].acceptedCents,120010);
+  assert.ok(result[0].won);assert.equal(result[0].sentAmountCents,123450);
+});
 test('Eerste opvolging vanaf de Amsterdamse verzenddag per offertetype',async t=>{
   const rows=['aanbesteding','opdracht'].map((requestType,i)=>({calc:i+1,nativeId:17,name:'Test '+i,requestType,registeredAt:'2026-03-30T12:00:00Z',movedAt:'2026-03-28T23:30:00Z',customerRef:'crm-id',contactRef:'persoon-id',contactName:'Testpersoon'}));
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,

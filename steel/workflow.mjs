@@ -157,8 +157,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const own=chief(u)||u.companyId===c.id;
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
-      for(const row of query(`SELECT j.*,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
-        x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,
+      for(const row of query(`SELECT j.*,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
+        x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,(SELECT cents FROM steel_versions WHERE job=j.id AND v=x.version) AS sentAmountCents,
         sc.customer_ref AS sourceCustomerRef,sc.contact_ref AS sourceContactRef,sc.contact_name AS sourceContactName,
         o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.customer_ref AS customerRef,o.contact_date AS contactDate,
         o.execution_week AS executionWeek,o.priority AS offerPriority,o.request_type AS requestType,o.manual_cents AS manualAmountCents
@@ -171,11 +171,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(!over)run('DELETE FROM steel_alerts WHERE job=?',row.id);
         const handled=over?one('SELECT handled,note FROM steel_alerts WHERE job=?',row.id):null;
         if(!sales&&!canCalculate(u,c.id)){
-          if(row.won&&(project||showAlert&&over))jobs.push({id:row.id,name:row.name,company:c.id,won:row.won,planned:row.planned,minutes:row.minutes,used,alert:showAlert&&over,handled:handled?.handled||null});
+          if(row.won&&(project||showAlert&&over))jobs.push({...(project?{acceptedCents:row.acceptedCents,winner:row.winner}:{}),id:row.id,name:row.name,company:c.id,won:row.won,planned:row.planned,minutes:row.minutes,used,alert:showAlert&&over,handled:handled?.handled||null});
           continue;
         }
         if(!sales){
-          jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc,cents:row.cents,minutes:row.minutes,won:row.won,...(project||showAlert?{used,planned:row.planned,alert:showAlert&&over,handled:handled?.handled||null}:{})});
+          jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc,cents:row.cents,minutes:row.minutes,won:row.won,...(project?{acceptedCents:row.acceptedCents,winner:row.winner}:{}),...(project||showAlert?{used,planned:row.planned,alert:showAlert&&over,handled:handled?.handled||null}:{})});
           continue;
         }
         const contacts=query('SELECT * FROM steel_contacts WHERE job=? ORDER BY email',row.id);
@@ -249,6 +249,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     await drain();
   }
+  const accepting=new Set();
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
     if(p.action==='openWorkspace'){
@@ -325,6 +326,17 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
+    if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
+    if(p.action==='acceptSentOffer'){
+      context(u,cid,'offers');need(u,cid,'gunnen');
+      const row=one('SELECT calc,native_id,version FROM steel_sent_offers WHERE job=?',j.id);
+      if(!row||row.native_id!==settings(cid).nativeId||!row.version||p.version!==row.version||row.calc!==p.calc)fail(409,'De verzonden offerte is nog niet beschikbaar of is gewijzigd.');
+      if(j.won||one('SELECT lossReason FROM steel_offer_followup WHERE job=?',j.id)?.lossReason)fail(409,'Deze offerte is al afgehandeld.');
+      if(!Number.isSafeInteger(p.cents)||p.cents<=0)fail(400,'Vul een geldig opdrachtbedrag in.');
+      accepting.add(j.id);
+      try{return await sentOffers.accept(row.calc,row.native_id,p.cents,u.name);}
+      finally{accepting.delete(j.id);}
+    }
     if(p.action==='checkDrawing'){
       context(u,cid,'offers');
       const project=one('SELECT coalesce(v.calc,x.calc) AS calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.id=?',j.id);
