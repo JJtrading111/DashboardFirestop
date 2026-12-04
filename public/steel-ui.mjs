@@ -1,11 +1,11 @@
 import {showOfferDetail} from './offer-dialog.mjs';
-import {initialOfferView,nextOfferSort,offerRow,offersShell,renderOfferResults,offerLink} from './offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults,offerLink} from './offers-overview.mjs';
 
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
 const offerDate=j=>j.movedAt??j.registeredAt??j.offerCreated??j.created;
 const formatDate=new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Amsterdam'});
-const ratio=(part,total)=>total?part+' / '+total+' ('+Math.round(part*100/total)+'%)':'—';
+const ratio=(part,total)=>total?part+' / '+total+' ('+Math.round(part*100/total)+'%)':'-';
 const hours=m=>new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format((m||0)/60);
 const roles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
 const perms=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
@@ -16,6 +16,18 @@ const field=(label,key,value='',type='text',extra='required')=>'<label>'+label+'
 const checks=(key,choices,enabled)=>choices.map(([id,n])=>'<label class="tick"><input type="checkbox" name="'+escape(key)+'" value="'+escape(id)+'" '+(enabled.includes(id)?'checked':'')+'>'+escape(n)+'</label>').join('');
 const stylesheet=`:host{display:block;color:#112d3c;font:14px/1.45 Inter,system-ui,sans-serif}:host([view=lead]){display:inline-block}article,section.card{padding:18px;border:1px solid #d5e0ed;background:white;border-radius:14px;margin:12px 0}article h3,h2,h3,h4,p{margin:0 0 8px}article p{color:#40566a}.grid,.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.grid>*{flex:1 1 155px}.grid label{margin:0}.tick{display:inline-flex!important;align-items:center;gap:5px;margin:3px 12px 3px 0!important}.tick input{width:auto}.muted{color:#475d6f}label{display:block;font-weight:600;margin:8px 0}input,select,textarea{display:block;padding:8px;width:100%;border:1px solid #b6c8dd;border-radius:6px;color:#183346;background:#fff}button{cursor:pointer}.actions button{margin:5px 0}summary{cursor:pointer;font-weight:650}fieldset{border:1px solid #d4dfeb;margin:8px 0;border-radius:8px}.alert{background:#fff1d2;padding:12px;border-radius:9px;color:#614800}#message:empty{display:none}#message{padding:8px 12px;background:#edf3ff;border-radius:6px;margin:8px 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px}.scroll{overflow:auto}form{margin:7px 0}.stats strong{font-size:20px;display:block}details>div{padding:9px 0}.button{white-space:normal}`;
 let draft=null;
+const projectStyles=`
+.projects-page .offers-header { flex-wrap: wrap; }
+.projects-page .offers-header h1 { margin: 0; }
+.projects-page article { background: white; border: 1px solid var(--offer-border); border-radius: 10px; padding: 18px 20px; margin: 0 0 12px; }
+.projects-page article h3 { font: 700 20px/1.25 "Space Grotesk", Inter, sans-serif; overflow-wrap: anywhere; }
+.projects-page article p { color: var(--offer-muted); }
+.projects-page details { margin-top: 14px; border-top: 1px solid var(--offer-border); }
+.projects-page summary { color: var(--offer-accent); padding-top: 12px; }
+.projects-page form :is(input,select) { min-height: 44px; border: 1px solid #cdd4df; border-radius: 8px; }
+.projects-page form .offers-primary { margin-top: 12px; }
+.projects-page summary:focus-visible { outline: 2px solid var(--offer-accent); outline-offset: 3px; }
+`;
 function cacheKey(el){return ['viewer','view','company','lead'].map(k=>el.getAttribute(k)||'').join(':');}
 class SteelWorkspace extends HTMLElement{
   constructor(){super();this.attachShadow({mode:'open'});}
@@ -24,7 +36,8 @@ class SteelWorkspace extends HTMLElement{
     this.isOfferPage=['offers','archive'].includes(this.view);
     this.offerView=initialOfferView();
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
-    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    const projects=this.view==='projects';
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(projects?projectStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerCompanyFilter:'companyId',offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density',offerReasonFilter:'reason',archiveFrom:'from',archiveTo:'to'}[e.target.name];
@@ -72,11 +85,19 @@ class SteelWorkspace extends HTMLElement{
       const visible=d.jobs.filter(j=>(j.lead||!j.sentCalc)&&companies.some(c=>c.id===j.company));
       html=visible.length?'<details><summary>Staalcalculaties uit leads ('+visible.length+')</summary>'+this.jobCards(visible,true)+'</details>':'';
     }
+    if(view==='archive'&&this.archiveSection==='completed'){
+      this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>Archief</h1></header>'+archiveSections('completed')+'<div class="offers-table-frame"><p class="offers-empty">Er zijn nog geen afgeronde projecten.</p></div></section>';
+      return;
+    }
     if(this.isOfferPage){
       this.drawOffers(companies);
       return;
     }
-    if(view==='projects')html='<h1>Projecten</h1>'+choose+(jobs.filter(j=>j.won).map(j=>this.project(j)).join('')||'<p class="muted">Er zijn nog geen gegunde staalprojecten.</p>');
+    if(view==='projects'){
+      const cards=jobs.filter(j=>j.won).map(j=>this.project(j)).join('');
+      html='<section class="offers-page projects-page"><header class="offers-header"><h1>Projecten</h1><div class="offers-filters">'+choose+'</div></header>'+
+        (cards||'<article><p class="muted">Er zijn nog geen gegunde staalprojecten.</p></article>')+'</section>';
+    }
     if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
     if(view==='offer-settings'&&d.firstFollowup){
       const days=d.firstFollowup;
@@ -89,7 +110,7 @@ class SteelWorkspace extends HTMLElement{
     if(view==='dashboard'){
       const scope=this.getAttribute('scope')||'',list=companies.filter(c=>Object.hasOwn(c,'threshold')&&(!scope||c.id===scope));
       const alerts=d.jobs.filter(j=>j.alert&&!j.handled&&list.some(c=>c.id===j.company));
-      html='<section class="card"><h2>Staaltraject</h2>'+alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt · '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('')+((d.reports||[]).length?'<div class="scroll"><table><caption>Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt één keer.</caption><thead><tr><th>Bedrijf</th><th>Verzonden dossiers</th><th>Open</th><th>Open bedrag excl. btw</th><th>Offerte / opgevolgde leads</th><th>Gewonnen / beslist</th></tr></thead><tbody>'+d.reports.filter(r=>list.some(c=>c.id===r.company)).map(r=>'<tr><td>'+escape(list.find(c=>c.id===r.company).name)+'</td><td>'+r.sent+'</td><td>'+r.open+'</td><td>'+money(r.openCents)+'</td><td>'+ratio(r.sentFromLeads??r.sent,r.processed)+'</td><td>'+ratio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</section>';
+      html='<section class="card"><h2>Staaltraject</h2>'+alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt � '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('')+((d.reports||[]).length?'<div class="scroll"><table><caption>Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt ��n keer.</caption><thead><tr><th>Bedrijf</th><th>Verzonden dossiers</th><th>Open</th><th>Open bedrag excl. btw</th><th>Offerte / opgevolgde leads</th><th>Gewonnen / beslist</th></tr></thead><tbody>'+d.reports.filter(r=>list.some(c=>c.id===r.company)).map(r=>'<tr><td>'+escape(list.find(c=>c.id===r.company).name)+'</td><td>'+r.sent+'</td><td>'+r.open+'</td><td>'+money(r.openCents)+'</td><td>'+ratio(r.sentFromLeads??r.sent,r.processed)+'</td><td>'+ratio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</section>';
     }
     this.shadowRoot.querySelector('#body').innerHTML=html;
   }
@@ -102,11 +123,11 @@ class SteelWorkspace extends HTMLElement{
     const done=this.offerJobs.filter(job=>(job.won||job.closed)&&!job.lossReason&&(!this.offerView.companyId||job.company===this.offerView.companyId));
     this.offerRows=this.offerJobs.filter(job=>archive?!!job.lossReason:!job.won&&!job.closed).map(offerRow);
     this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
-    const pending=(this.offerView.companyId?[]:this.data.pendingOffers||[]).map(x=>'<article><h3>'+escape(x.name)+'</h3><p>'+escape(x.companyName||'Onbekend calculatorbedrijf')+' · Offerte verzonden</p><p>Koppel dit Calculator-bedrijf onder <a href="#settings">Beheer → Instellingen → Staaltraject</a> om de opvolging toe te wijzen.</p></article>').join('');
+    const pending=(this.offerView.companyId?[]:this.data.pendingOffers||[]).map(x=>'<article><h3>'+escape(x.name)+'</h3><p>'+escape(x.companyName||'Onbekend calculatorbedrijf')+' � Offerte verzonden</p><p>Koppel dit Calculator-bedrijf onder <a href="#settings">Beheer  Instellingen  Staaltraject</a> om de opvolging toe te wijzen.</p></article>').join('');
     root.querySelector('#body').innerHTML=offersShell(this.offerView,!archive&&this.offerCompanies.length>0,this.offerRows,companies)
       +(this.data.offerSyncDelayed?'<p class="offers-status" role="status">Ophalen uit de Calculator is vertraagd. De opgeslagen offertes staan in het overzicht.</p>':'')
       +(pending&&!archive?'<details class="offers-extra"><summary>Nog te koppelen offertes</summary>'+pending+'</details>':'')
-      +(done.length&&!archive?'<details class="offers-extra"><summary>Afgeronde offertes ('+done.length+')</summary><ul>'+done.map(job=>'<li>'+offerLink(offerRow(job))+' · '+escape(job.name)+'</li>').join('')+'</ul></details>':'')
+      +(done.length&&!archive?'<details class="offers-extra"><summary>Afgeronde offertes ('+done.length+')</summary><ul>'+done.map(job=>'<li>'+offerLink(offerRow(job))+' � '+escape(job.name)+'</li>').join('')+'</ul></details>':'')
       +'<dialog class="offers-dialog" aria-labelledby="offer-dialog-title"></dialog>';
     this.drawOfferResults();
     root.querySelector('.offers-scroll').scrollLeft=scroll;
@@ -125,7 +146,7 @@ class SteelWorkspace extends HTMLElement{
     const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
     const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!job.sentVersion||job.sentAmountCents==null?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
     dialog.innerHTML='<h2 id="offer-dialog-title">Maak project aan</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
-      (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
+      (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (?)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
       '<p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
     this.acceptanceOpened=true;
     const close=()=>{dialog.close();window.close();};
@@ -146,6 +167,13 @@ class SteelWorkspace extends HTMLElement{
     renderOfferResults(this.shadowRoot,this.offerRows,this.offerView);
   }
   offerClick(event){
+    const section=event.target.closest('[data-archive-section]');
+    if(section){
+      this.archiveSection=section.dataset.archiveSection;
+      this.draw();
+      this.shadowRoot.querySelector('[data-archive-section="'+this.archiveSection+'"]').focus();
+      return;
+    }
     const control=event.target.closest('[data-offer-tab],[data-offer-sort],[data-offer-open],[data-offer-new],[data-offer-close]');
     if(!control)return;
     if(control.hasAttribute('data-offer-new')){this.openOffer('new');return;}
@@ -165,7 +193,7 @@ class SteelWorkspace extends HTMLElement{
       +field('Uitvoerweek','executionWeek',job?.executionWeek,'week','pattern="[0-9]{4}-W[0-9]{2}" placeholder="2027-W04"')
       +'<label>Prioriteit<select name="priority" aria-label="Prioriteit">'+option('','Onbekend',priority)+option('laag','Laag',priority)+option('gemiddeld','Gemiddeld',priority)+option('hoog','Hoog',priority)+'</select></label>'
       +'<label>Aanbesteding / opdracht<select name="requestType" aria-label="Aanbesteding / opdracht" '+(job?'':'required')+'>'+option('','Kies een optie',request)+option('aanbesteding','Aanbesteding',request)+option('opdracht','Opdracht',request)+'</select></label>'
-      +(!job?.version?field('Offertebedrag (€)','manualAmount',amount==null?'':amount/100,'text','inputmode="decimal"'):'')+'</div>';
+      +(!job?.version?field('Offertebedrag (?)','manualAmount',amount==null?'':amount/100,'text','inputmode="decimal"'):'')+'</div>';
   }
   async loadOfferCustomers(dialog,placeholder){
     try{
@@ -205,7 +233,7 @@ class SteelWorkspace extends HTMLElement{
         +'<label>Offertesoort<select name="offerType" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>'
         +field('Projectnaam','name','','text','required maxlength="180"')+'</div>'+this.offerFields()
         +'<button class="offers-primary" name="action" value="createOffer">Offerte opslaan</button></form>';
-    dialog.innerHTML='<header><h2 id="offer-dialog-title">'+escape(job?offerRow(job).number:'Nieuwe offerte')+'</h2><button type="button" class="offers-dismiss" data-offer-close aria-label="Sluiten">×</button></header>'
+    dialog.innerHTML='<header><h2 id="offer-dialog-title">'+escape(job?offerRow(job).number:'Nieuwe offerte')+'</h2><button type="button" class="offers-dismiss" data-offer-close aria-label="Sluiten">�</button></header>'
       +details+'<p data-offers-message aria-live="polite"></p>';
     if(!dialog.open){
       dialog.addEventListener('close',()=>{if(this.shadowRoot.querySelector('.offers-dialog')===dialog)this.offerDialogId=null;},{once:true});
@@ -220,29 +248,29 @@ class SteelWorkspace extends HTMLElement{
       const company=companies.get(j.company),allowed=company?.allowed||[];
       const f=hidden('company',j.company)+hidden('job',j.id)+hidden('version',j.version);
       const date=offerDate(j);
-      const context=calc?'':'<p class="muted"><strong>'+escape(company?.name)+'</strong>'+(date?' · '+(j.movedAt?'Verplaatst op ':j.registeredAt?'Geregistreerd op ':j.offerCreated?'Offerte van ':'Aangevraagd op ')+'<time datetime="'+new Date(date).toISOString()+'">'+formatDate.format(date)+'</time>':'')+'</p>'+(j.customer?'<p>Klant · '+escape(j.customer)+'</p>':'');
-      const pdf=j.version?'<a class="button secondary small" href="/api/steel/pdf?job='+encodeURIComponent(j.id)+'&amp;version='+j.version+'">Offerte-pdf · versie '+j.version+'</a>':'';
+      const context=calc?'':'<p class="muted"><strong>'+escape(company?.name)+'</strong>'+(date?' � '+(j.movedAt?'Verplaatst op ':j.registeredAt?'Geregistreerd op ':j.offerCreated?'Offerte van ':'Aangevraagd op ')+'<time datetime="'+new Date(date).toISOString()+'">'+formatDate.format(date)+'</time>':'')+'</p>'+(j.customer?'<p>Klant � '+escape(j.customer)+'</p>':'');
+      const pdf=j.version?'<a class="button secondary small" href="/api/steel/pdf?job='+encodeURIComponent(j.id)+'&amp;version='+j.version+'">Offerte-pdf � versie '+j.version+'</a>':'';
       let controls='';
       if(calc&&!j.won)controls='<form>'+f+btn('createCalc','Open dossier in Calculator')+btn('list','Kies een berekening')+(this.calcJob===j.id?'<label>Berekening<select name="calc">'+(this.calcs||[]).map(x=>option(x.id,x.name,j.calc)).join('')+'</select></label>'+btn('snapshot','Offerte en uren vastleggen'):'')+ '</form>';
-      if(!calc&&!j.won&&j.version&&j.sentVersion!==j.version&&allowed.includes('verzenden'))controls+='<form>'+f+field('Inschrijvers (e-mailadressen, gescheiden door komma’s)','to')+btn('send','Offerte verzenden')+'</form>';
+      if(!calc&&!j.won&&j.version&&j.sentVersion!==j.version&&allowed.includes('verzenden'))controls+='<form>'+f+field('Inschrijvers (e-mailadressen, gescheiden door komma's)','to')+btn('send','Offerte verzenden')+'</form>';
       if(!calc&&j.sentCalc){
         if(!j.won&&allowed.includes('aanvragen'))controls+='<form>'+f+field('Opvolgnotitie','note','','text','required maxlength="2000"')+btn('followNote','Notitie opslaan')+'</form><details><summary>Inschrijver toevoegen</summary><form>'+f+field('E-mailadres','to','','email')+btn('followRecipient','Toevoegen voor opvolging')+'</form></details>';
-        controls+=(j.events||[]).filter(e=>!e.email).map(e=>'<p>'+formatDate.format(e.at)+' · '+escape(e.actor)+' · '+escape(e.event)+'</p>').join('');
+        controls+=(j.events||[]).filter(e=>!e.email).map(e=>'<p>'+formatDate.format(e.at)+' � '+escape(e.actor)+' � '+escape(e.event)+'</p>').join('');
       }
-      if(!calc)controls+=(j.contacts||[]).map(ct=>'<details><summary>'+escape(ct.email)+' · '+(ct.closed?'Afgewezen':ct.email===j.winner?'Akkoord':'Opvolgen')+'</summary><div>'+(!j.won&&!ct.closed?'<form>'+f+hidden('to',ct.email)+(allowed.includes('aanvragen')?field('Belnotitie of e-mailreactie','note','','text','')+btn('note','Contact vastleggen')+btn('lost','Afgewezen'):'')+(allowed.includes('verzenden')&&(j.deliveries||[]).some(m=>m.email===ct.email&&m.v===j.version&&m.kind==='offerte'&&m.status==='aangeboden')?btn('remind','Herinnering sturen'):'')+(allowed.includes('gunnen')?btn('award','Akkoord vastleggen'):'')+'</form>':'')+(j.events||[]).filter(e=>e.email===ct.email).map(e=>'<p>'+escape(e.actor)+' · '+escape(e.event)+'</p>').join('')+'</div></details>').join('')+(j.deliveries||[]).map(m=>'<p>'+escape(m.email)+' · '+escape(m.kind)+' v'+m.v+' · '+escape(m.status)+' '+escape(m.error)+'</p>'+(['onzeker','fout'].includes(m.status)&&allowed.includes('verzenden')?'<form>'+f+hidden('delivery',m.id)+hidden('status',m.status)+btn('retry','Opnieuw proberen')+'</form>':'')).join('');
-      return '<article><h3>'+escape(j.name)+'</h3>'+context+'<p>'+(j.won?'Opdracht gegund':j.sentCalc?(j.closed?'Offerte afgewezen':'Offerte verzonden · opvolgen'):j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' · '+money(j.cents)+' excl. btw · '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
+      if(!calc)controls+=(j.contacts||[]).map(ct=>'<details><summary>'+escape(ct.email)+' � '+(ct.closed?'Afgewezen':ct.email===j.winner?'Akkoord':'Opvolgen')+'</summary><div>'+(!j.won&&!ct.closed?'<form>'+f+hidden('to',ct.email)+(allowed.includes('aanvragen')?field('Belnotitie of e-mailreactie','note','','text','')+btn('note','Contact vastleggen')+btn('lost','Afgewezen'):'')+(allowed.includes('verzenden')&&(j.deliveries||[]).some(m=>m.email===ct.email&&m.v===j.version&&m.kind==='offerte'&&m.status==='aangeboden')?btn('remind','Herinnering sturen'):'')+(allowed.includes('gunnen')?btn('award','Akkoord vastleggen'):'')+'</form>':'')+(j.events||[]).filter(e=>e.email===ct.email).map(e=>'<p>'+escape(e.actor)+' � '+escape(e.event)+'</p>').join('')+'</div></details>').join('')+(j.deliveries||[]).map(m=>'<p>'+escape(m.email)+' � '+escape(m.kind)+' v'+m.v+' � '+escape(m.status)+' '+escape(m.error)+'</p>'+(['onzeker','fout'].includes(m.status)&&allowed.includes('verzenden')?'<form>'+f+hidden('delivery',m.id)+hidden('status',m.status)+btn('retry','Opnieuw proberen')+'</form>':'')).join('');
+      return '<article><h3>'+escape(j.name)+'</h3>'+context+'<p>'+(j.won?'Opdracht gegund':j.sentCalc?(j.closed?'Offerte afgewezen':'Offerte verzonden � opvolgen'):j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' � '+money(j.cents)+' excl. btw � '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
     }).join('')||'<p class="muted">Er zijn nog geen offertedossiers.</p>';
   }
   project(j){
     const f=hidden('job',j.id),co=this.co;
     const workers=this.data.workers.filter(w=>w.company===co.id);
-    return '<article><h3>'+escape(j.name)+'</h3><p>Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur'+(j.acceptedCents!=null?' · Opdrachtbedrag '+money(j.acceptedCents)+' excl. btw':'')+' · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+btn('plan','Publiceer in Uren')+'</form></details>':'')+'</article>';
+    return '<article><h3>'+escape(j.name)+'</h3><p>Opdrachtgever '+escape(j.winner)+' � '+hours(j.used)+' van '+hours(j.minutes)+' uur'+(j.acceptedCents!=null?' � Opdrachtbedrag '+money(j.acceptedCents)+' excl. btw':'')+' � '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+'<button class="offers-primary" name="action" value="plan">Publiceer in Uren</button>'+'</form></details>':'')+'</article>';
   }
   settings(co){
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
     const cs=this.data.companies;
-    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<label>Redenen offerte niet gekregen (één per regel)<textarea name="lossReasons" rows="4">'+escape(g.lossReasons.join('\n'))+'</textarea></label><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
-    (person?'<details><summary>Werkrollen en extra calculatiebedrijven</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><fieldset><legend>Ook calculeren voor</legend>'+checks('companies',cs.filter(c=>c.id!==person.company).map(c=>[c.id,c.name]),person.companies||[])+'</fieldset>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
+    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<label>Redenen offerte niet gekregen (��n per regel)<textarea name="lossReasons" rows="4">'+escape(g.lossReasons.join('\n'))+'</textarea></label><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
+    (person?'<details><summary>Werkrollen en extra calculatiebedrijven</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' � '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><fieldset><legend>Ook calculeren voor</legend>'+checks('companies',cs.filter(c=>c.id!==person.company).map(c=>[c.id,c.name]),person.companies||[])+'</fieldset>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
   }
   async submit(form,button){
     if(this.busy||!button)return;
@@ -278,13 +306,13 @@ class EmbeddedCalculator extends HTMLElement {
   disconnectedCallback(){window.removeEventListener('message',this.onFrameMessage);}
   connectedCallback(){
     window.addEventListener('message',this.onFrameMessage);
-    this.innerHTML='<p role="status">Calculator wordt geopend…</p><button type="button" class="button secondary" hidden>Opnieuw openen</button>';
+    this.innerHTML='<p role="status">Calculator wordt geopend.</p><button type="button" class="button secondary" hidden>Opnieuw openen</button>';
     this.querySelector('button').onclick=()=>this.start();
     this.start();
   }
   async start(){
     const message=this.querySelector('p'),retry=this.querySelector('button');
-    retry.hidden=true;message.hidden=false;message.textContent='Calculator wordt geopend…';
+    retry.hidden=true;message.hidden=false;message.textContent='Calculator wordt geopend.';
     try{
       const session=await (await fetch('/api/session',{cache:'no-store'})).json();
       if(session.user?.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan bij MSGroup System.');
