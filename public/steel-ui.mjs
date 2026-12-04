@@ -76,6 +76,13 @@ class SteelWorkspace extends HTMLElement{
     }
     if(view==='projects')html='<h1>Projecten</h1>'+choose+(jobs.filter(j=>j.won).map(j=>this.project(j)).join('')||'<p class="muted">Er zijn nog geen gegunde staalprojecten.</p>');
     if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
+    if(view==='offer-settings'&&d.firstFollowup){
+      const days=d.firstFollowup;
+      html='<section class="card"><h1>Offertes</h1><h2>Eerste opvolging</h2><p>Stel per type in hoeveel kalenderdagen na verzending de eerste contactdatum valt. Laat een veld leeg om voor dat type geen datum te plannen.</p><form><div class="grid">'+
+        field('Aanbesteding (dagen)','aanbesteding',days.aanbesteding??'','number','min="0" max="3650" step="1"')+
+        field('Opdracht (dagen)','opdracht',days.opdracht??'','number','min="0" max="3650" step="1"')+
+        '</div>'+btn('firstFollowup','Opslaan')+'</form></section>';
+    }
     if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
     if(view==='dashboard'){
       const scope=this.getAttribute('scope')||'',list=companies.filter(c=>Object.hasOwn(c,'threshold')&&(!scope||c.id===scope));

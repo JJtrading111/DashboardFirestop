@@ -1,5 +1,5 @@
 export const columns = [
-  ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Bedrijf'],
+  ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Klant'], ['ownCompany', 'Eigen bedrijf'],
   ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
   ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
 ];
@@ -73,7 +73,7 @@ export function offerSummary(rows, view, today = offerToday()) {
     (view.type === 'all' || row.type === view.type) &&
     (!view.priority || row.priority === view.priority) &&
     (!view.requestType || row.requestType === view.requestType) &&
-    (!query || [row.number, row.name, row.company].some(value => normalized(value).includes(query))));
+    (!query || [row.number, row.name, row.company, row.ownCompany].some(value => normalized(value).includes(query))));
   const sortValue = row => view.sort === 'priority' ? priorities[row.priority] : row[view.sort];
   filtered.sort((a, b) => compare(sortValue(a), sortValue(b), view.direction) ||
     compare(a.contactDate, b.contactDate) || b.created - a.created || order.compare(a.id, b.id));
@@ -122,6 +122,7 @@ function tableRow(row, today) {
     <td class="offer-number"><span class="offer-kind offer-kind-${escape(row.type)}">${escape(row.type)}</span>${offerLink(row)}</td>
     <td><span class="offers-truncate" title="${escape(row.name)}">${escape(row.name)}</span></td>
     <td><span class="offers-truncate" title="${escape(row.company)}">${row.company ? escape(row.company) : glyph}</span></td>
+    <td><span class="offers-truncate" title="${escape(row.ownCompany)}">${row.ownCompany ? escape(row.ownCompany) : glyph}</span></td>
     <td>${contact(row.contactDate, today)}</td>
     <td class="offer-amount">${row.amount == null ? glyph : money(row.amount)}</td>
     <td>${executionWeek(row.executionWeek)}</td>
@@ -172,7 +173,7 @@ export function renderOfferResults(root, rows, view, today = offerToday()) {
     return `<th scope="col"${active ? ` aria-sort="${view.direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><button type="button" data-offer-sort="${key}" aria-label="${label}">${shortLabel}${active ? ` <span aria-hidden="true">${view.direction === 'asc' ? '↑' : '↓'}</span>` : ''}</button></th>`;
   }).join('') + '</tr>';
   root.querySelector('.offers-scroll tbody').innerHTML = filtered.length ? filtered.map(row => tableRow(row, today)).join('') :
-    '<tr><td class="offers-empty" colspan="8">Geen offertes gevonden met deze filters.</td></tr>';
+    '<tr><td class="offers-empty" colspan="9">Geen offertes gevonden met deze filters.</td></tr>';
   const column = columns.find(([key]) => key === view.sort)?.[1];
   root.querySelector('.offers-footer').innerHTML = `<span>${countLabel(filtered.length)} · gesorteerd op ${normalized(column)} (${view.direction === 'asc' ? 'oplopend' : 'aflopend'})</span><span>Totaal <strong>${money(total)}</strong></span>`;
 }

@@ -57,6 +57,7 @@
 .offers-scroll { overflow: auto; }
 .offers-scroll:focus-visible { outline-offset: -2px; }
 .offers-scroll table { width: 100%; min-width: 1224px; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.offer-col-ownCompany { width: 150px; }
 .offer-col-number { width: 140px; }
 .offer-col-contactDate { width: 136px; }
 .offer-col-amount { width: 112px; }

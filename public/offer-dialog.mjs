@@ -66,25 +66,36 @@ export function showOfferDetail(host,dialog,job,canEdit){
     q('[data-people]').focus();
   }
   renderPerson();
-  async function loadPeople(id,autofill){
+  const normalizedName=value=>String(value||'').normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('nl-NL');
+  async function loadPeople(id,autofill,imported=false){
     const token=++request;people=[];
     if(!id)return;
     try{const data=await host.api('customers/'+encodeURIComponent(id));
       if(token!==request||!form.isConnected)return;
       people=data.contacts;
       if(editing){const select=q('[data-people]');select.innerHTML=option('','Kies een contactpersoon')+people.map(p=>option(p.id,personName(p.values))).join('')+option('new','Nieuwe contactpersoon');}
-      else if(autofill&&people.length&&!Object.values(contact).some(Boolean)){const v=people[0].values;contact={contactName:personName(v),email:v.email||'',phone:v.phone||''};renderPerson();}
+      else if(autofill&&!Object.values(contact).some(Boolean)){
+        const matches=imported&&job.sourceContactName?people.filter(p=>normalizedName(personName(p.values))===normalizedName(job.sourceContactName)):[];
+        const selected=(imported&&people.find(p=>p.id===job.sourceContactRef))||(matches.length===1?matches[0]:null)||
+          (people.length===1&&!(imported&&(job.sourceContactRef||job.sourceContactName))?people[0]:null);
+        if(selected){const v=selected.values;contact={contactName:personName(v),email:v.email||'',phone:v.phone||''};renderPerson();}
+        else if(people.length>1&&canEdit)host.msg('Kies via Wijzigen de contactpersoon voor deze offerte.');
+      }
     }catch{if(token===request&&form.isConnected)host.msg('Contactpersonen konden niet worden geladen.');}
   }
   async function directory(){
     try{const data=await host.api('customers');if(!form.isConnected)return;
       const customers=data.customers.slice().sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
       q('[data-directory]').innerHTML='<label>Klant uit klantenbestand<select name="customerId" aria-label="Klant uit klantenbestand">'+option('','Handmatig invullen')+customers.map(c=>option(c.id,c.values.name)).join('')+'</select></label>';
-      const select=el.customerId;select.disabled=!canEdit;select.value=job.customerRef||'';
+      const select=el.customerId;select.disabled=!canEdit;
+      const matches=job.sentCalc?customers.filter(c=>normalizedName(c.values.name)===normalizedName(job.customer)):[];
+      const source=customers.find(c=>c.id===job.sourceCustomerRef);
+      select.value=job.customerRef||source?.id||(matches.length===1?matches[0].id:'');
+      if(select.value){el.customer.value=customers.find(c=>c.id===select.value)?.values.name||el.customer.value;title();}
       if(job.customerRef&&!select.value){select.add(new Option(job.customer||'Huidige klant',job.customerRef,true,true));}
       el.customer.readOnly=!canEdit||!!select.value;
       select.onchange=()=>{el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
-      await loadPeople(select.value,job.contactName==null);
+      await loadPeople(select.value,true,!!job.sentCalc&&(!job.customerRef||!job.sourceCustomerRef||job.customerRef===job.sourceCustomerRef));
     }catch{/* The existing customer remains linked when directory access is unavailable. */}
   }
   const loss=q('.offer-loss'),reason=q('[data-reason]'),detail=q('[data-explanation]'),report=q('[data-report]');
