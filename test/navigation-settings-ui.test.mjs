@@ -219,6 +219,11 @@ test('menu order and per-user section visibility work through the real browser a
   const lostRow=archive.locator('tbody tr').filter({hasText:'Test Havenkwartier'});
   await lostRow.getByText('Andere reden',{exact:true}).waitFor();
   await lostRow.getByText('Uitgesteld tot volgend jaar',{exact:true}).waitFor();
+  assert.equal(await archive.locator('[name=offerRequestFilter]').count(),0);
+  await archive.getByRole('button',{name:'Afgeronde projecten',exact:true}).click();
+  await archive.getByText('Er zijn nog geen afgeronde projecten.',{exact:true}).waitFor();
+  await archive.getByRole('button',{name:'Offertes niet gekregen',exact:true}).click();
+  await lostRow.waitFor();
   await f.navigate('offers');
   await panel.getByRole('searchbox').fill('onbekende zoekterm');
   await panel.getByText('Geen offertes gevonden met deze filters.',{exact:true}).waitFor();

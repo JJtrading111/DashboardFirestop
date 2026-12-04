@@ -1,5 +1,5 @@
 import {showOfferDetail} from './offer-dialog.mjs';
-import {initialOfferView,nextOfferSort,offerRow,offersShell,renderOfferResults,offerLink} from './offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults,offerLink} from './offers-overview.mjs';
 
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
@@ -85,6 +85,10 @@ class SteelWorkspace extends HTMLElement{
       const visible=d.jobs.filter(j=>(j.lead||!j.sentCalc)&&companies.some(c=>c.id===j.company));
       html=visible.length?'<details><summary>Staalcalculaties uit leads ('+visible.length+')</summary>'+this.jobCards(visible,true)+'</details>':'';
     }
+    if(view==='archive'&&this.archiveSection==='completed'){
+      this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>Archief</h1></header>'+archiveSections('completed')+'<div class="offers-table-frame"><p class="offers-empty">Er zijn nog geen afgeronde projecten.</p></div></section>';
+      return;
+    }
     if(this.isOfferPage){
       this.drawOffers(companies);
       return;
@@ -163,6 +167,13 @@ class SteelWorkspace extends HTMLElement{
     renderOfferResults(this.shadowRoot,this.offerRows,this.offerView);
   }
   offerClick(event){
+    const section=event.target.closest('[data-archive-section]');
+    if(section){
+      this.archiveSection=section.dataset.archiveSection;
+      this.draw();
+      this.shadowRoot.querySelector('[data-archive-section="'+this.archiveSection+'"]').focus();
+      return;
+    }
     const control=event.target.closest('[data-offer-tab],[data-offer-sort],[data-offer-open],[data-offer-new],[data-offer-close]');
     if(!control)return;
     if(control.hasAttribute('data-offer-new')){this.openOffer('new');return;}

@@ -144,6 +144,12 @@ const countLabel = n => n + (n === 1 ? ' offerte' : ' offertes');
 const stat = (label, value, meta, late = false) => `<div class="offers-stat"><span>${label}</span><strong>${value}</strong><small class="${late ? 'offer-contact-overdue' : ''}">${meta}</small></div>`;
 const option = (value, label, selected) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
 
+export function archiveSections(selected) {
+  return '<nav class="offers-tabs" aria-label="Archiefsecties">' +
+    [['lost','Offertes niet gekregen'],['completed','Afgeronde projecten']].map(([key,label]) =>
+      `<button type="button" data-archive-section="${key}" aria-pressed="${selected === key}">${label}</button>`).join('') + '</nav>';
+}
+
 export function offersShell(view, canCreate, rows = [], companies = []) {
   const reasons = new Map();
   if (view.archive) for (const row of rows) reasons.set(row.lossReason, (reasons.get(row.lossReason) || 0) + 1);
@@ -153,6 +159,7 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
     <header class="offers-header"><div><h1 id="offers-title">${view.archive ? 'Archief' : 'Offertes'}</h1><p>${view.archive ? 'Niet gekregen offertes en de reden van verlies.' : 'Bekijk lopende ST- en DV-offertes en het eerstvolgende contactmoment.'}</p></div>
       ${canCreate ? '<button type="button" class="offers-primary" data-offer-new><span aria-hidden="true">+</span> Nieuwe offerte</button>' : ''}
     </header>
+    ${view.archive ? archiveSections('lost') : ''}
     <div class="offers-stats" aria-label="Samenvatting"></div>
     <div class="offers-toolbar">
       <div class="offers-tabs" role="group" aria-label="Offertesoort"></div>
@@ -162,7 +169,7 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
         ${view.archive ? reasonFilter : `<label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
         ${view.archive ? `<label>Van<input type="date" name="archiveFrom" value="${escape(view.from)}"></label>
         <label>Tot<input type="date" name="archiveTo" value="${escape(view.to)}"></label>` : ''}
-        <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>
+        ${view.archive ? '' : `<label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>`}
         <label class="offers-density"><span>Rijhoogte</span><select name="offerDensity">${option('comfortable', 'Ruim', view.density)}${option('compact', 'Compact', view.density)}</select></label>
       </div>
     </div>
@@ -182,7 +189,7 @@ export function renderOfferResults(root, rows, view, today = offerToday()) {
     stat('Niet gekregen offertes', filtered.length, 'Binnen de gekozen filters') + stat('Offertebedrag', money(total), 'Binnen de gekozen filters') : stat('Totaal offertebedrag', money(total), countLabel(filtered.length) + ' in dit overzicht') +
     stat('Contact binnen 7 dagen', due, overdue ? 'waarvan ' + overdue + ' te laat' : 'Niets te laat', overdue > 0) +
     stat('Hoge prioriteit', high, money(highTotal) + ' aan offertebedrag');
-  root.querySelector('.offers-tabs').innerHTML = ['all','ST','DV'].map(type => `<button type="button" data-offer-tab="${type}" aria-pressed="${type === view.type}">${type === 'all' ? 'Alle' : type} <span>${counts[type]}</span></button>`).join('');
+  root.querySelector('.offers-toolbar .offers-tabs').innerHTML = ['all','ST','DV'].map(type => `<button type="button" data-offer-tab="${type}" aria-pressed="${type === view.type}">${type === 'all' ? 'Alle' : type} <span>${counts[type]}</span></button>`).join('');
   root.querySelector('.offers-table-frame').dataset.density = view.density;
   root.querySelector('.offers-scroll thead').innerHTML = '<tr>' + visibleColumns.map(([key,label]) => {
     const active = key === view.sort;
