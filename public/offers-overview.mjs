@@ -5,7 +5,7 @@ export const columns = [
 ];
 const archiveColumns = [columns[0], columns[1], columns[2], columns[3], ['lossReason', 'Verliesreden'], columns[5], ['lossDetail', 'Toelichting']];
 export const initialOfferView = () => ({
-  type: 'all', query: '', priority: '', requestType: '', density: 'comfortable',
+  companyId: '', type: 'all', query: '', priority: '', requestType: '', density: 'comfortable',
   sort: 'contactDate', direction: 'asc',
 });
 
@@ -54,6 +54,7 @@ export function offerRow(job) {
     ...job,
     type: job.offerType,
     number: job.offerNumber || (job.offerSequence ? job.offerType + '-' + year + '-' + String(job.offerSequence).padStart(4, '0') : null),
+    companyId: job.company,
     company: job.customer || null,
     amount: job.issuedCents ?? job.cents ?? job.manualAmountCents ?? null,
     priority: job.offerPriority,
@@ -67,10 +68,11 @@ function compare(a, b, direction = 'asc') {
 }
 
 export function offerSummary(rows, view, today = offerToday()) {
-  const counts = {all: rows.length, ST: 0, DV: 0};
-  for (const row of rows) if (row.type === 'ST' || row.type === 'DV') counts[row.type]++;
+  const scoped = view.companyId ? rows.filter(row => row.companyId === view.companyId) : rows;
+  const counts = {all: scoped.length, ST: 0, DV: 0};
+  for (const row of scoped) if (row.type === 'ST' || row.type === 'DV') counts[row.type]++;
   const query = normalized(view.query).trim();
-  const filtered = rows.filter(row =>
+  const filtered = scoped.filter(row =>
     (view.type === 'all' || row.type === view.type) &&
     (!view.reason || row.lossReason === view.reason) &&
     (!view.priority || row.priority === view.priority) &&
@@ -137,7 +139,7 @@ const countLabel = n => n + (n === 1 ? ' offerte' : ' offertes');
 const stat = (label, value, meta, late = false) => `<div class="offers-stat"><span>${label}</span><strong>${value}</strong><small class="${late ? 'offer-contact-overdue' : ''}">${meta}</small></div>`;
 const option = (value, label, selected) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`;
 
-export function offersShell(view, canCreate, rows = []) {
+export function offersShell(view, canCreate, rows = [], companies = []) {
   const reasons = new Map();
   if (view.archive) for (const row of rows) reasons.set(row.lossReason, (reasons.get(row.lossReason) || 0) + 1);
   const reasonFilter = `<label>Verliesreden<select name="offerReasonFilter"><option value="">Alle redenen</option>${[...reasons].sort(([a],[b]) => order.compare(a,b)).map(([reason,count]) => `<option value="${escape(reason)}"${view.reason === reason ? ' selected' : ''}>${escape(reason)} (${count})</option>`).join('')}</select></label>`;
@@ -150,6 +152,7 @@ export function offersShell(view, canCreate, rows = []) {
     <div class="offers-toolbar">
       <div class="offers-tabs" role="group" aria-label="Offertesoort"></div>
       <div class="offers-filters">
+        <label>Bedrijf<select name="offerCompanyFilter" aria-label="Bedrijf"><option value="">Alle bedrijven</option>${[...companies].sort((a,b)=>order.compare(a.name,b.name)).map(c=>option(escape(c.id),escape(c.name),escape(view.companyId))).join('')}</select></label>
         <label class="offers-search">${search}<input type="search" name="offerQuery" aria-label="Zoek nummer, project of bedrijf" placeholder="Zoek nummer, project of bedrijf" value="${escape(view.query)}"></label>
         ${view.archive ? reasonFilter : `<label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
         <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>

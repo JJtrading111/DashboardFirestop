@@ -24,6 +24,16 @@ test('offertesoorttellers blijven gelijk, terwijl selectie en samenvatting alle 
   assert.equal(selection.overdue,0);
 });
 
+test('bedrijfsfilter beperkt de offertes, soorttellers en bedragen tot het gekozen eigen bedrijf',()=>{
+  const data=rows.map((row,i)=>({...row,companyId:i<2?'noord':'zuid'}));
+  const view={...initialOfferView(),companyId:'noord',type:'DV'};
+  const result=offerSummary(data,view,today);
+  assert.deepEqual(result.filtered.map(r=>r.id),['2']);
+  assert.deepEqual(result.counts,{all:2,ST:1,DV:1});
+  assert.equal(result.total,1285000);
+  assert.equal(offerSummary(data,{...view,companyId:'leeg'},today).filtered.length,0);
+});
+
 test('sortering gebruikt jaar en week, prioriteitsrang, contactdatum bij gelijke waarden en lege waarden onderaan',()=>{
   const initial=initialOfferView();
   const sorted=(key,direction)=>offerSummary(rows,{...initial,sort:key,direction},today).filtered.map(row=>row.id);
