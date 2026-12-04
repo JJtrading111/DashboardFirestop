@@ -214,7 +214,9 @@ test('menu order and per-user section visibility work through the real browser a
   await dialog.getByRole('button',{name:'Klant opslaan'}).click();
   await dialog.getByRole('heading',{name:'Proefklant Noord'}).waitFor();
   await dialog.getByRole('button',{name:'Contactpersoon toevoegen'}).click();
-  await dialog.getByLabel(/Aanhef/).selectOption('neutraal');
+  const salutation=dialog.getByLabel(/Aanhef/);
+  assert.deepEqual(await salutation.locator('option').allTextContents(),['Kies een optie','Dhr.','Mevr.']);
+  await salutation.selectOption('dhr');
   await dialog.getByLabel(/Voornaam/).fill('Sam');
   await dialog.getByLabel(/Achternaam/).fill('Proef');
   await dialog.locator('[data-contact-form]').getByLabel(/E-mailadres/).fill('sam@example.test');

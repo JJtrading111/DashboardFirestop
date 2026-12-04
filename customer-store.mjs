@@ -4,7 +4,7 @@ const scopes = new Set(['customer', 'contact']);
 const fieldTypes = new Set(['text', 'textarea', 'email', 'tel', 'number', 'date', 'select']);
 const selectOptions = {
   role: [['calculator', 'Calculator'], ['projectleider', 'Projectleider'], ['werkvoorbereider', 'Werkvoorbereider'], ['onbekend', 'Onbekend']],
-  salutation: [['dhr', 'Dhr.'], ['mevr', 'Mevr.'], ['neutraal', 'Neutraal']],
+  salutation: [['dhr', 'Dhr.'], ['mevr', 'Mevr.']],
 };
 const defaults = {
   customer: [
@@ -63,6 +63,17 @@ export function createCustomerStore({db, transaction, fail, text}) {
     }
     for (const [key, options] of Object.entries(selectOptions)) {
       run("UPDATE crm_fields SET options_json=? WHERE scope='contact' AND key=? AND options_json IS NULL",JSON.stringify(options),key);
+    }
+    const storedSalutation = one("SELECT options_json FROM crm_fields WHERE scope='contact' AND key='salutation'");
+    const salutations = new Map(JSON.parse(storedSalutation.options_json).map(option=>[option[0],option]));
+    const neutral = salutations.get('neutraal'), migration = 'crm-hide-default-neutral-salutation';
+    if (neutral?.[1].toLocaleLowerCase('nl-NL') === 'neutraal' && !one('SELECT id FROM app_migrations WHERE id=?',migration)) {
+      salutations.set('neutraal',[neutral[0],neutral[1],true]);
+      if (![...salutations.values()].some(option=>!option[2])) {
+        for (const [key,label] of selectOptions.salutation) salutations.set(key,[key,salutations.get(key)?.[1] ?? label]);
+      }
+      run("UPDATE crm_fields SET options_json=? WHERE scope='contact' AND key='salutation'",JSON.stringify([...salutations.values()]));
+      run('INSERT INTO app_migrations(id,applied_at,result_json) VALUES(?,?,?)',migration,new Date().toISOString(),'{"hidden":"neutraal"}');
     }
   });
 

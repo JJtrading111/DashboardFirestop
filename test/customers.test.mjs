@@ -132,3 +132,26 @@ test('bestaande klanten komen in de gedeelde lijst en de keuzelijst bewaart gebr
     assert.equal(custom.customer.find(field=>field.label==='Klantsegment').options[0][1],'Zakelijk');
   }finally{db.close();}
 });
+
+test('bestaande neutrale aanhef blijft bewaard en kan bij een nieuw contact niet worden gekozen',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('CREATE TABLE app_migrations(id TEXT PRIMARY KEY, applied_at TEXT NOT NULL, result_json TEXT NOT NULL)');
+    const transaction=fn=>{db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
+    const text=raw=>raw.trim(),fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const make=()=>createCustomerStore({db,transaction,text,fail});
+    const initial=make();
+    const customer=initial.saveCustomer({values:sample}).customer;
+    const oldChoices=[['dhr','Dhr.'],['mevr','Mevr.'],['neutraal','Neutraal'],['doctor','Dr.']];
+    db.prepare("UPDATE crm_fields SET options_json=? WHERE scope='contact' AND key='salutation'").run(JSON.stringify(oldChoices));
+    const values={role:'calculator',salutation:'neutraal',firstName:'Sam',lastName:'Proef',email:'sam@example.test'};
+    const contact=initial.saveContact(customer.id,{values}).contacts[0];
+    const migrated=make(), field=migrated.schema(false).contact.find(item=>item.key==='salutation');
+    assert.deepEqual(field.options.filter(([, ,hidden])=>!hidden).map(([,label])=>label),['Dhr.','Mevr.','Dr.']);
+    assert.equal(migrated.details(customer.id).contacts[0].values.salutation,'neutraal');
+    assert.throws(()=>migrated.saveContact(customer.id,{values}),{status:400});
+    assert.equal(migrated.saveContact(customer.id,{id:contact.id,version:contact.version,values:{salutation:'neutraal'}}).contacts[0].id,contact.id);
+    make();
+    assert.equal(db.prepare('SELECT count(*) AS count FROM app_migrations').get().count,1);
+  }finally{db.close();}
+});
