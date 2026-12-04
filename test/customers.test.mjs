@@ -22,6 +22,21 @@ function client(app) {
 }
 const sample={name:'Klant Noord',streetAndNumber:'Dorpsstraat 8',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test'};
 
+test('telefoonnummers worden bij opslaan genormaliseerd en zo teruggelezen',async t=>{
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:email,adminPassword:password,seedDemoData:false});
+  t.after(()=>app.close());
+  const request=client(app);
+  await request('/api/auth/login',{body:{email,password}});
+  const {customer}=await request('/api/customers',{body:{values:{...sample,phone:'0318 – 51 01 07'}}});
+  const path='/api/customers/'+customer.id;
+  const values={role:'calculator',salutation:'dhr',firstName:'Jan',lastName:'Proef',email:'jan@example.test',phone:'0031 (0)6‑12 34 56 78'};
+  await request(path+'/contacts',{body:{values}});
+  const saved=await request(path);
+  assert.equal(saved.customer.values.phone,'0318510107');
+  assert.equal(saved.contacts[0].values.phone,'+31612345678');
+  await request(path+'/contacts',{body:{values:{...values,phone:'06-12O45678'}},status:400});
+});
+
 test('werkbedrijven delen klanten, contactpersonen en Calculator-keuzes met behoud van menutoegang en historische offertes',async t=>{
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:email,adminPassword:password,seedDemoData:false});
   t.after(()=>app.close());

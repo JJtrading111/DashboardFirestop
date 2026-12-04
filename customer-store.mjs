@@ -183,9 +183,15 @@ export function createCustomerStore({db, transaction, fail, text}) {
         if (!/^\d{8}$/.test(number)) fail(400, `Vul acht cijfers in bij ${field.label}.`);
         return number;
       }
-      case 'tel':
-        if (!/[0-9]/.test(value) || !/^[+\d\s()./#-]{1,60}$/.test(value)) fail(400, `Vul een geldig telefoonnummer in bij ${field.label}.`);
-        return value;
+      case 'tel': {
+        const compact = value.normalize('NFKC').replace(/[\s.\p{Dash_Punctuation}\u2212]/gu, '')
+          .replace(/^00/, '+').replace(/^\+31\(0\)/, '+31');
+        const number = compact.replace(/\((\d+)\)/g, '$1');
+        if (!/^(?:\+[1-9]\d{3,14}|\d{3,15})(?:#\d+)?$/.test(number)) {
+          fail(400, `Vul één telefoonnummer in bij ${field.label}, eventueel met landcode.`);
+        }
+        return number;
+      }
       case 'number':
         if (!/^-?\d+(?:[.,]\d+)?$/.test(value) || !Number.isFinite(Number(value.replace(',', '.')))) fail(400, `Vul een getal in bij ${field.label}.`);
         return value.replace(',', '.');
