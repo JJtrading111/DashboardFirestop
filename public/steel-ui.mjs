@@ -159,15 +159,16 @@ class SteelWorkspace extends HTMLElement{
       (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
       '<p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
     if(!parentDialog)this.acceptanceOpened=true;
-    let accepted=false;
+    let outcome='';
     const finish=dialog.querySelector('[data-finish]');
     finish.onclick=()=>{dialog.close();if(!parentDialog)window.close();};
-    if(parentDialog)dialog.addEventListener('close',()=>{
-      dialog.remove();
-      if(accepted){
+    dialog.addEventListener('close',()=>{
+      if(parentDialog)dialog.remove();
+      if(outcome){
         this.offerDialogId=null;
-        parentDialog.close();
+        parentDialog?.close();
         this.editing=false;
+        this.msg(outcome);
         void this.load();
       }
     },{once:true});
@@ -179,8 +180,18 @@ class SteelWorkspace extends HTMLElement{
       const status=dialog.querySelector('[data-status]');
       try{
         const result=await this.api('steel/action',{action:'acceptSentOffer',company:job.company,job:job.id,calc,version:job.sentVersion,cents:Math.round(form.elements.price.valueAsNumber*100)});
-        accepted=true;form.remove();status.textContent='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
-      }catch(error){status.textContent=error.message;button.disabled=false;}finally{finish.disabled=false;}
+        outcome='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
+        dialog.close();
+        if(!parentDialog)window.close();
+      }catch(error){
+        if(['Deze offerte staat niet meer in Verzonden.','Deze offerte is al afgehandeld.'].includes(error.message)){
+          outcome=error.message;
+          dialog.close();
+        }else{
+          status.textContent=error.message;
+          button.disabled=false;
+        }
+      }finally{finish.disabled=false;}
     };
     dialog.showModal();
   }
