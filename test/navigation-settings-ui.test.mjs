@@ -66,7 +66,9 @@ test('menu order and per-user section visibility work through the real browser a
  }
 
  await t.test('a chief selects a person and hides or shows menu groups before saving',async t=>{
-  const f=await fixture(t);await f.navigate('team');
+  const f=await fixture(t);await f.navigate('users');
+  assert.equal(await f.page.getByRole('columnheader',{name:'Kan zien'}).count(),1);
+  assert.equal(await f.page.getByRole('columnheader',{name:'Mag doen'}).count(),1);
   await f.page.locator('[data-action="edit-access"][data-id="'+f.seller.user.id+'"]').click();
   const form=f.page.locator('#navigation-access-form');
   assert.equal(await form.locator('[data-menu-user]').inputValue(),f.seller.user.id);
@@ -426,7 +428,7 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal((await f.requestAction('user.delete',payload,cid,f.manager)).status,403);
   assert.equal((await f.requestAction('user.delete',{userId:user.id})).status,400);
   assert.equal((await f.requestAction('user.delete',{userId:f.owner.user.id,confirmed:true})).status,403);
-  await f.navigate('team');
+  await f.navigate('users');
   const remove=f.page.getByRole('button',{name:'Verwijder gebruiker '+user.name,exact:true});
   await remove.click();
   await f.page.getByRole('button',{name:'Annuleren',exact:true}).click();

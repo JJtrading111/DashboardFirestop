@@ -314,6 +314,17 @@ export function createApp(options={}){
  function scoped(s,actor,cid){
   const view=scopedCompany(s,actor,cid);
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
+  if(hasRouteAccess(actor,'users')){
+    const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
+    for(const user of view.state.users){
+      if(user.status!=='actief'||(actor.id!==user.id&&!isNavigationAdmin(actor)))continue;
+      const account=s.users.find(candidate=>candidate.id===user.id);
+      if(!account)continue;
+      user.steelPermissions=view.state.companies.map(company=>({
+        company:company.name,tasks:tasks.filter(task=>steel.allowed(account,company.id,task))
+      })).filter(entry=>entry.tasks.length);
+    }
+  }
   return view;
  }
  function scopedCompany(s,actor,cid){

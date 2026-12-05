@@ -743,3 +743,10 @@ ms-calculator p,ms-calculator button{margin:1rem}
 @media(max-width:1250px){.page-footer-wrap{padding-inline:24px}}
 @media(max-width:700px){.page-footer-wrap{padding:0 14px 16px}.page-footer-wrap>.page-footer{padding-top:12px}}
 @media print{.workspace{display:block;min-height:0}.page-footer-wrap{display:none}}
+
+.user-permissions table{width:100%;min-width:820px;table-layout:auto}
+.user-permissions td{vertical-align:top;white-space:normal}
+.user-permissions td:first-child{overflow-wrap:anywhere}
+.user-permissions td:last-child .button{display:block;margin-bottom:4px}
+.user-permissions .permission-list{padding:0;margin:0;list-style:none;min-width:13rem;max-width:32rem;line-height:1.5}
+.user-permissions .permission-list li+li{margin-top:5px}
