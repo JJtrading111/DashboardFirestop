@@ -17,6 +17,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_profile_recovery(profile TEXT PRIMARY KEY,company TEXT);
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
+  CREATE TABLE IF NOT EXISTS steel_project_dates(job TEXT PRIMARY KEY,start_date TEXT NOT NULL,end_date TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_versions(job TEXT NOT NULL,v INTEGER NOT NULL,created INTEGER NOT NULL,actor TEXT NOT NULL,calc INTEGER NOT NULL,cents INTEGER NOT NULL,minutes INTEGER NOT NULL,pdf BLOB NOT NULL, PRIMARY KEY(job,v));
   CREATE TABLE IF NOT EXISTS steel_contacts(job TEXT NOT NULL,email TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',closed INTEGER NOT NULL DEFAULT 0,due INTEGER,PRIMARY KEY(job,email));
   CREATE TABLE IF NOT EXISTS steel_mail(id TEXT PRIMARY KEY,job TEXT NOT NULL,v INTEGER NOT NULL,email TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,actor TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',sender TEXT NOT NULL,subject TEXT NOT NULL,message TEXT NOT NULL, UNIQUE(job,v,email,kind));
@@ -197,12 +198,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const own=chief(u)||u.companyId===c.id;
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
-      for(const row of query(`SELECT j.*,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
+      for(const row of query(`SELECT j.*,pd.start_date AS projectStart,pd.end_date AS projectEnd,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
         x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,(SELECT cents FROM steel_versions WHERE job=j.id AND v=x.version) AS sentAmountCents,
         sc.customer_ref AS sourceCustomerRef,sc.contact_ref AS sourceContactRef,sc.contact_name AS sourceContactName,
         o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.customer_ref AS customerRef,o.contact_date AS contactDate,
         o.execution_week AS executionWeek,o.priority AS offerPriority,o.request_type AS requestType,o.manual_cents AS manualAmountCents
-        FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id
+        FROM steel_jobs j LEFT JOIN steel_project_dates pd ON pd.job=j.id LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id
         LEFT JOIN steel_sent_customer sc ON sc.calc=x.calc LEFT JOIN steel_offer_details o ON o.job=j.id WHERE j.company=? ORDER BY j.created DESC`,c.id)){
         if(!sales&&!canCalculate(u,c.id)&&(!row.won||!project&&!showAlert))continue;
         if(!own){if(row.lead)jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc});continue;}
@@ -211,11 +212,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(!over)run('DELETE FROM steel_alerts WHERE job=?',row.id);
         const handled=over?one('SELECT handled,note FROM steel_alerts WHERE job=?',row.id):null;
         if(!sales&&!canCalculate(u,c.id)){
-          if(row.won&&(project||showAlert&&over))jobs.push({...(project?{acceptedCents:row.acceptedCents,winner:row.winner}:{}),id:row.id,name:row.name,company:c.id,won:row.won,planned:row.planned,minutes:row.minutes,used,alert:showAlert&&over,handled:handled?.handled||null});
+          if(row.won&&(project||showAlert&&over))jobs.push({...(project?{acceptedCents:row.acceptedCents,winner:row.winner,offerType:row.offerType,executionWeek:row.executionWeek,projectStart:row.projectStart,projectEnd:row.projectEnd}:{}),id:row.id,name:row.name,company:c.id,won:row.won,planned:row.planned,minutes:row.minutes,used,alert:showAlert&&over,handled:handled?.handled||null});
           continue;
         }
         if(!sales){
-          jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc,cents:row.cents,minutes:row.minutes,won:row.won,...(project?{acceptedCents:row.acceptedCents,winner:row.winner}:{}),...(project||showAlert?{used,planned:row.planned,alert:showAlert&&over,handled:handled?.handled||null}:{})});
+          jobs.push({id:row.id,name:row.name,company:c.id,version:row.version,calc:row.calc,cents:row.cents,minutes:row.minutes,won:row.won,...(project?{acceptedCents:row.acceptedCents,winner:row.winner,offerType:row.offerType,executionWeek:row.executionWeek,projectStart:row.projectStart,projectEnd:row.projectEnd}:{}),...(project||showAlert?{used,planned:row.planned,alert:showAlert&&over,handled:handled?.handled||null}:{})});
           continue;
         }
         const contacts=query('SELECT * FROM steel_contacts WHERE job=? ORDER BY email',row.id);
@@ -485,6 +486,23 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND email=? AND kind='herinnering' AND status='wacht'",j.id,recipient);
       }
       event(j.id,u,p.action==='note'?text(p.note,2000):p.action==='award'?'Opdracht gegund':'Afgewezen',recipient);});return {ok:true};
+    }
+    if(p.action==='scheduleProject'){
+      need(u,cid,'plannen');
+      if(!j.won)fail(409,'Leg eerst een akkoord vast.');
+      for(const date of [p.startDate,p.endDate]){
+        if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
+          new Date(date).toISOString().slice(0,10)!==date)fail(400,'Vul twee geldige datums in.');
+      }
+      if(p.endDate<p.startDate)fail(400,'De verwachte einddatum moet op of na de startdatum liggen.');
+      transaction(()=>{
+        const changed=run(`INSERT INTO steel_project_dates(job,start_date,end_date) VALUES(?,?,?)
+          ON CONFLICT(job) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date
+          WHERE start_date<>excluded.start_date OR end_date<>excluded.end_date`,j.id,p.startDate,p.endDate);
+        run('UPDATE steel_jobs SET planned=coalesce(planned,?) WHERE id=?',ts(),j.id);
+        if(changed.changes)event(j.id,u,'Project ingepland van '+p.startDate+' t/m '+p.endDate);
+      });
+      return {ok:true};
     }
     if(p.action==='plan'){
       need(u,cid,'plannen');if(!j.won)fail(409,'Leg eerst een akkoord vast.');

@@ -54,6 +54,14 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const result=(await read()).jobs.filter(j=>j.sentCalc===7);
   assert.equal(result.length,1);assert.equal(result[0].acceptedCents,120010);
   assert.ok(result[0].won);assert.equal(result[0].sentAmountCents,123450);
+  const range={job:job.id,startDate:'2027-01-01',endDate:'2027-01-15'};
+  await u.act('c-noord','scheduleProject',{...range,endDate:'2026-12-31'},400);
+  await u.act('c-noord','scheduleProject',{...range,startDate:'2027-02-30'},400);
+  await u.act('c-noord','scheduleProject',range);
+  const scheduled=(await u.state()).jobs.find(j=>j.id===job.id);
+  assert.ok(scheduled.planned);
+  assert.equal(scheduled.projectStart,range.startDate);
+  assert.equal(scheduled.projectEnd,range.endDate);
   const upsells=(await read()).jobs.filter(j=>j.upsellProject===job.id);
   assert.equal(upsells.length,1);
   const [dv]=upsells;

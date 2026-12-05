@@ -17,21 +17,22 @@ const checks=(key,choices,enabled)=>choices.map(([id,n])=>'<label class="tick"><
 const stylesheet=`:host{display:block;color:#112d3c;font:14px/1.45 Inter,system-ui,sans-serif}:host([view=lead]){display:inline-block}article,section.card{padding:18px;border:1px solid #d5e0ed;background:white;border-radius:14px;margin:12px 0}article h3,h2,h3,h4,p{margin:0 0 8px}article p{color:#40566a}.grid,.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.grid>*{flex:1 1 155px}.grid label{margin:0}.tick{display:inline-flex!important;align-items:center;gap:5px;margin:3px 12px 3px 0!important}.tick input{width:auto}.muted{color:#475d6f}label{display:block;font-weight:600;margin:8px 0}input,select,textarea{display:block;padding:8px;width:100%;border:1px solid #b6c8dd;border-radius:6px;color:#183346;background:#fff}button{cursor:pointer}.actions button{margin:5px 0}summary{cursor:pointer;font-weight:650}fieldset{border:1px solid #d4dfeb;margin:8px 0;border-radius:8px}.alert{background:#fff1d2;padding:12px;border-radius:9px;color:#614800}#message:empty{display:none}#message{padding:8px 12px;background:#edf3ff;border-radius:6px;margin:8px 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px}.scroll{overflow:auto}form{margin:7px 0}.stats strong{font-size:20px;display:block}details>div{padding:9px 0}.button{white-space:normal}`;
 let draft=null;
 const projectStyles=`
-.projects-page .offers-header { flex-wrap: wrap; }
-.projects-page .offers-header h1 { margin: 0; }
-.projects-page article { background: white; border: 1px solid var(--offer-border); border-radius: 10px; padding: 18px 20px; margin: 0 0 12px; }
-.projects-page article h3 { font: 700 20px/1.25 "Space Grotesk", Inter, sans-serif; overflow-wrap: anywhere; }
-.projects-page article[hidden] { display: none; }
 .projects-page .offers-tabs { flex-wrap: wrap; }
 .projects-page .offers-filters :is(label,input,select) { max-width: 100%; }
 .projects-page .offers-filters input[type=search] { width: 264px; }
-.projects-page article p { color: var(--offer-muted); }
-.projects-page details { margin-top: 14px; border-top: 1px solid var(--offer-border); }
-.projects-page summary { color: var(--offer-accent); padding-top: 12px; }
-.projects-page form :is(input,select) { min-height: 44px; border: 1px solid #cdd4df; border-radius: 8px; }
-.projects-page form .offers-primary { margin-top: 12px; }
-.projects-page summary:focus-visible { outline: 2px solid var(--offer-accent); outline-offset: 3px; }
+.projects-page .offers-scroll table { min-width: 950px; table-layout: auto; }
+.projects-page .offers-scroll th { padding: 12px 10px; font-size: 12px; color: var(--offer-muted); }
+.projects-page .offers-scroll td:nth-child(7) { white-space: nowrap; }
+.projects-page .project-status { padding: 5px 9px; border: 1px solid var(--offer-border); border-radius: 6px; background: white; color: var(--offer-accent); }
 `;
+function projectWeek(job){
+  if(!job.projectStart)return job.executionWeek;
+  const day=new Date(job.projectStart+'T00:00:00Z');
+  day.setUTCDate(day.getUTCDate()+4-(day.getUTCDay()||7));
+  const year=day.getUTCFullYear();
+  const week=Math.ceil(((day-Date.UTC(year,0,1))/86400000+1)/7);
+  return year+'-W'+String(week).padStart(2,'0');
+}
 function cacheKey(el){return ['viewer','view','company','lead'].map(k=>el.getAttribute(k)||'').join(':');}
 class SteelWorkspace extends HTMLElement{
   constructor(){super();this.attachShadow({mode:'open'});}
@@ -47,6 +48,7 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerCompanyFilter:'companyId',offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density',offerReasonFilter:'reason',archiveFrom:'from',archiveTo:'to'}[e.target.name];
       if(this.isOfferPage&&filter){this.offerView[filter]=e.target.value;if(filter==='companyId')this.draw();else this.drawOfferResults();}
+      if(e.target.name==='startDate'&&projects)e.target.form.elements.endDate.min=e.target.value;
       if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
@@ -54,7 +56,7 @@ class SteelWorkspace extends HTMLElement{
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();const opener=e.target.closest('[data-plan-job]');if(opener)this.openProjectPlan(opener.dataset.planJob);if(e.target.closest('[data-close-project]'))this.shadowRoot.querySelector('.project-dialog').close();const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
     void this.load();
   }
   disconnectedCallback(){
@@ -321,7 +323,10 @@ class SteelWorkspace extends HTMLElement{
       '<label><input type="search" name="projectQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+escape(filters.query)+'"></label>'+
       '<label>Sorteren op<select name="projectSort" data-project-filter="sort">'+
       option('name','Projectnaam A–Z',filters.sort)+option('amount','Hoogste opdrachtbedrag',filters.sort)+'</select></label></div></div>'+
-      '<div data-project-list>'+this.projectRows.map(job=>this.project(job,byId.get(job.company))).join('')+'</div>'+
+      '<div class="offers-table-frame"><div class="offers-scroll" tabindex="0" role="region" aria-label="Projectenoverzicht"><table><thead><tr>'+
+      ['ST/DV','Bedrijf','Projectnaam','Opdrachtgever','Uren','Verwachte startweek','Bedrag','Status'].map(label=>'<th scope="col">'+label+'</th>').join('')+
+      '</tr></thead><tbody data-project-list>'+this.projectRows.map(job=>this.project(job,byId.get(job.company))).join('')+'</tbody></table></div></div>'+
+      '<dialog class="offers-dialog project-dialog" aria-labelledby="project-plan-title"></dialog>'+
       '<p data-project-empty class="muted" role="status"></p></section>';
     this.filterProjects();
   }
@@ -349,9 +354,24 @@ class SteelWorkspace extends HTMLElement{
     root.querySelector('[data-project-empty]').textContent=counts[filters.status]?'':'Geen projecten gevonden.';
   }
   project(j,co){
-    const f=hidden('job',j.id)+hidden('company',j.company);
-    const workers=this.data.workers.filter(w=>w.company===co.id);
-    return '<article data-job="'+escape(j.id)+'"><h3>'+escape(j.name)+'</h3><p>'+escape(co.name)+' · Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur'+(j.acceptedCents!=null?' · Opdrachtbedrag '+money(j.acceptedCents)+' excl. btw':'')+' · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+'<button class="offers-primary" name="action" value="plan">Publiceer in Uren</button>'+'</form></details>':'')+'</article>';
+    const week=projectWeek(j), kind=j.offerType, status=j.planned?'Ingepland':'Aan te maken';
+    const action=j.planned?'Planning wijzigen':'Project inplannen';
+    return '<tr data-job="'+escape(j.id)+'"><td>'+(kind?'<span class="offer-kind offer-kind-'+escape(kind)+'">'+escape(kind)+'</span>':'—')+
+      '</td><td>'+escape(co.name)+'</td><td><strong>'+escape(j.name)+'</strong></td><td>'+escape(j.winner||j.customer||'—')+
+      '</td><td>'+hours(j.used)+' van '+hours(j.minutes)+'</td><td>'+(week?'Week '+Number(week.slice(-2))+' · '+escape(week.slice(0,4)):'—')+
+      '</td><td>'+(j.acceptedCents!=null?money(j.acceptedCents):'—')+'</td><td>'+
+      (co.allowed.includes('plannen')?'<button type="button" class="project-status" data-plan-job="'+escape(j.id)+'" title="'+action+'" aria-label="'+action+' voor '+escape(j.name)+'">'+status+'</button>':status)+'</td></tr>';
+  }
+  openProjectPlan(id){
+    const job=this.projectRows.find(j=>String(j.id)===id);
+    if(!job)return;
+    const dialog=this.shadowRoot.querySelector('.project-dialog');
+    dialog.innerHTML='<header><h2 id="project-plan-title">'+(job.planned?'Planning wijzigen':'Project inplannen')+'</h2>'+
+      '<button type="button" class="offers-dismiss" data-close-project aria-label="Sluiten">×</button></header><p>'+escape(job.name)+'</p>'+
+      '<form>'+hidden('job',job.id)+hidden('company',job.company)+field('Startdatum','startDate',job.projectStart||'','date')+
+      field('Verwachte einddatum','endDate',job.projectEnd||'','date','required min="'+escape(job.projectStart||'')+'"')+
+      '<p data-offers-message role="alert"></p><button class="offers-primary" name="action" value="scheduleProject">Planning opslaan</button></form>';
+    dialog.showModal();
   }
   settings(co){
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
@@ -384,6 +404,7 @@ class SteelWorkspace extends HTMLElement{
         this.offerDialogId=result.id;
         Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
       }
+      if(action==='scheduleProject')form.closest('dialog')?.close();
       this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':'Opgeslagen.');
     }catch(e){this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
   }
