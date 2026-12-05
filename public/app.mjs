@@ -948,9 +948,22 @@ function usersPage(){
   for(const entry of u.steelPermissions||[])actions.push('<strong>'+esc(entry.company)+'</strong> · '+entry.tasks.map(task=>taskNames[task]).join(', '));
   return '<td>'+list(groups.length?groups:['Geen menuonderdelen'])+'</td><td>'+list(actions.length?actions:['Geen aanvullende rechten'])+'</td>';
  }
+ const admin=isNavigationAdmin(currentUser());
+ /** Voor welke bedrijven mag deze gebruiker calculeren? Alleen die bedrijven ziet hij in Offertes en in de Calculator. */
+ function calcCell(u){
+  if(!admin)return '';
+  if(u.role==='hoofdbeheerder')return '<td>Alle bedrijven</td>';
+  if(u.status!=='actief')return '<td>—</td>';
+  const chosen=new Set(u.calcCompanies||[]);
+  if(!state.companies.length)return '<td>Nog geen bedrijven</td>';
+  return '<td><form data-calc-companies="'+esc(u.id)+'" class="calc-company-form">'+
+   state.companies.map(c=>'<label class="check-row"><input type="checkbox" name="company" value="'+esc(c.id)+'" '+(chosen.has(c.id)?'checked':'')+'> '+esc(c.name)+'</label>').join('')+
+   '<button type="submit" class="button secondary small">Opslaan</button></form></td>';
+ }
  return heading('Gebruikers',users.length+(users.length===1?' gebruiker':' gebruikers'),'')+
- '<section class="panel user-permissions"><div class="table-wrap"><table><thead><tr><th>Gebruiker</th><th>Bedrijf en rol</th><th>Kan zien</th><th>Mag doen</th>'+(isChief()?'<th>Beheer</th>':'')+'</tr></thead><tbody>'+users.map(u=>
- '<tr><td><strong>'+esc(u.name)+'</strong>'+(u.id===ui.userId?' <span class="badge blue">Jij</span>':'')+'<div class="lead-meta">'+esc(u.email)+'</div><span class="badge '+(u.status==='actief'?'green':'amber')+'">'+esc(u.status==='actief'?'Actief':'Uitgenodigd')+'</span></td><td>'+esc(accountCompanyName(u))+'<div class="lead-meta">'+esc(u.role)+'</div></td>'+accessCells(u)+(isChief()?'<td>'+(canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser()))?btn('Aanpassen','edit-user','ghost small','data-id="'+esc(u.id)+'"'):'')+(isNavigationAdmin(currentUser())&&!isAccessOwner(u)?btn('Menutoegang','edit-access','ghost small','data-id="'+esc(u.id)+'"'):'')+(canDeleteUser(u)?btn('Verwijderen','delete-user','danger small','data-id="'+esc(u.id)+'" aria-label="Verwijder gebruiker '+esc(u.name)+'"'):'')+'</td>':'')+'</tr>').join('')+'</tbody></table></div></section>';
+ (admin?'<div class="info-box"><strong>Calculeren per bedrijf</strong><p>Vink per gebruiker aan voor welke bedrijven hij mag calculeren. Alleen die bedrijven ziet hij in Offertes en in de Calculator; offertes en calculaties van andere bedrijven blijven verborgen.</p></div>':'')+
+ '<section class="panel user-permissions"><div class="table-wrap"><table><thead><tr><th>Gebruiker</th><th>Bedrijf en rol</th><th>Kan zien</th><th>Mag doen</th>'+(admin?'<th>Calculeren voor</th>':'')+(isChief()?'<th>Beheer</th>':'')+'</tr></thead><tbody>'+users.map(u=>
+ '<tr><td><strong>'+esc(u.name)+'</strong>'+(u.id===ui.userId?' <span class="badge blue">Jij</span>':'')+'<div class="lead-meta">'+esc(u.email)+'</div><span class="badge '+(u.status==='actief'?'green':'amber')+'">'+esc(u.status==='actief'?'Actief':'Uitgenodigd')+'</span></td><td>'+esc(accountCompanyName(u))+'<div class="lead-meta">'+esc(u.role)+'</div></td>'+accessCells(u)+calcCell(u)+(isChief()?'<td>'+(canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser()))?btn('Aanpassen','edit-user','ghost small','data-id="'+esc(u.id)+'"'):'')+(isNavigationAdmin(currentUser())&&!isAccessOwner(u)?btn('Menutoegang','edit-access','ghost small','data-id="'+esc(u.id)+'"'):'')+(canDeleteUser(u)?btn('Verwijderen','delete-user','danger small','data-id="'+esc(u.id)+'" aria-label="Verwijder gebruiker '+esc(u.name)+'"'):'')+'</td>':'')+'</tr>').join('')+'</tbody></table></div></section>';
 }
 function teamPage(){
  const cs=isChief()?state.companies:state.companies.filter(c=>c.id===company().id),invs=state.invitations.filter(i=>isChief()||cs.some(c=>c.id===i.companyId));
@@ -958,6 +971,24 @@ function teamPage(){
  '<div class="company-grid">'+(cs.map(companyManagementCard).join('')||'<section class="panel empty-state"><h2>Nog geen bedrijven</h2><p>Voeg een bedrijf toe en kies daarna een eigen logo.</p>'+btn('Bedrijf toevoegen','new-company','primary')+'</section>')+'</div>'+
  '<section class="panel"><div class="panel-head"><div><h2>Uitnodigingslinks</h2><p>Deel de link zelf met de bedoelde ontvanger. Er wordt geen e-mail verzonden.</p></div><span class="badge blue">Eenmalig · 7 dagen geldig</span></div><div class="table-wrap"><table><thead><tr><th>E-mailadres</th><th>Bedrijf</th><th>Rol</th><th>Status en verloopdatum</th><th>Actie</th></tr></thead><tbody>'+invs.map(i=>'<tr><td><strong>'+esc(i.name)+'</strong><div>'+esc(i.email)+'</div></td><td>'+esc(accountCompanyName(i))+'</td><td>'+esc(i.role)+'</td><td><span class="badge '+(inviteStatus(i)==='Openstaand'?'blue':'neutral')+'">'+inviteStatus(i)+'</span><div class="lead-meta">'+fmt(i.expiresAt)+'</div></td><td>'+invitationActions(i)+'</td></tr>').join('')+(invs.length?'':'<tr><td colspan="5" class="muted">Nog geen uitnodigingen. Maak een link om een collega uit te nodigen.</td></tr>')+'</tbody></table></div></section>'+
  '<div class="report-definition"><strong>Rollen en toegang</strong><p>De hoofdbeheerder beheert alle bedrijven en bronnen. Bedrijfsbeheerders nodigen mensen uit voor hun eigen bedrijf. Verkopers werken binnen hun eigen werkplek. De server controleert de toegang; notities en opvolging blijven bij het oorspronkelijke bedrijf.</p></div>';
+}
+/** De aangevinkte bedrijven van één gebruiker opslaan (pagina Gebruikers). */
+async function saveCalcCompanies(form){
+ if(!state||!isNavigationAdmin(currentUser()))return;
+ const submit=form.querySelector('[type="submit"]');if(submit?.disabled)return;if(submit)submit.disabled=true;
+ const userId=form.dataset.calcCompanies;
+ const companies=[...form.querySelectorAll('input[name="company"]')].filter(input=>input.checked).map(input=>input.value);
+ const actorSession=session;
+ try{
+  await mutate('user.calc-companies',{userId,companies});
+  if(loggingOut||session!==actorSession||!state)return;
+  render();
+  toast(companies.length?'Calculatiebedrijven opgeslagen.':'Deze gebruiker ziet geen offertes en calculaties meer.');
+ }catch(error){
+  if(loggingOut||!state)return;
+  if(submit?.isConnected)submit.disabled=false;
+  toast(error.message||'Opslaan is niet gelukt.','amber');
+ }
 }
 function navigationOrderValue(settings){return {sections:orderedNavigation(settings).map(group=>group.key),items:Object.fromEntries(orderedNavigation(settings).map(group=>[group.key,group.items.map(([id])=>id)]))};}
 function getNavigationDraft(){
@@ -1575,6 +1606,7 @@ document.addEventListener('invalid',e=>{const form=e.target.closest('#activation
 document.addEventListener('submit',async e=>{
  e.preventDefault();if(loggingOut)return;const form=e.target;
  if(['navigation-order-form','navigation-access-form'].includes(form.id)){await saveNavigationSettings(form);return;}
+ if(form.hasAttribute('data-calc-companies')){await saveCalcCompanies(form);return;}
  const data=Object.fromEntries(new FormData(form));
  if(form.getAttribute('id')==='login-form'||form.getAttribute('id')==='activation-form'){try{await authenticate(form,data);}catch(error){authError=error.message;renderAuth();}return;}
  if(!state)return;

@@ -323,6 +323,8 @@ export function createApp(options={}){
       user.steelPermissions=view.state.companies.map(company=>({
         company:company.name,tasks:tasks.filter(task=>steel.allowed(account,company.id,task))
       })).filter(entry=>entry.tasks.length);
+      // Bedrijven waarvoor deze gebruiker mag calculeren; sturen de pagina Gebruikers aan.
+      if(isNavigationAdmin(actor))user.calcCompanies=steel.calcCompanies(account);
     }
   }
   return view;
@@ -628,6 +630,17 @@ export function createApp(options={}){
     if(entries.some(([route,allowed])=>typeof allowed!=='boolean'||!known.includes(route)))fail(400,'Kies geldige menuonderdelen.');
     target.menuAccess={...target.menuAccess,...Object.fromEntries(entries)};
     addFeed(s,actor,target.companyId||null,`Menutoegang bijgewerkt voor ${target.name}.`);result={userId:target.id,permissions:{...target.menuAccess}};break;
+   }
+   case'user.calc-companies':{
+    requireNavigationAdmin(actor);
+    const target=s.users.find(user=>user.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');
+    if(target.role==='hoofdbeheerder')fail(403,'Een hoofdbeheerder calculeert voor alle bedrijven.');
+    if(!Array.isArray(p.companies)||p.companies.some(id=>!s.companies.some(company=>company.id===id)))fail(400,'Kies geldige bedrijven.');
+    const companies=steel.setCalcCompanies(target,p.companies);
+    // Zonder eigen keuze stond het Calculator-menu nog op de standaard; met bedrijven hoort het aan te staan.
+    if(companies.length&&target.menuAccess?.calculator===undefined)target.menuAccess={...target.menuAccess,calculator:true};
+    addFeed(s,actor,target.companyId||null,`Calculatiebedrijven bijgewerkt voor ${target.name}.`);
+    result={userId:target.id,companies};break;
    }
    case'user.access':{
     if(!isAccessOwner(actor))fail(403,'Alleen het oorspronkelijke beheeraccount kan toegang aanpassen.');

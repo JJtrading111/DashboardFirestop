@@ -98,6 +98,13 @@ class SteelWorkspace extends HTMLElement{
       this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>Archief</h1></header>'+archiveSections('completed')+'<div class="offers-table-frame"><p class="offers-empty">Er zijn nog geen afgeronde projecten.</p></div></section>';
       return;
     }
+    // Zonder toegewezen calculatiebedrijf is er niets te tonen; zeg dat erbij.
+    if(!companies.length&&['offers','archive','projects'].includes(view)){
+      this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>'+
+        (view==='projects'?'Projecten':view==='archive'?'Archief':'Offertes')+'</h1></header><div class="offers-table-frame">'+
+        '<p class="offers-empty">Je bent nog niet toegewezen aan een bedrijf om voor te calculeren. Vraag je hoofdbeheerder om toegang bij Beheer → Gebruikers.</p></div></section>';
+      return;
+    }
     if(this.isOfferPage){
       this.drawOffers(companies);
       return;
@@ -363,14 +370,14 @@ class SteelWorkspace extends HTMLElement{
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
     const cs=this.data.companies;
     return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+field('Onderwerp','subject',g.subject)+'<label>Offertetekst<textarea name="message">'+escape(g.message)+'</textarea></label><label>Herinnering<textarea name="reminder">'+escape(g.reminder)+'</textarea></label>'+field('Herinnering na weken','reminderWeeks',g.reminderWeeks,'number')+checks('autoReminder',[['ja','Automatisch herinneren']],g.autoReminder?['ja']:[])+'<label>Redenen offerte niet gekregen (één per regel)<textarea name="lossReasons" rows="4">'+escape(g.lossReasons.join('\n'))+'</textarea></label><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
-    (person?'<details><summary>Werkrollen en extra calculatiebedrijven</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><fieldset><legend>Ook calculeren voor</legend>'+checks('companies',cs.filter(c=>c.id!==person.company).map(c=>[c.id,c.name]),person.companies||[])+'</fieldset>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
+    (person?'<details><summary>Werkrollen in het eigen bedrijf</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><p class="muted">Voor welke bedrijven iemand mag calculeren stel je in bij Beheer → Gebruikers.</p>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
   }
   async submit(form,button){
     if(this.busy||!button)return;
     const action=button.value,fd=new FormData(form),p={...Object.fromEntries(fd),action,company:fd.get('company')||this.cid};
     if(action==='request')p.lead=this.getAttribute('lead');
     if(action==='settings'){for(const k of ['nativeId','hoursPerDay','threshold','reminderWeeks'])p[k]=p[k]?Number(p[k]):null;p.roles=Object.fromEntries(roles.map(r=>[r,fd.getAll(r)]));p.autoReminder=fd.has('autoReminder');}
-    if(action==='access'){p.roles=fd.getAll('roles');p.companies=fd.getAll('companies');}
+    if(action==='access')p.roles=fd.getAll('roles');
     if(action==='send'||action==='remind')p.to=String(p.to||'').split(/[,;\s]+/).filter(Boolean);
     for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=Number(p[k]);
     if(action==='retry'&&p.status==='onzeker'){if(!confirm('Gecontroleerd in Verzonden items dat deze mail niet is verstuurd?'))return;p.checked=true;}
