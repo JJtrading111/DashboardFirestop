@@ -104,6 +104,7 @@ export async function clock(db,user,b) {
     lat:number(b.lat,-90,90,'Geen geldige GPS-locatie gevonden.'),lng:number(b.lng,-180,180,'Geen geldige GPS-locatie gevonden.'),
     accuracy:number(b.accuracy,0,990000,'Geen geldige GPS-nauwkeurigheid gevonden.')
   };
+  if(kind==='start' && (!Number.isFinite(project.lat)||!Number.isFinite(project.lng)))fail(409,'Vul eerst de werklocatie in bij Uren → Projecten.');
   const meters=distance(point.lat,point.lng,project.lat,project.lng);
   const outside=+(meters>project.radius);
   if(outside&&b.confirm!==true)fail(409,'De locatie ligt buiten de projectstraal.',{code:'outside',meters,radius:project.radius,project:project.name});

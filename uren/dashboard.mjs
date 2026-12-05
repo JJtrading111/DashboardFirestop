@@ -28,7 +28,7 @@ function documentBucket(directory) {
   };
 }
 
-export function urenHandler(dataDir,{steel=false}={}) {
+export function urenHandler(dataDir,{steel=false,scheduledProjects}={}) {
   const {db,sqlite}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren-dashboard.sqlite'));
   const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
   async function serve(req,res,url,origin,session,users) {
@@ -38,6 +38,14 @@ export function urenHandler(dataDir,{steel=false}={}) {
       const actor=hoursSession(sqlite,session);
       if(!actor){res.writeHead(403);res.end();return;}
       if(steel)actor.steel=true;
+      if(scheduledProjects && actor.role==='admin' && (route==='api/planning'||route.startsWith('api/planning/'))){
+        const rows=scheduledProjects();
+        sqlite.prepare(`INSERT INTO projecten(id,name,street,number,zip,city,lat,lng,from_day,to_day)
+          SELECT value->>'$.id',value->>'$.name','','','','','','',value->>'$.start_date',value->>'$.end_date'
+          FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET
+          name=excluded.name,from_day=excluded.from_day,to_day=excluded.to_day
+          WHERE projecten.name<>excluded.name OR projecten.from_day<>excluded.from_day OR projecten.to_day IS NOT excluded.to_day`).run(JSON.stringify(rows));
+      }
       const headers=new Headers();
       for(const name of ['origin','content-type','content-length']) {
         if(req.headers[name]) headers.set(name,req.headers[name]);

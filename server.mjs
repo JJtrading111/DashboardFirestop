@@ -688,7 +688,11 @@ export function createApp(options={}){
   }
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
- const steelHours=steelHourStores(dataDir);
+ function scheduledProjects(company=null){
+  return db.prepare(`SELECT j.id,j.name,d.start_date,d.end_date FROM steel_project_dates d
+    JOIN steel_jobs j ON j.id=d.job WHERE j.planned IS NOT NULL AND (? IS NULL OR j.company=?)`).all(company,company);
+ }
+ const steelHours=steelHourStores(dataDir,scheduledProjects);
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator,customerStore});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
@@ -723,7 +727,7 @@ export function createApp(options={}){
    if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
    if(url.pathname==='/uren'){res.writeHead(308,{Location:'/uren/'+url.search});res.end();return;}
    const {urenHandler}=await import('./uren/dashboard.mjs');
-   serveUren??=urenHandler(dataDir);
+   serveUren??=urenHandler(dataDir,{scheduledProjects});
    const origin=canonicalOrigin?.host===req.headers.host?canonicalOrigin.origin:`${secureCookies?'https':'http'}://${req.headers.host}`;
    if(url.pathname==='/uren/'&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8');res.end(readFileSync(path.join(ROOT,'public/index.html')));return;
