@@ -14,7 +14,7 @@ function documentLink(label,caption,url) {
 }
 function status(job){
   if(job.lossReason)return 'Niet gekregen · '+(job.lossReason==='Andere reden'?job.lossDetail:job.lossReason);
-  return job.won?'Opdracht gegund':job.closed?'Offerte afgewezen':'Offerte verzonden · opvolgen';
+  return job.won?'Opdracht gegund':job.closed?'Offerte afgewezen':job.upsellProject?'DV-upsell · doorvoeringen aanbieden':'Offerte verzonden · opvolgen';
 }
 export function showOfferDetail(host,dialog,job,canEdit){
   const row=offerRow(job), company=host.data.companies.find(c=>c.id===job.company);
@@ -32,7 +32,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <label>Nieuwe contact datum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small></fieldset>
     <h4>Geschiedenis</h4><div data-history>${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${esc(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
     <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-company-contact></div><div data-person></div></aside></div>
-    <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button><span></span><button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
+    <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button>${job.sentCalc&&!job.closed&&!job.won&&company.allowed.includes('gunnen')?'<button type="button" data-accept>Offerte akkoord</button>':''}<span></span><button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
     <dialog class="offer-customer-picker" aria-labelledby="offer-picker-title">
       <h2 id="offer-picker-title">Klantenbestand</h2>
       <label>Zoek een klant<input type="search" data-customer-search placeholder="Bedrijfsnaam, plaats of postcode"></label>
@@ -142,6 +142,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
   function validate(){detail.required=reason.value==='Andere reden';q('[data-required]').textContent=detail.required?'Verplicht bij "Andere reden".':'Optioneel.';
     report.disabled=!reason.value||(detail.required&&!detail.value.trim());}
   reason.onchange=detail.oninput=validate;
+  const accept=q('[data-accept]');
+  if(accept)accept.onclick=()=>host.showAcceptance(job.sentCalc,dialog);
   q('[data-loss]').onclick=()=>{reason.value='';detail.value='';q('[data-loss-error]').textContent='';validate();loss.showModal();};
   q('[data-cancel]').onclick=()=>loss.close();
   report.onclick=async()=>{const selected=reason.value,explanation=detail.value.trim();report.disabled=true;

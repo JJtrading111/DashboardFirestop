@@ -44,6 +44,9 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const read=()=>u.request('/api/steel/state?view=offers');
   const job=(await read()).jobs.find(j=>j.sentCalc===7);
   assert.equal(job.sentAmountCents,123450);
+  assert.equal((await u.state()).upsellDays,14);
+  await u.act('c-noord','firstFollowup',{aanbesteding:'',opdracht:'',upsellDays:'10'});
+  await u.act('c-noord','updateOffer',{job:job.id,customer:'Testklant',contactName:'Testpersoon',email:'test@example.test',phone:'0612345678'});
   const input={job:job.id,calc:7,version:job.sentVersion,cents:120010};
   await u.act('c-noord','acceptSentOffer',{...input,cents:0},400);
   await u.act('c-noord','acceptSentOffer',input);
@@ -51,6 +54,13 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const result=(await read()).jobs.filter(j=>j.sentCalc===7);
   assert.equal(result.length,1);assert.equal(result[0].acceptedCents,120010);
   assert.ok(result[0].won);assert.equal(result[0].sentAmountCents,123450);
+  const upsells=(await read()).jobs.filter(j=>j.upsellProject===job.id);
+  assert.equal(upsells.length,1);
+  const [dv]=upsells;
+  assert.equal(dv.offerType,'DV');assert.equal(dv.name,job.name);assert.equal(dv.manualAmountCents,0);
+  assert.equal(dv.contactDate,'2026-12-14');assert.equal(dv.customer,'Testklant');
+  assert.deepEqual([dv.contactName,dv.phone,dv.email],['Testpersoon','0612345678','test@example.test']);
+  assert.match(dv.note,/doorvoeringen/);
 });
 test('Eerste opvolging vanaf de Amsterdamse verzenddag per offertetype',async t=>{
   const rows=['aanbesteding','opdracht'].map((requestType,i)=>({calc:i+1,nativeId:17,name:'Test '+i,requestType,registeredAt:'2026-03-30T12:00:00Z',movedAt:'2026-03-28T23:30:00Z',customerRef:'crm-id',contactRef:'persoon-id',contactName:'Testpersoon'}));
@@ -155,11 +165,11 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   t.mock.method(globalThis,'fetch',async()=>Response.json({response:{docs:[]}}));
   const startId=randomUUID();
   await worker.request(prefix+'worker/clock',{kind:'start',id:startId,project:job,device:start,queued:true,lat:53,lng:6,accuracy:10});
-  assert.equal((await admin.state()).jobs[0].alert,false);
+  assert.equal((await admin.state()).jobs.find(j=>j.id===job).alert,false);
   await worker.request(prefix+'worker/clock',{kind:'stop',id:randomUUID(),registration:startId,device:start+120*60000,queued:true,lat:53,lng:6,accuracy:10});
-  const report=(await admin.state()).jobs[0];assert.equal(report.used,120);assert.equal(report.alert,true);
-  assert.equal((await seller.state()).jobs[0].alert,false);
-  await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs[0].handled);
+  const report=(await admin.state()).jobs.find(j=>j.id===job);assert.equal(report.used,120);assert.equal(report.alert,true);
+  assert.equal((await seller.state()).jobs.find(j=>j.id===job).alert,false);
+  await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs.find(j=>j.id===job).handled);
   await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[]});
   await admin.request('/api/steel/identity',{code:id.lease,purpose:'session'},403);
   assert.equal((await foreign.state()).jobs.length,0);

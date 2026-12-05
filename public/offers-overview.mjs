@@ -81,7 +81,7 @@ export function offerSummary(rows, view, today = offerToday()) {
     (!view.reason || row.lossReason === view.reason) &&
     (!view.priority || row.priority === view.priority) &&
     (!view.requestType || row.requestType === view.requestType) &&
-    (!query || [row.number, row.name, row.company, row.ownCompany].some(value => normalized(value).includes(query))));
+    (!query || [row.number, row.name, row.company, row.ownCompany, row.upsellProject?'DV-upsell doorvoeringen':''].some(value => normalized(value).includes(query))));
   const sortValue = row => view.sort === 'priority' ? priorities[row.priority] : row[view.sort];
   filtered.sort((a, b) => compare(sortValue(a), sortValue(b), view.direction) ||
     compare(a.contactDate, b.contactDate) || b.created - a.created || order.compare(a.id, b.id));
@@ -128,7 +128,7 @@ export function offerLink(row) {
 function tableRow(row, today, archive) {
   return `<tr>
     <td class="offer-number"><span class="offer-kind offer-kind-${escape(row.type)}">${escape(row.type)}</span>${offerLink(row)}</td>
-    <td><span class="offers-truncate" title="${escape(row.name)}">${escape(row.name)}</span></td>
+    <td><span class="offers-truncate" title="${escape(row.name)}">${escape(row.name)}</span>${row.upsellProject?'<small>DV-upsell · doorvoeringen</small>':''}</td>
     <td><span class="offers-truncate" title="${escape(row.company)}">${row.company ? escape(row.company) : glyph}</span></td>
     <td><span class="offers-truncate" title="${escape(row.ownCompany)}">${row.ownCompany ? escape(row.ownCompany) : glyph}</span></td>
     ${archive ? `<td>${escape(row.lossReason)}</td>` : `<td>${contact(row.contactDate, today)}</td>`}

@@ -3,7 +3,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
 const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','accept-sent','archive-lost']);
 
-export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup}){
+export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   db.exec(`CREATE TABLE IF NOT EXISTS steel_sent_offers(
@@ -92,6 +92,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     if(!offer)return false;
     if(run('INSERT OR IGNORE INTO steel_accepted_offers(job,cents) VALUES(?,?)',offer.job,cents).changes){
       run('UPDATE steel_jobs SET won=coalesce(won,?),winner=coalesce(winner,?) WHERE id=?',at,offer.customer,offer.job);
+      createDvUpsell(offer.job,at);
       run('UPDATE steel_contacts SET due=NULL WHERE job=?',offer.job);
       run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND kind='herinnering' AND status='wacht'",offer.job);
       run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',offer.job,at,actor||'Calculator','Offerte geaccepteerd voor project');

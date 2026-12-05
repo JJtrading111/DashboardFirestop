@@ -193,3 +193,23 @@
 .offer-customer-picker [data-customer-results] {display:grid;gap:6px;max-height:44dvh;overflow:auto;margin:12px 0}
 .offer-customer-picker [data-pick] {text-align:left;overflow-wrap:anywhere}
 .offer-customer-picker footer {justify-content:space-between}
+
+.offers-dialog.new-offer-dialog {width:min(820px,calc(100vw - 24px));padding:0;border:1px solid #d8dee8;border-radius:14px;max-height:92dvh;color:#14181f}
+.new-offer-dialog header {padding:18px 24px;border-bottom:1px solid #e1e5eb}
+.new-offer-dialog h2 {font-size:26px}
+.new-offer-dialog .new-offer-form {margin:0}
+.new-offer-body {padding:24px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:22px}
+.new-offer-body h3 {margin:0 0 14px;font:700 18px/1.25 "Space Grotesk",Inter,sans-serif}
+.new-offer-body label {margin:0 0 12px;color:#3a4250;font-size:13px}
+.new-offer-body :is(input,select) {box-sizing:border-box;margin-top:5px;min-height:44px;font-size:14px;border:1px solid #cdd3db;border-radius:8px;width:100%;min-width:0}
+.new-offer-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+.new-offer-project small {display:block;text-align:right;color:#56606e;margin-top:-8px}
+.new-offer-client {align-self:start;padding:16px;background:#f7f8fa;border-radius:10px}
+.new-offer-client details {overflow-wrap:anywhere;margin-bottom:12px}
+.new-offer-follow {grid-column:1/-1;border-top:1px solid #e1e5eb;padding-top:18px}
+.new-offer-follow .new-offer-pair {grid-template-columns:repeat(4,minmax(0,1fr))}
+.new-offer-form footer {position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:10px;background:white;padding:14px 24px;border-top:1px solid #e1e5eb}
+.new-offer-cancel {min-height:44px;border:1px solid #cdd3db;border-radius:8px;background:white;color:#3a4250;padding:8px 16px}
+.new-offer-dialog [data-offers-message]:not(:empty) {padding:0 24px 12px}
+@media(max-width:660px){.new-offer-body{grid-template-columns:minmax(0,1fr);gap:14px;padding:16px}.new-offer-follow .new-offer-pair{grid-template-columns:repeat(2,minmax(0,1fr))}.new-offer-dialog header,.new-offer-form footer{padding:12px 16px}}
+@media(max-width:380px){.new-offer-dialog .new-offer-pair{grid-template-columns:minmax(0,1fr)}}

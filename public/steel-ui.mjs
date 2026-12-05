@@ -109,7 +109,7 @@ class SteelWorkspace extends HTMLElement{
       html='<section class="card"><h1>Offertes</h1><h2>Eerste opvolging</h2><p>Stel per type in hoeveel kalenderdagen na verzending de eerste contactdatum valt. Laat een veld leeg om voor dat type geen datum te plannen.</p><form><div class="grid">'+
         field('Aanbesteding (dagen)','aanbesteding',days.aanbesteding??'','number','min="0" max="3650" step="1"')+
         field('Opdracht (dagen)','opdracht',days.opdracht??'','number','min="0" max="3650" step="1"')+
-        '</div>'+btn('firstFollowup','Opslaan')+'</form></section>';
+        '</div><h2>DV-upsell na ST-project</h2><p>Plan het belmoment voor het aanbieden van doorvoeringen vanaf de dag waarop de ST-offerte een project wordt.</p>'+field('Beltermijn (kalenderdagen)','upsellDays',d.upsellDays,'number','required min="0" max="3650" step="1"')+btn('firstFollowup','Opslaan')+'</form></section>';
     }
     if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
     if(view==='dashboard'){
@@ -145,26 +145,42 @@ class SteelWorkspace extends HTMLElement{
     const calc=Number(new URLSearchParams(location.search).get('acceptCalc'));
     if(calc>0 && this.view==='offers' && !this.acceptanceOpened)this.showAcceptance(calc);
   }
-  showAcceptance(calc){
+  showAcceptance(calc,parentDialog=null){
     const job=this.offerJobs.find(j=>j.sentCalc===calc);
-    const dialog=this.shadowRoot.querySelector('.offers-dialog');
+    const dialog=parentDialog?document.createElement('dialog'):this.shadowRoot.querySelector('.offers-dialog');
+    if(parentDialog){
+      dialog.className='offers-dialog';
+      dialog.setAttribute('aria-labelledby','acceptance-title');
+      parentDialog.after(dialog);
+    }
     const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
     const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!job.sentVersion||job.sentAmountCents==null?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
-    dialog.innerHTML='<h2 id="offer-dialog-title">Maak project aan</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
+    dialog.innerHTML='<h2 id="'+(parentDialog?'acceptance-title':'offer-dialog-title')+'">Maak project aan</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
       (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
       '<p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
-    this.acceptanceOpened=true;
-    const close=()=>{dialog.close();window.close();};
-    dialog.querySelector('[data-finish]').onclick=close;
+    if(!parentDialog)this.acceptanceOpened=true;
+    let accepted=false;
+    const finish=dialog.querySelector('[data-finish]');
+    finish.onclick=()=>{dialog.close();if(!parentDialog)window.close();};
+    if(parentDialog)dialog.addEventListener('close',()=>{
+      dialog.remove();
+      if(accepted){
+        this.offerDialogId=null;
+        parentDialog.close();
+        this.editing=false;
+        void this.load();
+      }
+    },{once:true});
+    dialog.oncancel=e=>{if(finish.disabled)e.preventDefault();};
     const form=dialog.querySelector('form');
     if(form)form.onsubmit=async e=>{
       e.preventDefault();e.stopPropagation();
-      const button=form.querySelector('button');button.disabled=true;
+      const button=form.querySelector('button');button.disabled=true;finish.disabled=true;
       const status=dialog.querySelector('[data-status]');
       try{
         const result=await this.api('steel/action',{action:'acceptSentOffer',company:job.company,job:job.id,calc,version:job.sentVersion,cents:Math.round(form.elements.price.valueAsNumber*100)});
-        form.remove();status.textContent='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
-      }catch(error){status.textContent=error.message;button.disabled=false;}
+        accepted=true;form.remove();status.textContent='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
+      }catch(error){status.textContent=error.message;button.disabled=false;}finally{finish.disabled=false;}
     };
     dialog.showModal();
   }
@@ -190,15 +206,30 @@ class SteelWorkspace extends HTMLElement{
     this.drawOfferResults();
     this.shadowRoot.querySelector('[data-'+key+'="'+value+'"]').focus({preventScroll:true});
   }
-  offerFields(job){
-    const request=job?.requestType, priority=job?.offerPriority, amount=job?.manualAmountCents;
-    return '<div data-offer-crm data-customer-ref="'+escape(job?.customerRef)+'"></div><div class="grid">'+field('Bedrijf (klant)','customer',job?.customer,'text',job?'maxlength="180"':'required maxlength="180"')
-      +field('Offertenummer','offerNumber',job?.offerNumber,'text','maxlength="80" placeholder="Automatisch"')
-      +field('Contactdatum','contactDate',job?.contactDate,'date','')
-      +field('Uitvoerweek','executionWeek',job?.executionWeek,'week','pattern="[0-9]{4}-W[0-9]{2}" placeholder="2027-W04"')
-      +'<label>Prioriteit<select name="priority" aria-label="Prioriteit">'+option('','Onbekend',priority)+option('laag','Laag',priority)+option('gemiddeld','Gemiddeld',priority)+option('hoog','Hoog',priority)+'</select></label>'
-      +'<label>Aanbesteding / opdracht<select name="requestType" aria-label="Aanbesteding / opdracht" '+(job?'':'required')+'>'+option('','Kies een optie',request)+option('aanbesteding','Aanbesteding',request)+option('opdracht','Opdracht',request)+'</select></label>'
-      +(!job?.version?field('Offertebedrag (€)','manualAmount',amount==null?'':amount/100,'text','inputmode="decimal"'):'')+'</div>';
+  newOfferForm(){
+    const companyOptions=this.offerCompanies.map(c=>option(c.id,c.name,this.cid)).join('');
+    return `<form class="new-offer-form">
+      <div class="new-offer-body"><section class="new-offer-project" aria-labelledby="new-project-heading">
+        <h3 id="new-project-heading">Projectgegevens</h3>
+        ${field('Projectnaam','name','','text','required maxlength="180" placeholder="Naam van het project" autofocus')}
+        <div class="new-offer-pair"><label>Eigen bedrijf<select name="company">${companyOptions}</select></label>
+        <label>Offertesoort<select name="offerType" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label></div>
+        <div class="new-offer-pair">${field('Offertenummer','offerNumber','','text','maxlength="80" placeholder="Automatisch"')}
+        <label>Offertebedrag (€)<input name="manualAmount" inputmode="decimal" placeholder="0,00" aria-describedby="new-amount-tax"></label></div>
+        <small id="new-amount-tax">Bedrag exclusief btw</small>
+      </section>
+      <section class="new-offer-client" aria-labelledby="new-client-heading"><h3 id="new-client-heading">Klant</h3>
+        <div data-offer-crm data-customer-ref=""></div>
+        ${field('Bedrijf (klant)','customer','','text','required maxlength="180" placeholder="Bedrijfsnaam"')}
+      </section>
+      <section class="new-offer-follow" aria-labelledby="new-follow-heading"><h3 id="new-follow-heading">Opvolging en planning</h3>
+        <div class="new-offer-pair"><label>Aanbesteding / opdracht<select name="requestType" required><option value="">Kies een optie</option><option value="aanbesteding">Aanbesteding</option><option value="opdracht">Opdracht</option></select></label>
+        <label>Prioriteit<select name="priority" aria-label="Prioriteit"><option value="">Onbekend</option><option value="laag">Laag</option><option value="gemiddeld">Gemiddeld</option><option value="hoog">Hoog</option></select></label>
+        ${field('Contactdatum','contactDate','','date','')}
+        ${field('Uitvoerweek','executionWeek','','week','pattern="[0-9]{4}-W[0-9]{2}" placeholder="2027-W04"')}</div>
+      </section></div>
+      <footer><button type="button" class="new-offer-cancel" data-offer-close>Annuleren</button><button class="offers-primary" name="action" value="createOffer">Offerte opslaan</button></footer>
+    </form>`;
   }
   async loadOfferCustomers(dialog,placeholder){
     try{
@@ -233,11 +264,9 @@ class SteelWorkspace extends HTMLElement{
     this.offerDialogId=id;
     const canEdit=job&&this.offerCompanies.some(c=>c.id===job.company);
     dialog.classList.toggle('offer-detail',!!job);
+    dialog.classList.toggle('new-offer-dialog',!job);
     if(job){showOfferDetail(this,dialog,job,canEdit);return;}
-    const details='<form><div class="grid"><label>Eigen bedrijf<select name="company">'+this.offerCompanies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>'
-        +'<label>Offertesoort<select name="offerType" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>'
-        +field('Projectnaam','name','','text','required maxlength="180"')+'</div>'+this.offerFields()
-        +'<button class="offers-primary" name="action" value="createOffer">Offerte opslaan</button></form>';
+    const details=this.newOfferForm();
     dialog.innerHTML='<header><h2 id="offer-dialog-title">'+escape(job?offerRow(job).number:'Nieuwe offerte')+'</h2><button type="button" class="offers-dismiss" data-offer-close aria-label="Sluiten">×</button></header>'
       +details+'<p data-offers-message aria-live="polite"></p>';
     if(!dialog.open){

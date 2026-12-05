@@ -66,7 +66,47 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const identity=steelIdentity({db,readState,canCalculate,settings,fail});
   db.exec('CREATE TABLE IF NOT EXISTS steel_first_followup(id INTEGER PRIMARY KEY CHECK(id=1),aanbesteding INTEGER,opdracht INTEGER)');
   const firstFollowup=()=>one('SELECT aanbesteding,opdracht FROM steel_first_followup WHERE id=1')||{aanbesteding:null,opdracht:null};
-  const sentOffers=sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup});
+  db.exec(`CREATE TABLE IF NOT EXISTS steel_upsell_settings(id INTEGER PRIMARY KEY CHECK(id=1),days INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS steel_dv_upsells(project TEXT PRIMARY KEY,offer TEXT NOT NULL UNIQUE)`);
+  const upsellDays=()=>one('SELECT days FROM steel_upsell_settings WHERE id=1')?.days??14;
+  const projectDay=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Europe/Amsterdam'});
+  function createDvUpsell(project,at,recipient=''){
+    const source=one(`SELECT j.name,j.company,j.lead,o.customer_ref,o.customer,x.customer AS imported,
+      sc.customer_ref AS crmCustomer,sc.contact_ref AS crmContact,sc.contact_name AS crmName,
+      f.contactName,f.phone,f.email FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id
+      LEFT JOIN steel_sent_offers x ON x.job=j.id LEFT JOIN steel_sent_customer sc ON sc.calc=x.calc
+      LEFT JOIN steel_offer_followup f ON f.job=j.id WHERE j.id=? AND o.kind='ST'`,project);
+    if(!source)return;
+    const offer=randomUUID();
+    if(!run('INSERT OR IGNORE INTO steel_dv_upsells(project,offer) VALUES(?,?)',project,offer).changes)return;
+    const date=new Date(Date.parse(projectDay.format(at))+upsellDays()*86400000).toISOString().slice(0,10);
+    const name=source.customer||source.imported||readState().leads.find(l=>l.id===source.lead)?.organization||'';
+    let ref=source.customer_ref||source.crmCustomer;
+    if(!ref&&name){
+      const matches=customerStore.list().customers.filter(c=>c.values.name.trim().toLowerCase()===name.trim().toLowerCase());
+      if(matches.length===1)ref=matches[0].id;
+    }
+    const companyName=customerStore.linkedName(ref);
+    let contact={name:source.contactName||'',phone:source.phone||'',email:source.email||''};
+    const sameSource=!source.customer_ref||source.customer_ref===source.crmCustomer;
+    if(recipient&&contact.email.toLowerCase()!==recipient.toLowerCase())contact={name:'',phone:'',email:recipient};
+    if(!contact.name||!contact.phone||!contact.email){
+      const people=companyName?customerStore.details(ref).contacts:[];
+      const wantedName=contact.name||(sameSource?source.crmName:'');
+      const matches=contact.email?people.filter(p=>p.values.email?.toLowerCase()===contact.email.toLowerCase()):
+        wantedName?people.filter(p=>[p.values.firstName,p.values.lastName].filter(Boolean).join(' ').toLowerCase()===wantedName.toLowerCase()):people;
+      const byId=!contact.name&&!contact.email&&sameSource&&people.find(p=>p.id===source.crmContact);
+      const person=(byId||(matches.length===1?matches[0]:null))?.values;
+      contact.name||=person?[person.firstName,person.lastName].filter(Boolean).join(' '):(!recipient&&wantedName)||'';
+      contact.phone||=person?.phone||'';contact.email||=person?.email||'';
+    }
+    run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',offer,source.company,source.name,at);
+    run("UPDATE steel_offer_details SET kind='DV',manual_cents=0,customer=?,customer_ref=?,contact_date=?,request_type='opdracht' WHERE job=?",
+      companyName||name,companyName?ref:null,date,offer);
+    run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note) VALUES(?,?,?,?,?)',offer,contact.name,contact.phone,contact.email,'Bel de contactpersoon van het ST-project om doorvoeringen aan te bieden.');
+    run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',offer,at,'Dashboard','DV-upsell aangemaakt bij acceptatie van het ST-project');
+  }
+  const sentOffers=sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell});
   const need=(u,cid,task)=>{if(!allowed(u,cid,task))fail(403,'Deze handeling is voor dit bedrijf niet toegestaan.');};
   db.exec("CREATE INDEX IF NOT EXISTS steel_loss_event_dates ON steel_events(job,at) WHERE event GLOB 'Niet gekregen · *'");
   function event(job,u,action,to=''){run('INSERT INTO steel_events(job,at,actor,event,email) VALUES(?,?,?,?,?)',job,ts(),u.name,action,to);}
@@ -157,7 +197,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const own=chief(u)||u.companyId===c.id;
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
-      for(const row of query(`SELECT j.*,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
+      for(const row of query(`SELECT j.*,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
         x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,(SELECT cents FROM steel_versions WHERE job=j.id AND v=x.version) AS sentAmountCents,
         sc.customer_ref AS sourceCustomerRef,sc.contact_ref AS sourceContactRef,sc.contact_name AS sourceContactName,
         o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.customer_ref AS customerRef,o.contact_date AS contactDate,
@@ -212,7 +252,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
     const workers=s.users.filter(a=>a.status==='actief'&&a.urenRole==='worker'&&hasRouteAccess(a,'uren')&&allowed(u,a.companyId,'plannen')).map(a=>({id:a.id,name:a.name,company:a.companyId}));
-    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{firstFollowup:firstFollowup()}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
+    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{firstFollowup:firstFollowup(),upsellDays:upsellDays()}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
   }
   function template(s,job,company){return s.replaceAll('{project}',()=>job.name).replaceAll('{bedrijf}',()=>company.name);}
   function enqueue(j,email,kind,actor){
@@ -271,7 +311,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(!/^\d{1,4}$/.test(String(value))||Number(value)>3650)fail(400,'Vul een geheel aantal dagen tussen 0 en 3650 in.');
         return Number(value);
       };
-      run('INSERT INTO steel_first_followup VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET aanbesteding=excluded.aanbesteding,opdracht=excluded.opdracht',days('aanbesteding'),days('opdracht'));
+      transaction(()=>{
+        run('INSERT INTO steel_first_followup VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET aanbesteding=excluded.aanbesteding,opdracht=excluded.opdracht',days('aanbesteding'),days('opdracht'));
+        if(Object.hasOwn(p,'upsellDays')){
+          const n=days('upsellDays');if(n===null)fail(400,'Vul de beltermijn voor DV-upsell in.');
+          run('INSERT INTO steel_upsell_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET days=excluded.days',n);
+        }
+      });
       return {ok:true};
     }
     if(!co)fail(404,'Bedrijf niet gevonden.');
@@ -433,7 +479,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!one('SELECT 1 FROM steel_contacts WHERE job=? AND email=? AND closed=0',j.id,recipient)||j.won)fail(409,'Dit traject is afgesloten.');
       transaction(()=>{if(p.action==='award'){
         if(!(marked?.version===j.version&&j.version>0)&&!one("SELECT 1 FROM steel_mail WHERE job=? AND email=? AND v=? AND kind='offerte' AND status='aangeboden'",j.id,recipient,j.version))fail(409,'De actuele offerteversie is nog niet verzonden aan deze inschrijver.');
-        run('UPDATE steel_jobs SET won=?,winner=? WHERE id=?',ts(),recipient,j.id);run('UPDATE steel_contacts SET due=NULL WHERE job=?',j.id);
+        const at=ts();run('UPDATE steel_jobs SET won=?,winner=? WHERE id=?',at,recipient,j.id);createDvUpsell(j.id,at,recipient);run('UPDATE steel_contacts SET due=NULL WHERE job=?',j.id);
       }else {
         run('UPDATE steel_contacts SET closed=?,due=NULL WHERE job=? AND email=?',Number(p.action==='lost'),j.id,recipient);
         run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND email=? AND kind='herinnering' AND status='wacht'",j.id,recipient);
