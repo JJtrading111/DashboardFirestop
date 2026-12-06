@@ -3,7 +3,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
 const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','accept-sent','archive-lost']);
 
-export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations}){
+export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations,numbers}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   db.exec(`CREATE TABLE IF NOT EXISTS steel_sent_offers(
@@ -96,6 +96,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
       if(!existing)run('UPDATE steel_offer_details SET kind=?,customer_ref=?,customer=? WHERE job=?',preparation.kind,preparation.customerId,preparation.applicant,job);
       preparations.link(preparation.id,job);
     }
+    if(!existing&&!preparation?.offerNumber)numbers?.assign(job,cid,preparation?.kind||'ST',row.registered);
     const details=one('SELECT request_type,contact_date FROM steel_offer_details WHERE job=?',job);
     const type=details.request_type||row.request_type;
     if(type==='aanbesteding'||type==='opdracht'){
