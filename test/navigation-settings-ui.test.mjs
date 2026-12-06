@@ -65,6 +65,24 @@ test('menu order and per-user section visibility work through the real browser a
   for(const value of ['Verborgen Bedrijf Zuid','Vertrouwelijke Zuid medewerker','Zuid eigen vertrouwelijke notitie'])assert.equal(text.includes(value),false,value);
  }
 
+ await t.test('Beheer toont het e-mailsjabloon en bewaart termijnen afzonderlijk per bedrijf',async t=>{
+  const f=await fixture(t);await f.navigate('offer-settings');
+  const panel=f.page.locator('steel-workspace[view="offer-settings"]'),form=panel.locator('[data-mail-profile]');
+  const company=panel.getByLabel('Bedrijf',{exact:true});
+  await company.selectOption('c-noord');
+  await form.locator('[name="DV-aanbesteding"]').fill('21');
+  await form.getByLabel('Opmaak',{exact:true}).selectOption('banner');
+  await form.getByLabel('Koptekst').fill('Team {bedrijf}');
+  await form.getByLabel('Ondertekening').fill('Team Calculatie');
+  assert.ok((await form.locator('[data-preview]').innerText()).includes('Team Calculatie'));
+  await form.getByRole('button',{name:'Instellingen opslaan'}).click();
+  await panel.getByText('Opgeslagen.',{exact:true}).waitFor();
+  await company.selectOption(f.otherCompany.id);
+  assert.equal(await form.locator('[name="DV-aanbesteding"]').inputValue(),'');
+  await company.selectOption('c-noord');
+  assert.equal(await form.locator('[name="DV-aanbesteding"]').inputValue(),'21');
+  assert.equal(await form.getByLabel('Ondertekening').inputValue(),'Team Calculatie');
+ });
  await t.test('a chief selects a person and hides or shows menu groups before saving',async t=>{
   const f=await fixture(t);await f.navigate('users');
   assert.equal(await f.page.getByRole('columnheader',{name:'Kan zien'}).count(),1);

@@ -206,3 +206,29 @@ test('Microsoft Graph verstuurt exact één pdf naar één ontvanger via de bedr
   assert.match(calls[1].url,/users\/offertes%40example.test\/sendMail$/);
   const {message}=JSON.parse(calls[1].request.body);assert.deepEqual(message.toRecipients,[{emailAddress:{address:'klant@example.test'}}]);assert.equal(message.attachments.length,1);
 });
+
+test('Automatische herinnering per bedrijf, offertesoort en aanvraagtype gebruikt het sjabloon en logt één verzending',async t=>{
+  const intervals=[];
+  const schedule=setInterval;
+  t.mock.method(globalThis,'setInterval',(fn,ms,...args)=>{if(ms===60000)intervals.push(fn);return schedule(fn,ms,...args);});
+  const messages=[],rows=['aanbesteding','opdracht'].map((requestType,i)=>({calc:10+i,nativeId:3,name:'Hal <'+i+'>',customer:'Bouw',requestType,registeredAt:new Date(Date.now()-3*86400000).toISOString()}));
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
+    steelMail:{ready:()=>true,send:async m=>messages.push(m)},steelCalculator:({purpose,code,exchange})=>{
+      const ticket=exchange(code,purpose);
+      if(purpose==='sent-list')return rows;
+      return {projectId:ticket.projectId,cents:10000,days:1,pdf:Buffer.from('%PDF-test').toString('base64')};
+    }});
+  t.after(()=>app.close());
+  const admin=browser(app);await admin.request('/api/auth/login',{email:'beheer@example.test',password});
+  const company='c-noord',state=await admin.state();
+  await admin.act(company,'settings',{...state.companies.find(c=>c.id===company).config,nativeId:3,sender:'team@example.test'});
+  const pf=state.mailCompanies.find(c=>c.id===company).profile;
+  await admin.act(company,'saveReminderProfile',{...pf,rules:{...pf.rules,'ST-opdracht':1},design:{layout:'banner',color:'#135790',heading:'{bedrijf}',footer:'Groeten'},reminderSubject:'Even over {project}',reminder:'Beste klant, hoe gaat het met {project}?'});
+  const imported=(await admin.request('/api/steel/state?view=offers')).jobs.filter(j=>j.sentCalc);
+  for(const j of imported)await admin.act(company,'updateOffer',{job:j.id,customer:'Bouw',requestType:j.requestType,email:'inkoop@example.test'});
+  for(let i=0;i<2;i++)for(const fn of intervals)await fn();
+  assert.equal(messages.length,1);assert.equal(messages[0].to,'inkoop@example.test');assert.equal(messages[0].subject,'Even over Hal <1>');
+  assert.match(messages[0].html,/#135790/);assert.match(messages[0].html,/Hal &lt;1&gt;/);
+  const result=await admin.state(),job=result.jobs.find(j=>j.sentCalc===11);
+  assert.equal(job.events.filter(e=>e.event.includes('Automatische offerteherinnering verzonden aan inkoop@example.test')).length,1);
+});

@@ -24,7 +24,7 @@ const clean=s=>String(s??'').replace(/[\r\n]+/g,' ').trim();
  * Bouwt het complete bericht. `attachments` is een lijst van
  * {filename, content (Buffer of base64-string), type}.
  */
-export function buildMessage({from,fromName='',to,replyTo='',subject='',text='',attachments=[],date=new Date(),messageId}){
+export function buildMessage({from,fromName='',to,replyTo='',subject='',text='',html,attachments=[],date=new Date(),messageId}){
   const afzender=clean(from);
   if(!afzender)throw Error('Een afzenderadres is verplicht.');
   const ontvangers=(Array.isArray(to)?to:[to]).map(clean).filter(Boolean);
@@ -39,14 +39,15 @@ export function buildMessage({from,fromName='',to,replyTo='',subject='',text='',
     'Message-ID: <'+(messageId||randomUUID()+'@'+domein)+'>',
     'MIME-Version: 1.0',
   ];
-  const body=Buffer.from(String(text??''),'utf8');
+  const body=Buffer.from(String(html||text||''),'utf8');
+  const contentType=html?'text/html':'text/plain';
   const lijst=attachments.filter(Boolean);
   if(!lijst.length){
-    return koppen.concat(['Content-Type: text/plain; charset=utf-8','Content-Transfer-Encoding: base64','']).join(CRLF)+CRLF+wrap(body);
+    return koppen.concat(['Content-Type: '+contentType+'; charset=utf-8','Content-Transfer-Encoding: base64','']).join(CRLF)+CRLF+wrap(body);
   }
   const grens='msg-'+randomUUID();
   const delen=[
-    '--'+grens+CRLF+'Content-Type: text/plain; charset=utf-8'+CRLF+'Content-Transfer-Encoding: base64'+CRLF+CRLF+wrap(body),
+    '--'+grens+CRLF+'Content-Type: '+contentType+'; charset=utf-8'+CRLF+'Content-Transfer-Encoding: base64'+CRLF+CRLF+wrap(body),
     ...lijst.map(a=>{
       const inhoud=Buffer.isBuffer(a.content)?a.content:Buffer.from(String(a.content),'base64');
       const naam=clean(a.filename||'bijlage.pdf');
