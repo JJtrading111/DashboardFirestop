@@ -542,7 +542,8 @@ class EmbeddedCalculator extends HTMLElement {
     const target=frame.contentDocument,policy=target.createElement('meta');
     policy.name='referrer';policy.content='strict-origin';target.head.append(policy);
     const form=target.createElement('form');
-    form.method='POST';form.action=result.url;form.innerHTML=hidden('code',result.code);target.body.append(form);
+    form.method='POST';form.action=result.url;form.innerHTML=hidden('code',result.code);if(this.dataset.preparation)form.insertAdjacentHTML('beforeend',hidden('preparation',this.dataset.preparation));
+    target.body.append(form);
     form.submit();this.querySelector('p').hidden=true;
   }
 }
