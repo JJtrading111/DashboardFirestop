@@ -231,4 +231,23 @@ test('Automatische herinnering per bedrijf, offertesoort en aanvraagtype gebruik
   assert.match(messages[0].html,/#135790/);assert.match(messages[0].html,/Hal &lt;1&gt;/);
   const result=await admin.state(),job=result.jobs.find(j=>j.sentCalc===11);
   assert.equal(job.events.filter(e=>e.event.includes('Automatische offerteherinnering verzonden aan inkoop@example.test')).length,1);
+  const current=(await admin.state()).mailCompanies.find(c=>c.id===company).profile;
+  await admin.act(company,'saveReminderProfile',{...current,followups:{'ST-opdracht':{second:2,third:3,weeks:2}}});
+  const start=Date.now();let now=start;
+  t.mock.method(Date,'now',()=>now);
+  for(const [day,total] of [[1,1],[2,2],[4,2],[5,3],[18,3],[19,4],[33,5]]){
+    now=start+day*86400000;
+    for(let twice=0;twice<2;twice++)for(const fn of intervals)await fn();
+    assert.equal(messages.length,total,'aantal verzendingen op dag '+day);
+  }
+  now=start;
+  const history=(await admin.state()).jobs.find(j=>j.id===job.id).events;
+  assert.equal(history.filter(e=>e.event.includes('Automatische offerteherinnering verzonden')).length,5);
+  await admin.act(company,'saveReminderProfile',{...current,rules:{...current.rules,'ST-opdracht':null},followups:{'ST-opdracht':{},'ST-aanbesteding':{weeks:1}}});
+  for(const [day,total] of [[3,5],[5,6],[11,6],[12,7]]){
+    now=start+day*86400000;
+    for(const fn of intervals)await fn();
+    assert.equal(messages.length,total,'wekelijkse herhaling op dag '+day);
+  }
+  assert.equal(messages.at(-1).subject,'Even over Hal <0>');
 });

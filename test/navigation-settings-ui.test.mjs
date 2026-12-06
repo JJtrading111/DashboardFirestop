@@ -71,6 +71,9 @@ test('menu order and per-user section visibility work through the real browser a
   const company=panel.getByLabel('Bedrijf',{exact:true});
   await company.selectOption('c-noord');
   await form.locator('[name="DV-aanbesteding"]').fill('21');
+  await form.locator('[name="DV-aanbesteding-second"]').fill('7');
+  await form.locator('[name="DV-aanbesteding-third"]').fill('14');
+  await form.locator('[name="DV-aanbesteding-weeks"]').fill('3');
   await form.getByLabel('Opmaak',{exact:true}).selectOption('banner');
   await form.getByLabel('Koptekst').fill('Team {bedrijf}');
   await form.getByLabel('Ondertekening').fill('Team Calculatie');
@@ -81,6 +84,8 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal(await form.locator('[name="DV-aanbesteding"]').inputValue(),'');
   await company.selectOption('c-noord');
   assert.equal(await form.locator('[name="DV-aanbesteding"]').inputValue(),'21');
+  assert.equal(await form.locator('[name="DV-aanbesteding-weeks"]').inputValue(),'3');
+  assert.equal(await form.locator('[name="DV-aanbesteding-third"]').inputValue(),'14');
   assert.equal(await form.getByLabel('Ondertekening').inputValue(),'Team Calculatie');
  });
  await t.test('a chief selects a person and hides or shows menu groups before saving',async t=>{

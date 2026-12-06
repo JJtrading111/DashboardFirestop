@@ -152,10 +152,12 @@ class SteelWorkspace extends HTMLElement{
     const c=this.data.mailCompanies.find(c=>c.id===this.reminderCompany),p=c.profile,d=p.design;
     const rules=reminderKinds.map(key=>{
       const [kind,type]=key.split('-'),label=kind+' · '+(type==='opdracht'?'Opdracht':'Aanbesteding');
-      return '<li><label for="rem-'+key+'">'+label+'</label><div class="term"><input type="number" min="1" max="3650" step="1" id="rem-'+key+'" name="'+key+'" placeholder="Uit" value="'+escape(p.rules[key]??'')+'"> dagen</div></li>';
+      const follow=p.followups?.[key]||{};
+      const inputs=[[key,'Eerste (dagen)',p.rules[key],3650],[key+'-second','Tweede (dagen)',follow.second,3650],[key+'-third','Derde (dagen)',follow.third,3650],[key+'-weeks','Herhaal elke (weken)',follow.weeks,520]];
+      return '<fieldset><legend>'+label+'</legend><div class="grid">'+inputs.map(([name,title,value,max])=>'<label>'+title+'<input type="number" min="1" max="'+max+'" step="1" name="'+name+'" placeholder="Uit" value="'+escape(value??'')+'"></label>').join('')+'</div></fieldset>';
     }).join('');
     const area=(name,label,value,max)=>'<label>'+label+'<textarea name="'+name+'" rows="3" maxlength="'+max+'" '+(name==='footer'?'':'required')+'>'+escape(value)+'</textarea></label>';
-    return '<form data-mail-profile>'+hidden('company',c.id)+'<h3>Herinnering na verzending</h3><p>Een lege termijn schakelt de herinnering uit. De termijn geldt ook voor openstaande, al verzonden offertes. Elke ontvanger krijgt één herinnering per offerteversie.</p><ul>'+rules+'</ul><p>Afzender: '+escape(c.sender||'Nog niet ingesteld')+(!this.data.mailReady?' · E-mailverzending nog niet gekoppeld':'')+'</p>'+
+    return '<form data-mail-profile>'+hidden('company',c.id)+'<h3>Herinnering na verzending</h3><p>De eerste termijn begint bij verzending van de offerte. De tweede en derde beginnen bij de vorige verzonden herinnering. Vul weken in om daarna te blijven herhalen zolang de offerte openstaat. Vul alleen weken in voor een vaste herhaling vanaf de offerte. Een leeg veld slaat die stap over.</p>'+rules+'<p>Afzender: '+escape(c.sender||'Nog niet ingesteld')+(!this.data.mailReady?' · E-mailverzending nog niet gekoppeld':'')+'</p>'+
       '<h3>E-mailsjabloon</h3><p>Gebruik {bedrijf} en {project} in de teksten.</p><div class="grid"><label>Opmaak<select name="layout" aria-label="Opmaak">'+[['plain','Eenvoudig'],['line','Gekleurde lijn'],['banner','Gekleurde kopbalk']].map(([k,v])=>option(k,v,d.layout)).join('')+'</select></label>'+
       field('Huisstijlkleur','color',d.color,'color','required')+'</div>'+field('Koptekst','heading',d.heading,'text','required maxlength="150"')+area('footer','Ondertekening',d.footer,1000)+
       '<h4>Offerte</h4>'+field('Onderwerp offerte','subject',p.subject,'text','required maxlength="180"')+area('message','Offertetekst',p.message,4000)+
@@ -471,6 +473,8 @@ class SteelWorkspace extends HTMLElement{
     const action=button.value,fd=new FormData(form),p={...Object.fromEntries(fd),action,company:fd.get('company')||this.cid};
     if(action==='saveReminderProfile'){
       p.rules=Object.fromEntries(reminderKinds.map(key=>[key,p[key]===''?null:Number(p[key])]));
+      const interval=name=>p[name]===''?null:Number(p[name]);
+      p.followups=Object.fromEntries(reminderKinds.map(key=>[key,{second:interval(key+'-second'),third:interval(key+'-third'),weeks:interval(key+'-weeks')}]));
       p.design={layout:p.layout,color:p.color,heading:p.heading,footer:p.footer};
     }
     if(action==='request')p.lead=this.getAttribute('lead');

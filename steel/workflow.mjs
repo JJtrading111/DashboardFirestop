@@ -52,6 +52,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   for(const [name,type] of [['html','TEXT'],['automatic','INTEGER NOT NULL DEFAULT 0'],['sent_at','INTEGER']]){
     if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name===name))db.exec('ALTER TABLE steel_mail ADD COLUMN '+name+' '+type);
   }
+  if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name==='reminder_step'))transaction(()=>{
+    db.exec(`CREATE TABLE steel_mail_staged(id TEXT PRIMARY KEY,job TEXT NOT NULL,v INTEGER NOT NULL,email TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,actor TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',sender TEXT NOT NULL,subject TEXT NOT NULL,message TEXT NOT NULL,sender_id TEXT NOT NULL DEFAULT '',html TEXT,automatic INTEGER NOT NULL DEFAULT 0,sent_at INTEGER,reminder_step INTEGER NOT NULL DEFAULT 1,UNIQUE(job,v,email,kind,reminder_step));
+      INSERT INTO steel_mail_staged(id,job,v,email,kind,status,created,actor,error,sender,subject,message,sender_id,html,automatic,sent_at)
+      SELECT id,job,v,email,kind,status,created,actor,error,sender,subject,message,sender_id,html,automatic,sent_at FROM steel_mail;
+      DROP TABLE steel_mail;
+      ALTER TABLE steel_mail_staged RENAME TO steel_mail;`);
+  });
   function profile(company){
     const cfg=settings(company),row=one('SELECT json FROM steel_reminder_profiles WHERE company=?',company);
     if(row)return {...JSON.parse(row.json),configured:true};
@@ -310,7 +317,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const cfg=settings(companyId);
     return cfg.sender&&(mail.graphReady?.()??mail.ready())?{id:'',email:cfg.sender}:null;
   }
-  function enqueue(j,email,kind,actor,userId='',automatic=false){
+  function enqueue(j,email,kind,actor,userId='',automatic=false,step=1){
     const cfg=settings(j.company),co=readState().companies.find(c=>c.id===j.company);
     const afzender=senderFor(j.company,userId);
     if(!afzender)fail(409,'Stel eerst een afzender in bij Beheer → Offertes → Afzenders voor e-mail.');
@@ -318,8 +325,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const subject=mailText(reminder?pf.reminderSubject:pf.subject,j.name,co.name);
     const message=mailText(reminder?pf.reminder:pf.message,j.name,co.name);
     const html=pf.configured?offerMailHtml(pf.design,message,j.name,co.name):null;
-    run("INSERT OR IGNORE INTO steel_mail(id,job,v,email,kind,status,created,actor,sender,sender_id,subject,message,html,automatic) VALUES(?,?,?,?,?,'wacht',?,?,?,?,?,?,?,?)",
-      randomUUID(),j.id,j.version,email,kind,ts(),actor,afzender.email,afzender.id,subject,message,html,Number(automatic));
+    run("INSERT OR IGNORE INTO steel_mail(id,job,v,email,kind,status,created,actor,sender,sender_id,subject,message,html,automatic,reminder_step) VALUES(?,?,?,?,?,'wacht',?,?,?,?,?,?,?,?,?)",
+      randomUUID(),j.id,j.version,email,kind,ts(),actor,afzender.email,afzender.id,subject,message,html,Number(automatic),step);
   }
   let processing=false;
   async function drain(){
@@ -334,7 +341,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           const version=one('SELECT pdf FROM steel_versions WHERE job=? AND v=?',d.job,d.v);
           await mail.send({sender:d.sender_id||'',from:d.sender,to:d.email,subject:d.subject,text:d.message,html:d.html,pdf:Buffer.from(version.pdf).toString('base64')});
           transaction(()=>{run("UPDATE steel_mail SET status='aangeboden',error='',sent_at=? WHERE id=?",ts(),d.id);
-            if(d.automatic)event(d.job,{name:'Systeem'},'Automatische offerteherinnering verzonden aan '+d.email+' · versie '+d.v,d.email);
+            if(d.automatic)event(d.job,{name:'Systeem'},'Automatische offerteherinnering verzonden aan '+d.email+' · herinnering '+d.reminder_step+' · versie '+d.v,d.email);
             if(d.kind==='offerte')run('UPDATE steel_contacts SET due=? WHERE job=? AND email=?',ts()+settings(j.company).reminderWeeks*7*86400000,j.id,d.email);
             else run('UPDATE steel_contacts SET due=NULL WHERE job=? AND email=?',j.id,d.email);
           });
@@ -349,19 +356,18 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id JOIN steel_mail m ON m.job=j.id AND m.v=j.version
       JOIN steel_contacts c ON c.job=j.id AND c.email=m.email
       WHERE j.won IS NULL AND c.closed=0 AND m.kind='offerte' AND m.status='aangeboden'
-      AND NOT EXISTS(SELECT 1 FROM steel_mail r WHERE r.job=j.id AND r.v=j.version AND r.email=m.email AND r.kind='herinnering')
       UNION ALL SELECT j.*,o.kind,o.request_type,f.email,coalesce(x.moved,x.registered),NULL,1
       FROM steel_jobs j JOIN steel_sent_offers x ON x.job=j.id AND x.version=j.version JOIN steel_offer_details o ON o.job=j.id
       LEFT JOIN steel_offer_followup f ON f.job=j.id
-      WHERE j.won IS NULL AND j.version>0 AND NOT EXISTS(SELECT 1 FROM steel_mail m WHERE m.job=j.id AND m.v=j.version AND (m.kind='herinnering' OR m.kind='offerte'))
+      WHERE j.won IS NULL AND j.version>0 AND NOT EXISTS(SELECT 1 FROM steel_mail m WHERE m.job=j.id AND m.v=j.version AND m.kind='offerte')
       AND EXISTS(SELECT 1 FROM steel_reminder_profiles p WHERE p.company=j.company)`);
     const companies=new Set(readState().companies.map(c=>c.id)),profiles=new Map();
     for(const j of candidates){
       if(!companies.has(j.company)||!senderFor(j.company)||one('SELECT 1 FROM steel_offer_followup WHERE job=? AND lossReason IS NOT NULL',j.id))continue;
       if(!profiles.has(j.company))profiles.set(j.company,profile(j.company));
       const pf=profiles.get(j.company),days=pf.rules[reminderRuleKey(j.kind,j.request_type)];
-      const due=pf.configured?(days==null?null:j.sent+days*86400000):settings(j.company).autoReminder?j.due:null;
-      if(due==null||due>ts())continue;
+      const follow=pf.followups?.[reminderRuleKey(j.kind,j.request_type)]||{};
+      if(pf.configured&&days==null&&!follow.weeks)continue;
       let recipient=j.email;
       if(j.imported&&!recipient){
         const linked=one('SELECT sc.customer_ref,sc.contact_ref,o.customer_ref AS selected FROM steel_sent_offers x JOIN steel_sent_customer sc ON sc.calc=x.calc JOIN steel_offer_details o ON o.job=x.job WHERE x.job=?',j.id);
@@ -369,7 +375,17 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           recipient=customerStore.details(linked.customer_ref).contacts.find(c=>c.id===linked.contact_ref)?.values.email;
       }
       recipient=String(recipient||'').trim().toLowerCase();
-      if(email(recipient)&&!one('SELECT 1 FROM steel_contacts WHERE job=? AND email=? AND closed=1',j.id,recipient))enqueue(j,recipient,'herinnering','Planning','',true);
+      if(!email(recipient)||one('SELECT 1 FROM steel_contacts WHERE job=? AND email=? AND closed=1',j.id,recipient))continue;
+      const previous=one(`SELECT reminder_step,status,email,coalesce(sent_at,created) AS at FROM steel_mail
+        WHERE job=? AND v=? AND kind='herinnering' AND (?=1 OR email=?) ORDER BY reminder_step DESC LIMIT 1`,j.id,j.version,j.imported,recipient);
+      if(previous&&(previous.status!=='aangeboden'||previous.email!==recipient))continue;
+      const step=(previous?.reminder_step||0)+1;
+      let due=j.due;
+      if(pf.configured){
+        const interval=[days,follow.second,follow.third][step-1]??(follow.weeks?follow.weeks*7:null);
+        due=interval==null?null:(previous?.at??j.sent)+interval*86400000;
+      }else if(previous||!settings(j.company).autoReminder)continue;
+      if(due!=null&&due<=ts())enqueue(j,recipient,'herinnering','Planning','',true,step);
     }
     await drain();
   }
@@ -432,10 +448,20 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(days!==null&&(!Number.isInteger(days)||days<1||days>3650))fail(400,'Kies per soort een termijn van 1 tot 3650 dagen of schakel de herinnering uit.');
         rules[key]=days;
       }
+      const followups={};
+      for(const key of reminderKinds){
+        const rule=p.followups?.[key]??profile(cid).followups?.[key]??{};
+        const {second=null,third=null,weeks=null}=rule;
+        for(const [value,max] of [[second,3650],[third,3650],[weeks,520]]){
+          if(value!==null&&(!Number.isInteger(value)||value<1||value>max))fail(400,'Vul een geldig aantal dagen of weken in.');
+        }
+        if(second!==null&&rules[key]===null||third!==null&&second===null)fail(400,'Stel eerst de voorgaande herinnering in voor '+key+'.');
+        followups[key]={second,third,weeks};
+      }
       const d=p.design;
       if(!d||!['plain','line','banner'].includes(d.layout)||!/^#[a-f0-9]{6}$/i.test(d.color))fail(400,'Kies een geldige opmaak en huisstijlkleur.');
       const design={layout:d.layout,color:d.color,heading:text(d.heading,150),footer:d.footer?text(d.footer,1000):''};
-      const next={rules,design,subject:text(p.subject,180),message:text(p.message,4000),reminderSubject:text(p.reminderSubject,180),reminder:text(p.reminder,4000)};
+      const next={rules,followups,design,subject:text(p.subject,180),message:text(p.message,4000),reminderSubject:text(p.reminderSubject,180),reminder:text(p.reminder,4000)};
       transaction(()=>{
         run('INSERT INTO steel_reminder_profiles VALUES(?,?) ON CONFLICT(company) DO UPDATE SET json=excluded.json',cid,JSON.stringify(next));
         run("DELETE FROM steel_mail WHERE automatic=1 AND status='wacht' AND job IN (SELECT id FROM steel_jobs WHERE company=?)",cid);
