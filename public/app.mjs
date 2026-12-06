@@ -16,8 +16,60 @@ let directoryView;
 const collapsedMenuGroups=new Set();
 
 function steelPanel(view,lead=""){return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(view==="dashboard"&&isChief()?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}"></steel-workspace>`;}
+async function mountPreparation(root, viewer, start) {
+  const key='calculation-preparation:'+viewer;
+  let draft={};
+  try { draft=JSON.parse(sessionStorage.getItem(key))||{}; } catch {}
+  root.innerHTML=`<div class="panel-head"><h1>Nieuw</h1></div>
+    <form class="panel-body form-grid">
+      <label class="field">Soort<select name="kind" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>
+      <label class="field">Projectnaam<input name="name" required minlength="2" maxlength="254"></label>
+      <label class="field">Aanvrager<select name="customerId" required><option value="">Kies een bedrijf</option></select></label>
+      <label class="field">Datum binnenkomst<input type="date" name="received" required></label>
+      <label class="field">Indieningsdatum<input type="date" name="deadline" required></label>
+      <p role="status">Klanten laden…</p>
+      <button type="button" class="button secondary" hidden>Opnieuw laden</button>
+      <button class="button primary" type="submit" disabled>Calculatie starten</button>
+    </form>`;
+  const form=root.querySelector('form'), fields=form.elements;
+  const status=form.querySelector('[role=status]'), retry=form.querySelector('[type=button]');
+  for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
+  const values=()=>Object.fromEntries(new FormData(form));
+  const validate=()=>{
+    fields.deadline.min=fields.received.value;
+    fields.namedItem('name').setCustomValidity(fields.namedItem('name').value.trim().length<2?'Vul minstens twee tekens in.':'');
+  };
+  validate();
+  form.oninput=()=>{
+    validate();
+    try { sessionStorage.setItem(key,JSON.stringify({...values(),customerId:fields.customerId.value||draft.customerId||''})); } catch {}
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    if(!form.reportValidity()||!fields.customerId.value)return;
+    const data=values();
+    data.name=data.name.trim();
+    start(data);
+    try { sessionStorage.removeItem(key); } catch {}
+  };
+  async function load(){
+    retry.hidden=true;
+    try {
+      const customers=await api('/api/steel/action',{method:'POST',body:{action:'calculationApplicants'}});
+      for(const c of customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')))fields.customerId.add(new Option(c.city?c.name+' · '+c.city:c.name,c.id));
+      fields.customerId.value=draft.customerId||'';
+      status.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
+      form.querySelector('[type=submit]').disabled=!customers.length;
+    } catch(error){status.textContent=error.message;retry.hidden=false;}
+  }
+  retry.onclick=load;
+  await load();
+}
+
+let preparedCalculation=null;
 function calculatorPage(){
- return '<ms-calculator viewer="'+esc(ui.userId)+'"></ms-calculator>'+steelPanel("calculator");
+ return '<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>'+steelPanel("calculator");
 }
 const hoursEntry=location.pathname==='/uren/';
 let hoursSource='/uren/index.html'+(hoursEntry?location.search+location.hash:'');
@@ -633,7 +685,9 @@ function render(){
  const keepOffers=['offers','archive'].includes(ui.route)&&existingOffers?.getAttribute('view')===ui.route&&canOpenRoute(ui.route)&&existingOffers?.getAttribute('viewer')===ui.userId&&existingOffers.getAttribute('company')===String(ui.companyId??'');
  const currentCrm=$('[data-crm-view]'),keepCrm=['customers','customer-fields','dv-products'].includes(ui.route)&&canOpenRoute(ui.route)
   &&currentCrm?.dataset.crmView===ui.route&&currentCrm.dataset.viewer===ui.userId&&currentCrm.dataset.company===String(ui.companyId??'');
- if(keepCalculator||keepOffers||keepCrm){
+ const preparation=$('[data-preparation-view]');
+ const keepPreparation=ui.route==='nieuw'&&canOpenRoute('nieuw')&&preparation?.dataset.viewer===ui.userId;
+ if(keepCalculator||keepOffers||keepCrm||keepPreparation){
   // Keep open forms and controls intact during dashboard refreshes.
   const next=document.createElement('template');next.innerHTML=markup;
   for(const selector of ['#dashboard-sidebar','.topbar','.page-footer-wrap']){
@@ -643,6 +697,11 @@ function render(){
   if(keepCrm)void directoryView?.refresh?.();
  }else{
   $('#app').innerHTML=markup;
+  if(ui.route==='calculator')preparedCalculation=null;
+  const slot=$('[data-preparation-view]');
+  if(slot)mountPreparation(slot,ui.userId,data=>{
+   preparedCalculation={viewer:ui.userId,data};navTo('calculator');
+  });
   const crm=$('[data-crm-view]');
   directoryView=crm?.dataset.crmView==='customers'?mountCustomers(crm,{api}):
    crm?.dataset.crmView==='dv-products'?mountDvProducts(crm,{api}):undefined;
@@ -651,7 +710,7 @@ function render(){
  hideUnavailableRouteLinks();renderOverlay();renderToasts();save();mountControlekamerView();syncHoursFrame();
  if(ui.route==='logbook'&&canOpenRoute('logbook')&&!sourceLogbook.loaded&&!sourceLogbook.loading)void refreshSourceLogbook();
 }
-function renderPage(){if(!canOpenRoute(ui.route))return heading('Geen toegang','Kies een beschikbaar onderdeel in het menu.');if(!state.companies.length&&['leads','kanban','calls','callbacks','feed'].includes(ui.route))return heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om leads op te volgen.',btn('Bedrijf toevoegen','new-company','primary'));switch(ui.route){case'seller-overview':return !company().id?heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om het verkopersoverzicht te bekijken.',btn('Bedrijf toevoegen','new-company','primary')):sellerDashboardPage();case'leads':return leadsPage();case'kanban':return kanbanPage();case'calls':return callsPage();case'callbacks':return callbacksPage();case'feed':return feedPage();case'reports':return reportsPage();case'sources':return sourcesPage();case'logbook':return sourceLogbookPage();case'deleted-leads':return deletedLeadsPage();case'all-companies':return adminOverviewPage();case'team':return teamPage();case'users':return usersPage();case'settings':return settingsPage();case'offer-settings':return steelPanel('offer-settings');case'archive':return steelPanel('archive');case'offers':return steelPanel('offers');case'customers':case'customer-fields':case'dv-products':return '<section data-crm-view="'+esc(ui.route)+'" data-viewer="'+esc(ui.userId)+'" data-company="'+esc(ui.companyId)+'"></section>';case'projects':return steelPanel('projects');case'uren':if(!isAccessOwner(currentUser())&&!currentUser().urenRole)return heading('Uren','Vraag de hoofdbeheerder om je een urenrol te geven.');return (isChief()?steelPanel('hours'):'')+'<div data-hours-slot></div>';case'calculator':return calculatorPage();default:return dashboardPage();}}
+function renderPage(){if(!canOpenRoute(ui.route))return heading('Geen toegang','Kies een beschikbaar onderdeel in het menu.');if(!state.companies.length&&['leads','kanban','calls','callbacks','feed'].includes(ui.route))return heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om leads op te volgen.',btn('Bedrijf toevoegen','new-company','primary'));switch(ui.route){case'seller-overview':return !company().id?heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om het verkopersoverzicht te bekijken.',btn('Bedrijf toevoegen','new-company','primary')):sellerDashboardPage();case'leads':return leadsPage();case'kanban':return kanbanPage();case'calls':return callsPage();case'callbacks':return callbacksPage();case'feed':return feedPage();case'reports':return reportsPage();case'sources':return sourcesPage();case'logbook':return sourceLogbookPage();case'deleted-leads':return deletedLeadsPage();case'all-companies':return adminOverviewPage();case'team':return teamPage();case'users':return usersPage();case'settings':return settingsPage();case'offer-settings':return steelPanel('offer-settings');case'archive':return steelPanel('archive');case'offers':return steelPanel('offers');case'customers':case'customer-fields':case'dv-products':return '<section data-crm-view="'+esc(ui.route)+'" data-viewer="'+esc(ui.userId)+'" data-company="'+esc(ui.companyId)+'"></section>';case'projects':return steelPanel('projects');case'uren':if(!isAccessOwner(currentUser())&&!currentUser().urenRole)return heading('Uren','Vraag de hoofdbeheerder om je een urenrol te geven.');return (isChief()?steelPanel('hours'):'')+'<div data-hours-slot></div>';case'nieuw':return '<section class="panel" data-preparation-view data-viewer="'+esc(ui.userId)+'"></section>';case'calculator':return calculatorPage();default:return dashboardPage();}}
 function dashboardPage(){return (isChief()?controlekamerPage():sellerDashboardPage())+steelPanel('dashboard');}
 function sellerDashboardPage(){const all=workspaceLeads(),available=all.filter(l=>eligible(l).allowed),todo=callbacks(),due=todo.filter(c=>new Date(c.dueAt)<=Date.now()),commitments=all.filter(l=>work(l).commitment).length,calc=all.filter(l=>work(l).calculation).length;return `${heading('Elke kans in beeld.','Van eerste signaal naar een goed gesprek. Dit is je werkvoorraad voor vandaag.',btn(`${icon('plus')} Nieuwe lead`,'new-lead','primary'))}<div class="stats-grid">${stat('Centrale leads',all.length,`${leadSources().length} bronnen`,'layers','blue')}${stat('Nu te bellen',available.length,`${all.length-available.length} binnen de belwachttijd`,'phone','green')}${stat('Terugbelafspraken',todo.length,`${due.length} vragen nu aandacht`,'calendar','amber')}${stat('Toezeggingen',commitments,`${calc} klaar voor calculatie`,'chart','blue')}</div><div class="content-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">AAN DE SLAG</div><h2>Kansen om op te pakken</h2></div><button class="button ghost small" data-route="leads">Alle leads bekijken</button></div><div class="filter-row dashboard-filters"><div class="tabs"><button class="tab ${ui.availability==='all'?'active':''}" data-action="dash-filter" data-value="all">Alle kansen</button><button class="tab ${ui.availability==='available'?'active':''}" data-action="dash-filter" data-value="available">Nu belbaar</button><button class="tab ${ui.owner==='me'?'active':''}" data-action="dash-filter" data-value="me">Mijn leads</button></div></div>${leadTable(filteredLeads().slice(0,6),true)}<div class="panel-bottom"><span>${filteredLeads().length} kansen in je selectie</span><button class="button secondary small" data-route="calls">${icon('phone')} Open mijn bellijst</button></div></section><div class="dashboard-right"><section class="panel"><div class="panel-head"><h2>Je terugbelmomenten</h2><span class="badge amber">${due.length} openstaand</span></div><div class="panel-body callback-list">${todo.slice(0,3).map(c=>callbackCard(c)).join('')||'<p class="muted">Je planning is helemaal bij.</p>'}</div><button class="panel-link" data-route="callbacks">Bekijk de volledige planning</button></section><section class="panel"><div class="panel-head"><h2>Laatste signalen</h2>${icon('activity')}</div><div class="news-list">${feedItems().slice(0,3).map(newsItem).join('')}</div><button class="panel-link" data-route="feed">Open de nieuwsfeed</button></section></div></div><section class="sources-strip"><div>${icon('link')}<strong>Je bronnen, op één plek</strong><span class="muted">Beheer de importinstellingen per bron.</span></div><div>${leadSources().map(s=>`${sourceBadge(s.id)}<span class="muted source-demo">${sourceImportStatus(s).label}</span>`).join('')}${canSee('sources')?'<button class="button ghost small" data-route="sources">Beheer bronnen</button>':''}</div></section>`;}
 const adminActivityNames={call:'Belmoment',note:'Notitie',status:'Statuswijziging',followup:'Terugbelafspraak',update:'Wijziging',source:'Bronupdate',result:'Resultaat'};

@@ -430,6 +430,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const accepting=new Set();
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
+    if(p.action==='calculationApplicants'){
+      if(!hasRouteAccess(u,'nieuw')||!s.companies.some(c=>canCalculate(u,c.id)))fail(403,'Je hebt geen calculatierechten.');
+      return customerStore.list().customers.map(({id,values})=>({id,name:values.name,city:values.city}));
+    }
     if(p.action==='openWorkspace'){
       const eligible=s.companies.filter(c=>canCalculate(u,c.id));
       if(!eligible.length)fail(403,'Je hebt geen calculatierechten. Vraag je hoofdbeheerder om toegang.');
