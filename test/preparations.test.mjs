@@ -1,0 +1,26 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {preparationQueue} from '../steel/preparations.mjs';
+
+test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij herhalen',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    const customers={linkedName:id=>id==='klant'?'Bouw BV':null};
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const queue=preparationQueue(db,customers,fail);
+    const companies=[{id:'a',name:'Bedrijf A'}],other=[{id:'b',name:'Bedrijf B'}];
+    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    queue.save(entry,companies);
+    queue.save(entry,companies);
+    const later=preparationQueue(db,customers,fail);
+    assert.equal(later.list(companies).rows.length,1);
+    assert.deepEqual(later.list(other).rows,[]);
+    assert.throws(()=>later.open(entry.id,other),{status:404});
+    assert.throws(()=>later.save({...entry,name:'Ander project'},companies),{status:409});
+    assert.throws(()=>later.save({...entry,deadline:'2026-11-31'},companies),{status:400});
+    const {id,company,...prepared}=entry;
+    assert.deepEqual(later.open(id,companies),prepared);
+    assert.ok(later.list(companies).rows[0].openedAt);
+  }finally{db.close();}
+});
