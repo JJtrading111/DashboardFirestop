@@ -44,6 +44,8 @@ class SteelWorkspace extends HTMLElement{
   connectedCallback(){
     this.key=cacheKey(this);this.view=this.getAttribute('view');this.cid=this.getAttribute('company')||'';
     this.isOfferPage=['offers','archive'].includes(this.view);
+    this.preparation=JSON.parse(this.dataset.preparationOffer||'null');
+    if(this.preparation)this.offerDialogId='new';
     this.offerView=initialOfferView();
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
     const projects=this.view==='projects';
@@ -271,20 +273,22 @@ class SteelWorkspace extends HTMLElement{
     this.shadowRoot.querySelector('[data-'+key+'="'+value+'"]').focus({preventScroll:true});
   }
   newOfferForm(){
-    const companyOptions=this.offerCompanies.map(c=>option(c.id,c.name,this.cid)).join('');
+    const prepared=this.preparation;
+    const companyOptions=this.offerCompanies.filter(c=>!prepared||c.id===prepared.company).map(c=>option(c.id,c.name,prepared?.company??this.cid)).join('');
     return `<form class="new-offer-form">
+      ${prepared?hidden('preparationId',prepared.id):''}
       <div class="new-offer-body"><section class="new-offer-project" aria-labelledby="new-project-heading">
         <h3 id="new-project-heading">Projectgegevens</h3>
-        ${field('Projectnaam','name','','text','required maxlength="180" placeholder="Naam van het project" autofocus')}
+        ${field('Projectnaam','name',prepared?.name??'','text',prepared?'readonly':'required maxlength="180" placeholder="Naam van het project" autofocus')}
         <div class="new-offer-pair"><label>Eigen bedrijf<select name="company">${companyOptions}</select></label>
-        <label>Offertesoort<select name="offerType" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label></div>
+        <label>Offertesoort<select name="offerType" required>${prepared?option(prepared.kind,prepared.kind,prepared.kind):'<option value="">Kies ST of DV</option><option>ST</option><option>DV</option>'}</select></label></div>
         <div class="new-offer-pair">${field('Offertenummer','offerNumber','','text','maxlength="80" placeholder="Automatisch"')}
         <label>Offertebedrag (€)<input name="manualAmount" inputmode="decimal" placeholder="0,00" aria-describedby="new-amount-tax"></label></div>
         <small id="new-amount-tax">Bedrag exclusief btw</small>
       </section>
       <section class="new-offer-client" aria-labelledby="new-client-heading"><h3 id="new-client-heading">Klant</h3>
-        <div data-offer-crm data-customer-ref=""></div>
-        ${field('Bedrijf (klant)','customer','','text','required maxlength="180" placeholder="Bedrijfsnaam"')}
+        ${prepared?'':'<div data-offer-crm data-customer-ref=""></div>'}
+        ${field('Bedrijf (klant)','customer',prepared?.applicant??'','text',prepared?'readonly':'required maxlength="180" placeholder="Bedrijfsnaam"')}
       </section>
       <section class="new-offer-follow" aria-labelledby="new-follow-heading"><h3 id="new-follow-heading">Opvolging en planning</h3>
         <div class="new-offer-pair"><label>Aanbesteding / opdracht<select name="requestType" required><option value="">Kies een optie</option><option value="aanbesteding">Aanbesteding</option><option value="opdracht">Opdracht</option></select></label>
@@ -325,6 +329,9 @@ class SteelWorkspace extends HTMLElement{
   openOffer(id){
     const dialog=this.shadowRoot.querySelector('.offers-dialog'), job=this.offerJobs.find(j=>j.id===id);
     if(!dialog||(!job&&id!=='new')||(id==='new'&&!this.offerCompanies.length)){this.offerDialogId=null;return;}
+    if(id==='new'&&this.preparation&&!this.offerCompanies.some(c=>c.id===this.preparation.company)){
+      this.offerDialogId=null;this.preparation=null;this.msg('Je hebt geen toegang meer tot het bedrijf van deze aanvraag.');return;
+    }
     this.offerDialogId=id;
     const canEdit=job&&this.offerCompanies.some(c=>c.id===job.company);
     dialog.classList.toggle('offer-detail',!!job);
@@ -334,7 +341,7 @@ class SteelWorkspace extends HTMLElement{
     dialog.innerHTML='<header><h2 id="offer-dialog-title">'+escape(job?offerRow(job).number:'Nieuwe offerte')+'</h2><button type="button" class="offers-dismiss" data-offer-close aria-label="Sluiten">×</button></header>'
       +details+'<p data-offers-message aria-live="polite"></p>';
     if(!dialog.open){
-      dialog.addEventListener('close',()=>{if(this.shadowRoot.querySelector('.offers-dialog')===dialog)this.offerDialogId=null;},{once:true});
+      dialog.addEventListener('close',()=>{if(this.shadowRoot.querySelector('.offers-dialog')===dialog){this.offerDialogId=null;this.preparation=null;}},{once:true});
       dialog.showModal();
     }
     const placeholder=dialog.querySelector('[data-offer-crm]');
@@ -501,6 +508,7 @@ class SteelWorkspace extends HTMLElement{
         form.closest('dialog[open]')?.close();
       }
       if(action==='createOffer'){
+        this.preparation=null;
         this.offerDialogId=result.id;
         Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
       }

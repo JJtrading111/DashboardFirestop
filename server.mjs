@@ -315,6 +315,8 @@ export function createApp(options={}){
  function scoped(s,actor,cid){
   const view=scopedCompany(s,actor,cid);
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
+  const monitor=steel.offerMonitor(actor,s);
+  if(monitor)view.state.offerMonitor=monitor;
   if(hasRouteAccess(actor,'users')){
     const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
     for(const user of view.state.users){

@@ -26,6 +26,53 @@ function browser(app){
     cmd:async(companyId,type,payload)=>(await request('/api/action',{type,companyId,payload})).result,
     state:()=>request('/api/steel/state')};
 }
+test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aanvragen bij tot hun offerte bestaat',async t=>{
+  const rows=[];
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
+    steelCalculator:({purpose,exchange,code})=>{
+      const ticket=exchange(code,purpose);
+      if(purpose==='sent-list')return rows;
+      assert.equal(purpose,'sent-snapshot');
+      return {projectId:ticket.projectId,cents:87251,days:1,pdf:Buffer.from('%PDF-test').toString('base64')};
+    }});
+  t.after(()=>app.close());
+  const admin=browser(app);await admin.request('/api/auth/login',{email:'beheer@example.test',password});
+  const cid='c-noord';
+  const other=(await admin.cmd(cid,'company.create',{name:'Bedrijf Zuid'})).company.id;
+  const values={name:'Aanvrager Noord',streetAndNumber:'Bouwstraat 10',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test',phone:'0301234567'};
+  const {customer}=await admin.request('/api/customers',{values});
+  const cfg=(await admin.state()).companies.find(c=>c.id===cid).config;
+  await admin.act(cid,'settings',{...cfg,nativeId:17});
+  const old={id:randomUUID(),company:cid,kind:'DV',name:'Aanvraag met deadline',customerId:customer.id,received:'2020-01-01',deadline:'2020-01-02'};
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now());
+  await admin.act(cid,'preparationSave',old);
+  await admin.act(other,'preparationSave',{...old,id:randomUUID(),company:other,name:'Aanvraag vandaag',deadline:today});
+  assert.equal((await admin.act(cid,'preparationOpen',{id:old.id})).preparationId,old.id);
+  const monitor=async()=>(await admin.request('/api/state')).state.offerMonitor.companies;
+  const row=async(id)=>(await monitor()).find(company=>company.id===id);
+  assert.deepEqual((await row(cid)).preparations.overdue.map(entry=>entry.id),[old.id]);
+  assert.deepEqual((await row(other)).preparations,{count:1,overdue:[]});
+  await admin.act(other,'createOffer',{preparationId:old.id,requestType:'opdracht'},404);
+  const input={preparationId:old.id,requestType:'opdracht',manualAmount:'1234,56'};
+  const {id}=await admin.act(cid,'createOffer',input);
+  assert.equal((await admin.act(cid,'createOffer',input)).id,id);
+  const record=await admin.act(cid,'createOffer',{offerType:'ST',requestType:'aanbesteding',name:'Tweede open offerte',customer:values.name.toLowerCase()});
+  assert.deepEqual((await row(cid)).preparations,{count:0,overdue:[]});
+  assert.deepEqual((await row(cid)).offers,{count:2,cents:123456,unpriced:1,applicants:[{name:values.name,count:2,cents:123456,unpriced:1}]});
+  const second={...old,id:randomUUID(),name:'Rechtstreeks vanuit Calculator'};
+  await admin.act(cid,'preparationSave',second);
+  rows.push(...[old,second].map(({id},index)=>({calc:12+index,nativeId:17,name:'Hernoemd in Calculator '+index,customer:values.name,customerRef:customer.id,registeredAt:'2026-03-30T12:00:00Z',intake:{kind:'DV',preparationId:id}})));
+  const synced=await admin.request('/api/steel/state?view=offers');
+  assert.equal(synced.jobs.find(job=>job.sentCalc===12).id,id);
+  assert.equal(synced.jobs.find(job=>job.id===id).offerType,'DV');
+  assert.deepEqual((await row(cid)).preparations,{count:0,overdue:[]});
+  assert.equal((await row(cid)).offers.count,3);
+  await admin.act(cid,'reportOfferLost',{job:record.id,reason:'Prijs te hoog'});
+  assert.equal((await row(cid)).offers.count,2);
+  const invite=await admin.cmd(cid,'invitation.create',{name:'Verkoper test',email:'verkoper-test@example.test',companyId:cid,role:'verkoper'});
+  const seller=browser(app);await seller.request('/api/auth/activate',{token:invite.token,name:'Verkoper test',password});
+  assert.equal((await seller.request('/api/state')).state.offerMonitor,undefined);
+});
 test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken bedrag',async t=>{
   const row={calc:7,nativeId:17,name:'Test opdracht',customer:'Testklant',registeredAt:'2026-12-04T10:00:00Z'};
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,

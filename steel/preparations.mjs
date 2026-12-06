@@ -5,16 +5,37 @@ export function preparationQueue(db, customerStore, fail) {
     createdAt INTEGER NOT NULL, openedAt INTEGER
   );
   CREATE INDEX IF NOT EXISTS preparation_company_deadline ON calculation_preparations(company, deadline);`);
+  if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(column=>column.name==='offerId'))
+    db.exec('ALTER TABLE calculation_preparations ADD COLUMN offerId TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS preparation_offer ON calculation_preparations(offerId) WHERE offerId IS NOT NULL');
   const get = db.prepare('SELECT * FROM calculation_preparations WHERE id=?');
+  const pending = db.prepare('SELECT * FROM calculation_preparations WHERE offerId IS NULL AND company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id');
+  const oldMatch = db.prepare(`SELECT * FROM calculation_preparations
+    WHERE company=? AND kind=? AND customerId=? AND name=? AND received=? AND deadline=? LIMIT 2`);
   const validDay = value => {
     if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
   return {
+    get:id=>get.get(id),
+    forCalculator(company, name, customerId, intake){
+      if(!intake||!customerId)return null;
+      if(intake.preparationId){
+        if(typeof intake.preparationId!=='string')return null;
+        const row=get.get(intake.preparationId);
+        return row?.company===company&&row.customerId===customerId&&row.kind===intake.kind?row:null;
+      }
+      if(!['ST','DV'].includes(intake.kind)||!validDay(intake.received)||!validDay(intake.deadline))return null;
+      const matches=oldMatch.all(company,intake.kind,customerId,name,intake.received,intake.deadline);
+      return matches.length===1?matches[0]:null;
+    },
+    link(id,offerId){
+      db.prepare('UPDATE calculation_preparations SET offerId=? WHERE id=? AND offerId IS NULL AND NOT EXISTS (SELECT 1 FROM calculation_preparations WHERE offerId=?)').run(offerId,id,offerId);
+    },
     list(companies){
       const ids=companies.map(c=>c.id);
-      const rows=db.prepare('SELECT * FROM calculation_preparations WHERE company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id').all(JSON.stringify(ids));
+      const rows=pending.all(JSON.stringify(ids));
       return {companies:companies.map(({id,name})=>({id,name})),rows};
     },
     save(p,companies){
@@ -33,12 +54,14 @@ export function preparationQueue(db, customerStore, fail) {
     async open(id,companies,resolveCompany){
       const row=typeof id==='string'&&get.get(id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
+      if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(!customerStore.linkedName(row.customerId))fail(409,'De aanvrager staat niet meer in het klantenbestand.');
       const nativeCompanyId=await resolveCompany(row.company);
       if(!Number.isSafeInteger(nativeCompanyId)||nativeCompanyId<=0)fail(409,'Koppel dit bedrijf eerst aan een calculatorbedrijf in Beheer.');
+      if(get.get(id)?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
       const {kind,name,customerId,received,deadline}=row;
-      return {kind,name,customerId,received,deadline,nativeCompanyId};
+      return {kind,name,customerId,received,deadline,nativeCompanyId,preparationId:id};
     }
   };
 }

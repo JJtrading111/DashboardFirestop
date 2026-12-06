@@ -25,7 +25,13 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
     assert.deepEqual(await later.open(id,companies,companyId=>{
       assert.equal(companyId,company);
       return 17;
-    }),{...prepared,nativeCompanyId:17});
+    }),{...prepared,nativeCompanyId:17,preparationId:id});
     assert.ok(later.list(companies).rows[0].openedAt);
+    assert.equal(later.forCalculator('a','Hernoemd','klant',{kind:entry.kind,preparationId:id}).id,id);
+    assert.equal(later.forCalculator('b',entry.name,'klant',{kind:entry.kind,preparationId:id}),null);
+    assert.equal(later.forCalculator('a',entry.name,'klant',entry).id,id);
+    later.link(id,'offerte-test');
+    assert.deepEqual(later.list(companies).rows,[]);
+    await assert.rejects(later.open(id,companies,()=>17),{status:409});
   }finally{db.close();}
 });

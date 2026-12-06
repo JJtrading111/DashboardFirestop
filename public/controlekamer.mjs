@@ -32,6 +32,36 @@ function healthAndActions(data,options){
  }).join('')+'</div></section><details class="ck-card ck-enter" data-ck-section="actions"'+(options.actionsExpanded===false?'':' open')+'>'+actionsHeading+'<div class="ck-actions">'+(actions.map(item=>'<div class="ck-action" data-ck-action-id="'+escape(item.id)+'" style="--company-color:'+color(item.color)+'"><span class="ck-action-stripe" aria-hidden="true"></span><div><h3>'+escape(item.title)+'</h3><p>'+escape(item.text)+'</p></div>'+actionButton(item)+'</div>').join('')||empty('Geen aandachtspunten voor deze selectie.'))+'</div></details></section>';
 }
 
+const euro=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
+const offerAmount=row=>row.count&&row.unpriced===row.count?'—':euro.format(row.cents/100);
+const offerUnknown=row=>row.unpriced?'<small>'+format(row.unpriced)+' zonder bedrag</small>':'';
+const deadlineDate=new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+function offerMonitor(data,options){
+ const rows=data.offerMonitor;
+ if(!rows?.length)return '';
+ const showOffers=rows.some(row=>row.offers),showNew=rows.some(row=>row.preparations);
+ const companyRows=rows.map(({id,name,offers,preparations})=>{
+  const overdue=preparations?.overdue.length??0;
+  return '<tr data-ck-offer-company="'+escape(id)+'"><th scope="row">'+escape(name)+'</th>'+
+    (showOffers?'<td>'+format(offers.count)+'</td><td>'+offerAmount(offers)+offerUnknown(offers)+'</td>':'')+
+    (showNew?'<td>'+format(preparations.count)+'</td><td'+(overdue?' class="ck-offer-overdue"':'')+'>'+format(overdue)+'</td>':'')+'</tr>';
+ }).join('');
+ const applicants=rows.filter(row=>row.offers?.applicants.length).map(({id,name,offers})=>
+  '<details class="ck-offer-applicants" data-ck-offer-applicants="'+escape(id)+'"'+(options.openApplicantGroups?.has(id)?' open':'')+'><summary data-ck-offer-group="'+escape(id)+'"><strong>'+escape(name)+'</strong><span>'+format(offers.applicants.length)+' '+(offers.applicants.length===1?'aanvrager':'aanvragers')+'</span></summary>'+
+  '<div class="ck-offer-scroll" tabindex="0" aria-label="Openstaande offertes per aanvrager bij '+escape(name)+'"><table><thead><tr><th scope="col">Aanvrager</th><th scope="col">Aantal</th><th scope="col">Bedrag excl. btw</th></tr></thead><tbody>'+offers.applicants.map(item=>
+    '<tr><th scope="row">'+escape(item.name)+'</th><td>'+format(item.count)+'</td><td>'+offerAmount(item)+offerUnknown(item)+'</td></tr>').join('')+'</tbody></table></div></details>').join('');
+ const overdue=rows.flatMap(row=>(row.preparations?.overdue??[]).map(entry=>({...entry,company:row.name})))
+   .sort((a,b)=>a.deadline.localeCompare(b.deadline)||a.name.localeCompare(b.name,'nl'));
+ return '<section class="ck-card ck-enter ck-offer-monitor" data-ck-section="offer-monitor">'+cardHeading(showOffers?'Offertes per bedrijf':'Offertes die nog gemaakt moeten worden')+
+  '<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes per bedrijf"><table><thead><tr><th scope="col">Bedrijf</th>'+
+  (showOffers?'<th scope="col">Openstaand</th><th scope="col">Open bedrag excl. btw</th>':'')+(showNew?'<th scope="col">Nog te maken</th><th scope="col">Te laat</th>':'')+
+  '</tr></thead><tbody>'+companyRows+'</tbody></table></div>'+
+  (showOffers?'<h3>Openstaande offertes per aanvrager</h3>'+(applicants||empty('Geen openstaande offertes voor deze selectie.')):'')+
+  (showNew?'<h3>Verstreken indieningsdatum</h3>'+(overdue.length?'<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes met verstreken indieningsdatum"><table><thead><tr><th scope="col">Indieningsdatum</th><th scope="col">Project</th><th scope="col">Bedrijf</th><th scope="col">Aanvrager</th></tr></thead><tbody>'+overdue.map(item=>
+    '<tr><td class="ck-offer-overdue"><time datetime="'+escape(item.deadline)+'">'+deadlineDate.format(new Date(item.deadline+'T00:00:00Z'))+'</time></td><th scope="row">'+escape(item.name)+' <small>'+escape(item.kind)+'</small></th><td>'+escape(item.company)+'</td><td>'+escape(item.applicant)+'</td></tr>').join('')+
+    '</tbody></table></div>'+actionButton({kind:'preparations'},'Open Nieuw','ck-text-action'):empty('Geen offertes over de indieningsdatum.')):'')+'</section>';
+}
+
 function kpis(data){
  const values=data.kpis||{},active=number(values.activeCallers),total=number(values.teamSize),ratio=total?active/total:0;
  const tiles=[['calls','Telefoontjes vandaag',values.calls,'Geregistreerde belmomenten','phone','blue'],['notes','Gespreksnotities',values.notes,'Vandaag vastgelegd','note','purple'],['status','Statuswijzigingen',values.status,'Vandaag vastgelegd','status','teal']];
@@ -62,7 +92,7 @@ function timeline(data,options){
 }
 
 export function renderControlekamer(data,options={}){
- return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+kpis(data)+companyTeamSignals(data)+healthAndActions(data,options)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
+ return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+kpis(data)+companyTeamSignals(data)+healthAndActions(data,options)+offerMonitor(data,options)+'<section class="ck-bottom-grid ck-grid" aria-label="Activiteit, pijplijn en tijdlijn"><div class="ck-analysis-stack">'+hourly(data)+pipeline(data)+'</div>'+timeline(data,options)+'</section><p class="ck-footer-note">Automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens</p></div>';
 }
 
 export function updateControlekamerClock(root,{seconds=30,busy=false,updated=false,error=''}={}){

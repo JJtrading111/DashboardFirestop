@@ -673,6 +673,17 @@ details[open]>.ck-actions-heading .ck-actions-chevron{transform:rotate(225deg)}
 .rail-trigger{position:relative;display:grid;justify-items:center;place-content:center;gap:5px;width:100%;min-height:57px;padding:7px 3px;border:1px solid transparent;border-radius:12px;background:transparent;color:#4f627d;font-size:11px;font-weight:650;line-height:1.2}
 .rail-trigger svg{width:20px;height:20px}
 .rail-trigger[data-nav-section="home"]{grid-template-columns:minmax(0,1fr)}
+.ck-offer-monitor{margin-block:16px;min-width:0}
+.ck-offer-monitor h3{margin:18px 0 8px;font-size:14px}
+.ck-offer-scroll{overflow:auto}
+.ck-offer-scroll table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ck-offer-scroll :is(th,td){text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1}
+.ck-offer-scroll thead th{background:#f5f7fb;color:#43546c;font-size:12px;white-space:nowrap}
+.ck-offer-scroll small{display:block;color:#52637b;font-weight:400}
+.ck-offer-applicants{border-bottom:1px solid #e4e9f1}
+.ck-offer-applicants summary{cursor:pointer;padding:9px 0}
+.ck-offer-applicants summary span{margin-inline-start:.6em;color:#52637b;font-size:12px}
+.ck-offer-overdue{color:#b42318;font-weight:700}
 .rail-trigger:hover,.rail-trigger:has(+.nav-panel:popover-open){background:#eaf0f9;color:#122744}
 .rail-trigger.is-current{background:#e6eeff;color:#1748bd;border-color:#d6e3ff}
 .rail-trigger.is-current::before{content:"";position:absolute;inset:10px auto 10px -11px;width:3px;border-radius:0 4px 4px 0;background:var(--blue)}

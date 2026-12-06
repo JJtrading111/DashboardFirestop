@@ -15,7 +15,11 @@ const requestedRoute=()=>routes.find(([id])=>id===location.hash.slice(1))?.[0];
 let directoryView;
 const collapsedMenuGroups=new Set();
 
-function steelPanel(view,lead=""){return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(view==="dashboard"&&isChief()?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}"></steel-workspace>`;}
+let offerPreparation=null;
+function steelPanel(view,lead=""){
+ const preparation=view==='offers'&&offerPreparation?.viewer===ui.userId?' data-preparation-offer="'+esc(JSON.stringify(offerPreparation.data))+'"':'';
+ return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(view==="dashboard"&&isChief()?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}"${preparation}></steel-workspace>`;
+}
 const preparationAction=(action,body={})=>api('/api/steel/action',{method:'POST',body:{action,...body}});
 async function mountPreparation(root,viewer,start,notice=''){
   root.innerHTML=`<header class="offers-header"><h1>Nieuw</h1><button type="button" class="offers-primary" data-new disabled><span aria-hidden="true">+</span> Nieuw traject</button></header>
@@ -28,7 +32,7 @@ async function mountPreparation(root,viewer,start,notice=''){
   refresh.onclick=()=>back();
   status.textContent='Trajecten laden…';
   try{
-    const {companies,rows}=await preparationAction('preparationList');
+    const {companies,rows,today,offerCompanies=[]}=await preparationAction('preparationList');
     if(!create.isConnected)return;
     const names=new Map(companies.map(c=>[c.id,c.name]));
     const date=value=>value.split('-').reverse().join('-');
@@ -36,13 +40,22 @@ async function mountPreparation(root,viewer,start,notice=''){
     root.querySelector('tbody').innerHTML=rows.map(row=>`<tr>
       <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span></td>
       <td>${esc(names.get(row.company))}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
-      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.openedAt?'Calculator geopend':'Te calculeren'}</td>
-      <td><button type="button" class="button secondary small" data-open="${esc(row.id)}">Calculatie starten</button></td></tr>`).join('')||
+      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.openedAt?'Calculator geopend':'Te calculeren'}${row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
+      <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}">Calculatie starten</button>
+      ${offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}</div></td></tr>`).join('')||
       '<tr><td colspan="8" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
     status.textContent=notice;
     create.disabled=false;
     create.onclick=()=>preparationForm(root,viewer,companies,start,back);
     root.querySelector('tbody').onclick=async event=>{
+      const offer=event.target.closest('[data-prepare-offer]');
+      if(offer){
+        const row=rows.find(item=>item.id===offer.dataset.prepareOffer);
+        if(row&&ui.userId===viewer&&ui.route==='nieuw'&&canOpenRoute('offers')){
+          offerPreparation={viewer,data:row};navTo('offers');
+        }
+        return;
+      }
       const button=event.target.closest('[data-open]');
       if(!button||button.disabled)return;
       button.disabled=true;
@@ -779,6 +792,7 @@ function render(){
  }else{
   $('#app').innerHTML=markup;
   if(ui.route==='calculator')preparedCalculation=null;
+  if(ui.route==='offers')offerPreparation=null;
   const slot=$('[data-preparation-view]');
   if(slot)mountPreparation(slot,ui.userId,data=>{
    if(!Number.isSafeInteger(data.nativeCompanyId)||data.nativeCompanyId<=0)throw Error('Het gekozen bedrijf kon niet worden overgenomen. Open het traject opnieuw.');
@@ -831,10 +845,21 @@ function controlekamerClock(){return{seconds:Math.max(0,Math.ceil((controlekamer
 function controlekamerHTML(){
  const data=buildControlekamer(state,{companyId:controlekamerState.companyId,type:controlekamerState.type,limit:controlekamerState.showAll?Number.MAX_SAFE_INTEGER:8});
  if(!canSee('sources'))data.health=data.health.filter(item=>item.key!=='sources');
+ if(state.offerMonitor){
+  const selected=new Map(data.selectedCompanies.map(company=>[company.id,company]));
+  data.offerMonitor=state.offerMonitor.companies.filter(company=>selected.has(company.id)).map(company=>({...selected.get(company.id),...company}));
+  const overdue=data.offerMonitor.filter(company=>company.preparations?.overdue.length).map(company=>{
+   const count=company.preparations.overdue.length;
+   return {id:'preparations-'+company.id,kind:'preparations',companyId:company.id,color:'#B42318',
+    title:count+(count===1?' offerte te laat':' offertes te laat'),text:company.name,label:'Open Nieuw'};
+  });
+  data.actions.unshift(...overdue);
+ }
  controlekamerState.companyId=data.companyId;
  const allEvents=data.companyId==='all'?data.events:buildControlekamer(state,{companyId:'all'}).events;
  const ids=new Set(allEvents.map(event=>event.id));controlekamerState.freshIds=controlekamerState.knownEvents?[...ids].filter(id=>!controlekamerState.knownEvents.has(id)):[];controlekamerState.knownEvents=ids;
- return renderControlekamer(data,{type:controlekamerState.type,showAll:controlekamerState.showAll,actionsExpanded:controlekamerState.actionsExpanded,...controlekamerClock(),freshIds:controlekamerState.freshIds});
+ const openApplicantGroups=new Set([...document.querySelectorAll('#controlekamer-root [data-ck-offer-applicants][open]')].map(group=>group.dataset.ckOfferApplicants));
+ return renderControlekamer(data,{type:controlekamerState.type,showAll:controlekamerState.showAll,actionsExpanded:controlekamerState.actionsExpanded,openApplicantGroups,...controlekamerClock(),freshIds:controlekamerState.freshIds});
 }
 function controlekamerPage(){return '<div id="controlekamer-root">'+controlekamerHTML()+'</div>';}
 function mountControlekamerView(){
@@ -845,7 +870,7 @@ function renderControlekamerContent(focusTarget=document.activeElement){
  if(!isControlekamer())return;const root=$('#controlekamer-root');if(!root)return;
  const focus=root.contains(focusTarget)?{...focusTarget.dataset}:null,x=scrollX,y=scrollY,main=$('#main'),top=main?.scrollTop||0;
  disposeControlekamerView();root.innerHTML=controlekamerHTML();mountControlekamerView();
- if(focus){const target=[...root.querySelectorAll('button[data-action],summary[data-ck-actions-toggle]')].find(element=>Object.entries(focus).every(([key,value])=>element.dataset[key]===value));target?.focus({preventScroll:true});}
+ if(focus){const target=[...root.querySelectorAll('button[data-action],summary[data-ck-actions-toggle],summary[data-ck-offer-group]')].find(element=>Object.entries(focus).every(([key,value])=>element.dataset[key]===value));target?.focus({preventScroll:true});}
  if(main)main.scrollTop=top;window.scrollTo(x,y);
 }
 async function refreshControlekamer({manual=false}={}){
@@ -870,6 +895,7 @@ async function controlekamerAction(target){
  if(!isControlekamer())return;
  const actorSession=session,generation=authGeneration;
  const kind=target.dataset.kind,companyId=target.dataset.companyId||controlekamerState.companyId,userId=target.dataset.userId||'all',leadId=target.dataset.leadId;
+ if(kind==='preparations'&&canOpenRoute('nieuw')){navTo('nieuw');return;}
  if(kind==='logbook'){ui.adminReturn={route:ui.route,x:scrollX,y:scrollY};clearSourceLogbook();sourceLogbook.source=target.dataset.sourceId||'all';navTo('logbook');return;}
  if(kind==='report'){ui.adminCallsPeriod='today';openAdminCallReport(companyId,userId);return;}
  if(kind==='kanban'||kind==='callbacks'){

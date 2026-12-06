@@ -3,7 +3,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
 const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','accept-sent','archive-lost']);
 
-export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell}){
+export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   db.exec(`CREATE TABLE IF NOT EXISTS steel_sent_offers(
@@ -13,6 +13,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
   if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='request_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN request_type TEXT');
   const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'});
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
+  if(!db.prepare('PRAGMA table_info(steel_sent_customer)').all().some(col=>col.name==='intake'))db.exec('ALTER TABLE steel_sent_customer ADD COLUMN intake TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS steel_accepted_offers(job TEXT PRIMARY KEY,cents INTEGER NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS steel_archive_queue(job TEXT PRIMARY KEY,calc INTEGER NOT NULL,native_id INTEGER NOT NULL,retry INTEGER NOT NULL DEFAULT 0)');
   db.exec('CREATE TABLE IF NOT EXISTS steel_version_variants(job TEXT NOT NULL,v INTEGER NOT NULL,variant INTEGER,PRIMARY KEY(job,v))');
@@ -82,12 +83,19 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     if(!row.native_id)return;
     const cid=one('SELECT company FROM steel_settings WHERE native_id=?',row.native_id)?.company;
     if(!companies.has(cid))return;
-    const existing=row.case_id?one('SELECT * FROM steel_jobs WHERE id=? AND company=?',row.case_id,cid):
+    const meta=one('SELECT customer_ref,intake FROM steel_sent_customer WHERE calc=?',row.calc);
+    const preparation=preparations?.forCalculator(cid,row.name,meta?.customer_ref,meta?.intake?JSON.parse(meta.intake):null);
+    const knownJob=row.case_id||preparation?.offerId;
+    const existing=knownJob?one('SELECT * FROM steel_jobs WHERE id=? AND company=?',knownJob,cid):
       one('SELECT j.* FROM steel_jobs j JOIN steel_versions v ON v.job=j.id WHERE v.calc=? AND j.company=? ORDER BY v.created DESC LIMIT 1',row.calc,cid);
     if(row.case_id&&!existing)return;
     const job=existing?.id||randomUUID();
     if(one('SELECT 1 FROM steel_sent_offers WHERE job=? AND calc<>?',job,row.calc))return;
     if(!existing)run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',job,cid,row.name,row.registered);
+    if(preparation){
+      if(!existing)run('UPDATE steel_offer_details SET kind=?,customer_ref=?,customer=? WHERE job=?',preparation.kind,preparation.customerId,preparation.applicant,job);
+      preparations.link(preparation.id,job);
+    }
     const details=one('SELECT request_type,contact_date FROM steel_offer_details WHERE job=?',job);
     const type=details.request_type||row.request_type;
     if(type==='aanbesteding'||type==='opdracht'){
@@ -134,14 +142,22 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
         if(!Number.isSafeInteger(row.calc)||row.calc<1||typeof row.name!=='string'||!row.name.trim()||!Number.isFinite(Date.parse(row.registeredAt)))continue;
         const moved=Date.parse(row.movedAt);
         if(row.customerRef||row.contactRef||row.contactName){
-          run('INSERT INTO steel_sent_customer VALUES(?,?,?,?) ON CONFLICT(calc) DO UPDATE SET customer_ref=excluded.customer_ref,contact_ref=excluded.contact_ref,contact_name=excluded.contact_name',
-            row.calc,row.customerRef||null,row.contactRef||null,row.contactName||null);
+          const intake=row.intake?JSON.stringify(row.intake):null;
+          run(`INSERT INTO steel_sent_customer(calc,customer_ref,contact_ref,contact_name,intake) VALUES(?,?,?,?,?) ON CONFLICT(calc) DO UPDATE SET
+            customer_ref=excluded.customer_ref,contact_ref=excluded.contact_ref,contact_name=excluded.contact_name,intake=coalesce(excluded.intake,steel_sent_customer.intake)`,
+            row.calc,row.customerRef||null,row.contactRef||null,row.contactName||null,intake);
         }
         run(`INSERT INTO steel_sent_offers(calc,native_id,company_name,name,case_id,customer,moved,registered,request_type)
           VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(calc) DO UPDATE SET native_id=excluded.native_id,request_type=coalesce(excluded.request_type,steel_sent_offers.request_type) WHERE steel_sent_offers.job IS NULL`,
           row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt),['aanbesteding','opdracht'].includes(row.requestType)?row.requestType:null);
       }
       for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
+      for(const row of rows.filter(row=>row.intake&&row.customerRef)){
+        const linked=one('SELECT x.job,x.name,j.company FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job WHERE x.calc=?',row.calc);
+        if(!linked)continue;
+        const preparation=preparations?.forCalculator(linked.company,linked.name,row.customerRef,row.intake);
+        if(preparation&&!preparation.offerId)preparations.link(preparation.id,linked.job);
+      }
       for(const row of rows)if(row.acceptedAt)applyAcceptance(row.calc,row.nativeId,row.acceptedCents,row.acceptedAt,row.acceptedBy);
     });
   }

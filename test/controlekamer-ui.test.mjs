@@ -83,6 +83,37 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  async function selectCompany(f,id){await chip(f,id).click();assert.equal(await chip(f,id).getAttribute('aria-pressed'),'true');}
  async function back(f){const button=f.page.getByRole('button',{name:'Terug naar Controlekamer',exact:true});await button.click();await f.page.locator('.controlekamer').waitFor({state:'visible'});}
 
+ await t.test('offertes per bedrijf en aanvrager en een te late offerte vanuit Nieuw',async t=>{
+  const f=await fixture(t);
+  const post=async(path,body)=>{const response=await f.dispatch(path,{method:'POST',headers:f.current.headers,body});assert.equal(response.status,200,response.bytes.toString());return response.json();};
+  const company=f.guard.id, values={name:'Aanvrager voor controle',streetAndNumber:'Bouwstraat 10',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test',phone:'0301234567'};
+  const {customer}=await post('/api/customers',{values});
+  const act=(action,p)=>post('/api/steel/action',{action,company,...p});
+  await act('preparationSave',{id:randomUUID(),kind:'ST',name:'Verlopen aanvraag',customerId:customer.id,received:'2020-01-01',deadline:'2020-01-03'});
+  await act('createOffer',{offerType:'DV',requestType:'opdracht',name:'Al open',customerId:customer.id,manualAmount:'800,25'});
+  await f.page.getByRole('button',{name:'Nu vernieuwen'}).click();
+  const dashboard=section(f,'offer-monitor');
+  await dashboard.getByText('Verlopen aanvraag').waitFor();
+  await selectCompany(f,'c-noord');
+  assert.equal(await dashboard.getByText('Verlopen aanvraag').count(),0);
+  await selectCompany(f,company);
+  const group=dashboard.locator('[data-ck-offer-applicants]');await group.locator('summary').click();
+  await group.getByText('Aanvrager voor controle',{exact:true}).waitFor();
+  assert.match(await group.innerText(),/800,25/);
+  await section(f,'actions').locator('[data-ck-action-id="preparations-'+company+'"]').getByRole('button',{name:'Open Nieuw'}).click();
+  await f.page.getByRole('button',{name:'Offerte aanmaken',exact:true}).click();
+  const dialog=f.page.getByRole('dialog',{name:'Nieuwe offerte'});
+  assert.equal(await dialog.getByLabel('Projectnaam').inputValue(),'Verlopen aanvraag');
+  assert.equal(await dialog.getByLabel('Eigen bedrijf').inputValue(),company);
+  await dialog.getByLabel('Aanbesteding / opdracht').selectOption('opdracht');
+  await dialog.getByRole('button',{name:'Offerte opslaan'}).click();
+  await f.page.waitForFunction(()=>document.querySelector('steel-workspace')?.shadowRoot?.querySelector('.offer-detail[open]'));
+  await f.page.goto(origin+'/#dashboard');
+  await f.page.getByRole('button',{name:'Nu vernieuwen'}).click();
+  await dashboard.getByText('Geen offertes over de indieningsdatum.').waitFor();
+  assert.deepEqual(f.errors,[]);
+ });
+
  await t.test('all sections use actual today records, deduplicate calls and keep archived history out of active work',async t=>{
   const f=await fixture(t);assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');
   for(const key of ['health','actions','kpis','companies','team','signals','hours','pipeline','timeline'])assert.equal(await section(f,key).count(),1,key);
