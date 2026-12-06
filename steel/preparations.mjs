@@ -8,6 +8,8 @@ export function preparationQueue(db, customerStore, fail) {
   if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(column=>column.name==='offerId'))
     db.exec('ALTER TABLE calculation_preparations ADD COLUMN offerId TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS preparation_offer ON calculation_preparations(offerId) WHERE offerId IS NOT NULL');
+  if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(column=>column.name==='projectType'))
+    db.exec("ALTER TABLE calculation_preparations ADD COLUMN projectType TEXT CHECK(projectType IN ('aanbesteding','opdracht'))");
   const get = db.prepare('SELECT * FROM calculation_preparations WHERE id=?');
   const pending = db.prepare('SELECT * FROM calculation_preparations WHERE offerId IS NULL AND company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id');
   const oldMatch = db.prepare(`SELECT * FROM calculation_preparations
@@ -45,8 +47,10 @@ export function preparationQueue(db, customerStore, fail) {
       if(typeof p.id!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(p.id))fail(400,'Ongeldig trajectnummer.');
       const applicant=typeof p.customerId==='string'&&customerStore.linkedName(p.customerId);
       if(!applicant)fail(400,'Kies een actief bedrijf uit het klantenbestand.');
-      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline};
-      db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      const projectType=p.projectType===undefined?'aanbesteding':p.projectType;
+      if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
+      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType};
+      db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
       const saved=get.get(p.id);
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
       return {id:saved.id};
@@ -61,7 +65,7 @@ export function preparationQueue(db, customerStore, fail) {
       if(get.get(id)?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
       const {kind,name,customerId,received,deadline}=row;
-      return {kind,name,customerId,received,deadline,nativeCompanyId,preparationId:id};
+      return {kind,name,customerId,received,deadline,...(row.projectType?{projectType:row.projectType}:{}),nativeCompanyId,preparationId:id};
     }
   };
 }

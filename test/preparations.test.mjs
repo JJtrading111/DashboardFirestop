@@ -10,7 +10,12 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
     const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
     const queue=preparationQueue(db,customers,fail);
     const companies=[{id:'a',name:'Bedrijf A'}],other=[{id:'b',name:'Bedrijf B'}];
-    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',projectType:'opdracht',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    const alternate={...entry,name:'Ander traject',id:'f2b0aa1e-b63c-46e8-aa65-b7ce65aaa021',projectType:undefined};
+    queue.save(alternate,companies);
+    assert.equal(queue.get(alternate.id).projectType,'aanbesteding');
+    queue.link(alternate.id,'offerte-standaard');
+    assert.throws(()=>queue.save({...entry,projectType:'onbekend'},companies),{status:400});
     queue.save(entry,companies);
     queue.save(entry,companies);
     const later=preparationQueue(db,customers,fail);
