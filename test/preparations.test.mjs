@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {preparationQueue} from '../steel/preparations.mjs';
 
-test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij herhalen',()=>{
+test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij herhalen',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
     const customers={linkedName:id=>id==='klant'?'Bouw BV':null};
@@ -16,11 +16,16 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
     const later=preparationQueue(db,customers,fail);
     assert.equal(later.list(companies).rows.length,1);
     assert.deepEqual(later.list(other).rows,[]);
-    assert.throws(()=>later.open(entry.id,other),{status:404});
+    await assert.rejects(later.open(entry.id,other,()=>17),{status:404});
     assert.throws(()=>later.save({...entry,name:'Ander project'},companies),{status:409});
     assert.throws(()=>later.save({...entry,deadline:'2026-11-31'},companies),{status:400});
     const {id,company,...prepared}=entry;
-    assert.deepEqual(later.open(id,companies),prepared);
+    await assert.rejects(later.open(id,companies,()=>null),{status:409});
+    assert.equal(later.list(companies).rows[0].openedAt,null);
+    assert.deepEqual(await later.open(id,companies,companyId=>{
+      assert.equal(companyId,company);
+      return 17;
+    }),{...prepared,nativeCompanyId:17});
     assert.ok(later.list(companies).rows[0].openedAt);
   }finally{db.close();}
 });

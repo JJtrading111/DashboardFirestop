@@ -30,13 +30,15 @@ export function preparationQueue(db, customerStore, fail) {
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
       return {id:saved.id};
     },
-    open(id,companies){
+    async open(id,companies,resolveCompany){
       const row=typeof id==='string'&&get.get(id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(!customerStore.linkedName(row.customerId))fail(409,'De aanvrager staat niet meer in het klantenbestand.');
+      const nativeCompanyId=await resolveCompany(row.company);
+      if(!Number.isSafeInteger(nativeCompanyId)||nativeCompanyId<=0)fail(409,'Koppel dit bedrijf eerst aan een calculatorbedrijf in Beheer.');
       db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
       const {kind,name,customerId,received,deadline}=row;
-      return {kind,name,customerId,received,deadline};
+      return {kind,name,customerId,received,deadline,nativeCompanyId};
     }
   };
 }
