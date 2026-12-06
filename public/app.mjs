@@ -63,7 +63,12 @@ async function preparationForm(root, viewer, companies, start, back) {
       <label class="field" data-company>Bedrijf<select name="company" required></select></label>
       <label class="field">Soort<select name="kind" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>
       <label class="field">Projectnaam<input name="name" required minlength="2" maxlength="254"></label>
-      <label class="field">Aanvrager<select name="customerId" required><option value="">Kies een bedrijf</option></select></label>
+      <div class="field">
+        <label for="applicant-search">Aanvrager</label>
+        <input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled>
+        <select id="applicant-list" name="customerId" aria-label="Kies een bedrijf uit het klantenbestand" required><option value="">Kies een bedrijf</option></select>
+        <small data-search-status role="status"></small>
+      </div>
       <label class="field">Datum binnenkomst<input type="date" name="received" required></label>
       <label class="field">Indieningsdatum<input type="date" name="deadline" required></label>
       <p role="status">Klanten laden…</p>
@@ -77,7 +82,24 @@ async function preparationForm(root, viewer, companies, start, back) {
   fields.company.value=companies.find(c=>c.id===(draft.company||ui.companyId))?.id||companies[0].id;
   form.querySelector('[data-company]').hidden=companies.length===1;
   const buttons=[...form.querySelectorAll('[type=submit]')];
-  const status=form.querySelector('[role=status]'), retry=form.querySelector('[type=button]');
+  const status=form.querySelector('p[role=status]'), retry=form.querySelector('[type=button]');
+  const search=form.querySelector('#applicant-search'), select=fields.customerId;
+  const searchStatus=form.querySelector('[data-search-status]');
+  let applicants=[];
+  const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
+  function filterApplicants(selectedId){
+    const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);
+    const matches=applicants.filter(c=>terms.every(term=>c.searchText.includes(term)));
+    select.replaceChildren(new Option(matches.length?'Kies een bedrijf':'Geen bedrijven gevonden',''));
+    for(const c of matches)select.add(new Option(c.label,c.id));
+    select.value=matches.some(c=>c.id===selectedId)?selectedId:'';
+    select.size=terms.length&&matches.length?Math.min(6,matches.length+1):1;
+    searchStatus.textContent=terms.length?(matches.length===0?'Geen bedrijven gevonden.':matches.length===1?'1 bedrijf gevonden.':matches.length+' bedrijven gevonden.'):'';
+  }
+  search.oninput=()=>filterApplicants(select.value);
+  search.onkeydown=event=>{
+    if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault();select.focus();}
+  };
   for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
   const values=()=>Object.fromEntries(new FormData(form));
   const validate=()=>{
@@ -87,7 +109,7 @@ async function preparationForm(root, viewer, companies, start, back) {
   validate();
   form.oninput=()=>{
     validate();
-    try { sessionStorage.setItem(key,JSON.stringify({...values(),customerId:fields.customerId.value||draft.customerId||''})); } catch {}
+    try { sessionStorage.setItem(key,JSON.stringify({...values(),customerId:search.disabled?(draft.customerId||''):select.value})); } catch {}
   };
   form.onsubmit=async event=>{
     event.preventDefault();
@@ -112,8 +134,12 @@ async function preparationForm(root, viewer, companies, start, back) {
     retry.hidden=true;
     try {
       const customers=await api('/api/steel/action',{method:'POST',body:{action:'calculationApplicants'}});
-      for(const c of customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')))fields.customerId.add(new Option(c.city?c.name+' · '+c.city:c.name,c.id));
-      fields.customerId.value=draft.customerId||'';
+      applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=>{
+        const label=c.city?c.name+' · '+c.city:c.name;
+        return {id:c.id,label,searchText:normalize(label)};
+      });
+      filterApplicants(draft.customerId||'');
+      search.disabled=!customers.length;
       status.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
       buttons.forEach(b=>b.disabled=!customers.length);
     } catch(error){status.textContent=error.message;retry.hidden=false;}
