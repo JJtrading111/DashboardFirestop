@@ -119,8 +119,12 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  await t.test('the desktop navigation rail opens one panel at a time and closes on selection or Escape',async t=>{
   const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Leads',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
   const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
+  const home=rail.getByRole('button',{name:'Controlekamer',exact:true});
+  await f.page.goto(origin+'/');await f.page.reload();await f.page.locator('.controlekamer').waitFor();
+  assert.equal(await rail.locator('.rail-trigger').first().getAttribute('data-route'),'dashboard');
+  assert.equal(await home.getAttribute('aria-current'),'page');
   assert.ok((await rail.boundingBox()).width<100);
-  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Leads');
+  assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
   assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
   const calculator=rail.getByRole('button',{name:'Calculator',exact:true});await calculator.click();
@@ -131,24 +135,25 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await rail.locator('.brand').click();await f.page.waitForURL('**/#dashboard');
   await f.page.locator('steel-workspace[view="calculator"]').waitFor({state:'detached'});
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
-  assert.equal(await salesPanel.locator('[aria-current="page"]').innerText(),'Controlekamer');
+  assert.equal(await salesPanel.locator('[data-route="dashboard"]').count(),0);
   const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
   assert.ok(panelBox.x>=railBox.x+railBox.width&&panelBox.x+panelBox.width<=f.page.viewportSize().width);
   await management.click();await managementPanel.waitFor({state:'visible'});assert.equal(await salesPanel.isVisible(),false);
   await f.page.keyboard.press('Escape');await managementPanel.waitFor({state:'hidden'});
-  await management.click();await managementPanel.getByRole('button',{name:'Bedrijven & gebruikers'}).click();
+  await management.click();await managementPanel.locator('[data-route="team"]').click();
   await f.page.waitForURL('**/#team');assert.equal(await managementPanel.isVisible(),false);
   assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Beheer');
   assert.equal(await f.page.evaluate(()=>document.activeElement?.id),'main');
   assert.equal(await management.evaluate(button=>button.classList.contains('is-current')),true);
-  await sales.click();await salesPanel.getByRole('button',{name:'Controlekamer'}).click();
+  await home.click();
   await f.page.locator('.controlekamer').waitFor();
-  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Leads');
+  assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
+  assert.equal(await home.getAttribute('aria-current'),'page');
   assert.equal(await salesPanel.isVisible(),false);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('the original administrator can hide menu sections for a colleague',async t=>{
-  const f=await fixture(t);await f.page.goto(origin+'/#team');
+  const f=await fixture(t);await f.page.goto(origin+'/#users');
   const access=f.page.locator('[data-action="edit-access"][data-id="'+f.jacco.user.id+'"]');
   await access.click();await f.page.waitForURL('**/#settings');const form=f.page.locator('#navigation-access-form');
   assert.equal(await form.locator('[data-menu-user]').inputValue(),f.jacco.user.id);
@@ -165,6 +170,9 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await seller.page.getByRole('heading',{name:'Geen toegang'}).waitFor();
   assert.equal(await seller.page.locator('[data-nav-section="sales"]').count(),0);
   assert.equal(await seller.page.locator('.lead-title').count(),0);
+  await seller.page.goto(origin+'/');
+  assert.equal(await seller.page.locator('[data-nav-section="home"]').count(),0);
+  await seller.page.getByRole('heading',{name:'Geen toegang'}).waitFor({state:'hidden'});
   assert.deepEqual(f.errors,[]);assert.deepEqual(seller.errors,[]);
  });
 

@@ -46,8 +46,9 @@ test('menu order is persisted for all accounts, including an account with settin
  const f=await fixture(t),seller=await f.member();
  const order={sections:['calculator','management','sales','uren','offers','projects'],items:{sales:['reports','calls'],management:['settings','team']}};
  const result=accepted(await f.owner.action('navigation.update',{order})).result.navigationOrder;
- assert.deepEqual(result.sections,[...order.sections,'archive','customers','dv-products']);assert.deepEqual(result.items.sales.slice(0,2),['reports','calls']);
- assert.equal(result.items.sales.length,navigationSections[0].items.length);
+ assert.deepEqual(result.sections,['home',...order.sections,'archive','customers','dv-products']);assert.deepEqual(result.items.sales.slice(0,2),['reports','calls']);
+ assert.deepEqual(result.items.home,['dashboard']);
+ assert.equal(result.items.sales.length,navigationSections.find(section=>section.key==='sales').items.length);
  accepted(await f.owner.action('user.menu-access',{userId:seller.user.id,permissions:{settings:false}}));
  const before=await seller.state();assert.deepEqual(before.settings.navigationOrder,result);assert.equal(hasRouteAccess(before.users.find(user=>user.id===seller.user.id),'settings'),false);
  assert.ok(f.stored().feed.some(item=>item.text==='Menuvolgorde bijgewerkt.'));
@@ -172,7 +173,7 @@ test('the original administrator can change menu order after deleting the final 
  accepted(await f.owner.action('user.update',{userId:f.owner.user.id,companyId:null,role:'hoofdbeheerder'}));
  accepted(await f.owner.action('company.delete',{companyId:'c-noord',confirmed:true},'c-noord'));
  const result=accepted(await f.owner.action('navigation.update',{order:{sections:['management']}},''));
- assert.equal(result.state.companies.length,0);assert.equal(result.state.settings.navigationOrder.sections[0],'management');
+ assert.equal(result.state.companies.length,0);assert.deepEqual(result.state.settings.navigationOrder.sections.slice(0,2),['home','management']);
 });
 
 test('Uren uses dashboard identities and only the owner can assign roles',async t=>{

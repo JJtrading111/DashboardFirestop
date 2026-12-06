@@ -3,7 +3,8 @@ export {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} fro
 export {buildCallReport} from './call-report.mjs';
 
 export const navigationSections=[
- {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['dashboard','Overzicht','grid'],['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
+ {key:'home',access:'leads',title:'Controlekamer',shape:'grid',directRoute:'dashboard',items:[['dashboard','Controlekamer','grid']]},
+ {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings'],['offer-settings','Offertes','mail']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
@@ -67,7 +68,7 @@ export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeh
 export function orderedNavigation(settings={}){
  const order=settings?.navigationOrder,sectionIds=Array.isArray(order?.sections)?order.sections:[];
  const rank=(ids,known)=>[...new Set([...ids.filter(id=>typeof id==='string'&&known.includes(id)),...known])];
- return rank(sectionIds,navigationSections.map(section=>section.key)).map(key=>{
+ return rank(['home',...sectionIds],navigationSections.map(section=>section.key)).map(key=>{
   const section=navigationSections.find(section=>section.key===key),ids=Array.isArray(order?.items?.[key])?order.items[key]:[];
   return{...section,items:rank(ids,section.items.map(([id])=>id)).map(id=>section.items.find(([route])=>route===id))};
  });
