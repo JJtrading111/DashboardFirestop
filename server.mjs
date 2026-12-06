@@ -1,5 +1,6 @@
 import http from 'node:http';
 import {steelWorkflow} from './steel/workflow.mjs';
+import {createSenderStore} from './steel/senders.mjs';
 import {steelHourStores} from './steel/hours.mjs';
 import {createCustomerStore} from './customer-store.mjs';
 import {createDvProducts} from './dv-products.mjs';
@@ -602,6 +603,7 @@ export function createApp(options={}){
     if(s.users.some(user=>user.companyId===targetId))fail(409,'Dit bedrijf heeft nog gebruikers. Verplaats eerst alle gebruikers naar een ander bedrijf.');
     const removedAt=iso(Date.now());s.archivedCompanies??=[];s.archivedCompanies.push({...target,deletedAt:removedAt,deletedById:actor.id,deletedByName:actor.name});s.companies=s.companies.filter(item=>item.id!==targetId);
     const revokedInvitations=Number(db.prepare("UPDATE invitations SET status='revoked' WHERE company_id=? AND status='pending'").run(targetId).changes);
+    senderStore.forget('company',targetId);
     addFeed(s,actor,targetId,`Bedrijf verwijderd: ${target.name}. Historische telefoontjes en resultaten zijn bewaard.`);
     result={deleted:true,companyId:targetId,revokedInvitations};break;
    }
@@ -666,6 +668,7 @@ export function createApp(options={}){
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
     db.prepare('DELETE FROM credentials WHERE user_id=?').run(target.id);
     db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);
+    senderStore.forget('user',target.id);
     db.prepare("UPDATE invitations SET status='revoked' WHERE status='pending' AND (user_id=? OR email=? COLLATE NOCASE)").run(target.id,target.email);
     s.users=s.users.filter(u=>u.id!==target.id);
     addFeed(s,actor,target.companyId||null,`Gebruiker verwijderd: ${target.name}`);
@@ -693,7 +696,8 @@ export function createApp(options={}){
     JOIN steel_jobs j ON j.id=d.job WHERE j.planned IS NOT NULL AND (? IS NULL OR j.company=?)`).all(company,company);
  }
  const steelHours=steelHourStores(dataDir,scheduledProjects);
- const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,transport:options.steelCalculator,customerStore});
+ const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
+ const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;

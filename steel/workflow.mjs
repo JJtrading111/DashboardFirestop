@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {steelIdentity} from './identity.mjs';
-import {graphMail} from './mail.mjs';
+import {createMailer} from './mail.mjs';
 import {sentOfferImport} from './sent-offers.mjs';
 import {isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
 
@@ -12,7 +12,8 @@ const calculator='https://firestop-calculatie-production.up.railway.app';
 const email=v=>typeof v==='string'&&v.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v);
 const chief=u=>u?.role==='hoofdbeheerder';
 const ts=()=>Date.now();
-export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,hours,mail=graphMail(),transport,writeState,customerStore}){
+export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,hours,mail,senders=null,transport,writeState,customerStore}){
+  mail=mail||createMailer({senders});
   db.exec(`CREATE TABLE IF NOT EXISTS steel_settings(company TEXT PRIMARY KEY,native_id INTEGER UNIQUE,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_profile_recovery(profile TEXT PRIMARY KEY,company TEXT);
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
@@ -25,6 +26,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_alerts(job TEXT PRIMARY KEY,handled INTEGER,actor TEXT,note TEXT NOT NULL DEFAULT '');
   UPDATE steel_mail SET status='onzeker',error='Verzending onderbroken. Controleer Verzonden items.' WHERE status='bezig';`);
   const query=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
+  // Het gekozen afzenderprofiel hoort bij het bericht; leeg betekent Microsoft 365 met het adres uit de bedrijfsinstellingen.
+  if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name==='sender_id'))db.exec("ALTER TABLE steel_mail ADD COLUMN sender_id TEXT NOT NULL DEFAULT ''");
   if(query('PRAGMA table_info(steel_jobs)').find(c=>c.name==='lead').notnull)transaction(()=>{
     db.exec(`ALTER TABLE steel_jobs RENAME TO steel_jobs_with_lead;
       CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
@@ -281,14 +284,27 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
     const workers=s.users.filter(a=>a.status==='actief'&&a.urenRole==='worker'&&hasRouteAccess(a,'uren')&&allowed(u,a.companyId,'plannen')).map(a=>({id:a.id,name:a.name,company:a.companyId}));
-    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{firstFollowup:firstFollowup(),upsellDays:upsellDays()}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
+    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{firstFollowup:firstFollowup(),upsellDays:upsellDays(),
+      ...(isNavigationAdmin(u)?{senders:senders?.list()??[]}:{}),mailSetup:{service:mail.serviceReady?.()??false,graph:mail.graphReady?.()??mail.ready(),secrets:senders?.ready()??false}}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
   }
   function template(s,job,company){return s.replaceAll('{project}',()=>job.name).replaceAll('{bedrijf}',()=>company.name);}
-  function enqueue(j,email,kind,actor){
+  /**
+   * Welke afzender hoort bij dit bericht? Eerst het afzenderprofiel van de
+   * gebruiker of het bedrijf; is dat er niet, dan het oude adres uit de
+   * bedrijfsinstellingen via Microsoft 365.
+   */
+  function senderFor(companyId,userId=''){
+    const profiel=senders?.resolve({companyId,userId})||null;
+    if(profiel)return {id:profiel.id,email:profiel.email};
+    const cfg=settings(companyId);
+    return cfg.sender&&(mail.graphReady?.()??mail.ready())?{id:'',email:cfg.sender}:null;
+  }
+  function enqueue(j,email,kind,actor,userId=''){
     const cfg=settings(j.company),co=readState().companies.find(c=>c.id===j.company);
-    if(!cfg.sender||!mail.ready())fail(409,'Configureer de bedrijfsafzender en Microsoft 365.');
-    run("INSERT OR IGNORE INTO steel_mail(id,job,v,email,kind,status,created,actor,sender,subject,message) VALUES(?,?,?,?,?,'wacht',?,?,?,?,?)",
-      randomUUID(),j.id,j.version,email,kind,ts(),actor,cfg.sender,template((kind==='herinnering'?'Herinnering – ':'')+cfg.subject,j,co),template(kind==='herinnering'?cfg.reminder:cfg.message,j,co));
+    const afzender=senderFor(j.company,userId);
+    if(!afzender)fail(409,'Stel eerst een afzender in bij Beheer → Offertes → Afzenders voor e-mail.');
+    run("INSERT OR IGNORE INTO steel_mail(id,job,v,email,kind,status,created,actor,sender,sender_id,subject,message) VALUES(?,?,?,?,?,'wacht',?,?,?,?,?,?)",
+      randomUUID(),j.id,j.version,email,kind,ts(),actor,afzender.email,afzender.id,template((kind==='herinnering'?'Herinnering – ':'')+cfg.subject,j,co),template(kind==='herinnering'?cfg.reminder:cfg.message,j,co));
   }
   let processing=false;
   async function drain(){
@@ -301,7 +317,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(!run("UPDATE steel_mail SET status='bezig' WHERE id=? AND status='wacht'",d.id).changes)continue;
         try{
           const version=one('SELECT pdf FROM steel_versions WHERE job=? AND v=?',d.job,d.v);
-          await mail.send({from:d.sender,to:d.email,subject:d.subject,text:d.message,pdf:Buffer.from(version.pdf).toString('base64')});
+          await mail.send({sender:d.sender_id||'',from:d.sender,to:d.email,subject:d.subject,text:d.message,pdf:Buffer.from(version.pdf).toString('base64')});
           transaction(()=>{run("UPDATE steel_mail SET status='aangeboden',error='' WHERE id=?",d.id);
             if(d.kind==='offerte')run('UPDATE steel_contacts SET due=? WHERE job=? AND email=?',ts()+settings(j.company).reminderWeeks*7*86400000,j.id,d.email);
             else run('UPDATE steel_contacts SET due=NULL WHERE job=? AND email=?',j.id,d.email);
@@ -315,7 +331,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!mail.ready())return;
     for(const j of query('SELECT j.*,c.email FROM steel_jobs j JOIN steel_contacts c ON c.job=j.id WHERE j.won IS NULL AND c.closed=0 AND c.due<=?',ts())){
       const cfg=settings(j.company);
-      if(cfg.autoReminder&&cfg.sender)enqueue(j,j.email,'herinnering','Planning');
+      if(cfg.autoReminder&&senderFor(j.company))enqueue(j,j.email,'herinnering','Planning');
     }
     await drain();
   }
@@ -348,6 +364,34 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         }
       });
       return {ok:true};
+    }
+    if(p.action==='sender.save'||p.action==='sender.delete'||p.action==='sender.test'){
+      if(!senders)fail(503,'Afzenders zijn hier niet beschikbaar.');
+      if(!isNavigationAdmin(u)||!hasRouteAccess(u,'offer-settings'))fail(403,'Alleen beschikbaar voor hoofdbeheer.');
+      if(p.action==='sender.delete'){senders.remove(String(p.sender||''));return {ok:true};}
+      if(p.action==='sender.test'){
+        const doel=String(p.to||u.email||'').trim().toLowerCase();
+        if(!email(doel))fail(400,'Vul een geldig adres in om de testmail naartoe te sturen.');
+        const gekozen=senders.get(String(p.sender||''));
+        if(!gekozen)fail(404,'Deze afzender bestaat niet meer.');
+        try{
+          await mail.test({sender:gekozen.id,to:doel});
+          senders.markTested(gekozen.id);
+          return {ok:true,to:doel};
+        }catch(error){
+          senders.markTested(gekozen.id,error.message);
+          fail(error.uncertain?202:400,error.message);
+        }
+      }
+      const bedrijven=Array.isArray(p.companies)?p.companies.map(String):[];
+      const gebruikers=Array.isArray(p.users)?p.users.map(String):[];
+      if(bedrijven.some(id=>!s.companies.some(c=>c.id===id)))fail(400,'Kies geldige bedrijven.');
+      if(gebruikers.some(id=>!s.users.some(x=>x.id===id&&x.status==='actief')))fail(400,'Kies geldige gebruikers.');
+      if(!bedrijven.length&&!gebruikers.length)fail(400,'Koppel de afzender aan minstens één bedrijf of gebruiker.');
+      const bewaard=senders.save({id:p.sender||'',name:p.name,email:p.email,replyTo:p.replyTo,route:p.route,host:p.host,
+        port:p.port,security:p.security,username:p.username,password:p.password,defaultFor:p.defaultFor},
+        {companyIds:bedrijven,userIds:gebruikers});
+      return {ok:true,sender:bewaard};
     }
     if(!co)fail(404,'Bedrijf niet gevonden.');
     const admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
@@ -497,7 +541,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!to.length||to.length>25||!to.every(email))fail(400,'Vul geldige ontvangers in (maximaal 25).');
       transaction(()=>{for(const recipient of to){const existing=one('SELECT * FROM steel_contacts WHERE job=? AND email=?',j.id,recipient);
         if(existing?.closed||p.action==='remind'&&!one("SELECT 1 FROM steel_mail WHERE job=? AND email=? AND v=? AND status='aangeboden' AND kind='offerte'",j.id,recipient,j.version))fail(409,'Deze ontvanger heeft geen openstaande verzonden offerte.');
-        run('INSERT OR IGNORE INTO steel_contacts(job,email) VALUES(?,?)',j.id,recipient);enqueue(j,recipient,p.action==='send'?'offerte':'herinnering',u.name);}});
+        run('INSERT OR IGNORE INTO steel_contacts(job,email) VALUES(?,?)',j.id,recipient);enqueue(j,recipient,p.action==='send'?'offerte':'herinnering',u.name,u.id);}});
       await drain();return {ok:true};
     }
     if(p.action==='retry'){
