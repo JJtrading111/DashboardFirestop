@@ -140,6 +140,15 @@ class SteelWorkspace extends HTMLElement{
       if(!d.mailCompanies.some(c=>c.id===this.reminderCompany))this.reminderCompany=d.mailCompanies[0].id;
       html+='<section class="card followup"><h2>Automatische herinneringen en e-mailopmaak</h2><label>Bedrijf<select name="reminderCompany" aria-label="Bedrijf">'+d.mailCompanies.map(c=>option(c.id,c.name,this.reminderCompany)).join('')+'</select></label><div data-reminder-editor>'+this.reminderForm()+'</div></section>';
     }
+    if(view==='offer-settings'&&d.mailCompanies?.length){
+      html+='<section class="card followup"><h2>Offertenummers per bedrijf</h2>'+d.mailCompanies.filter(c=>c.series).map(c=>{
+        const s=c.series;
+        return '<details><summary>'+escape(c.name)+'</summary><form>'+hidden('company',c.id)+hidden('seriesKey',s.key)+hidden('originalNext',s.next)+hidden('originalFormats',JSON.stringify(s.formats))+
+          field('Volgend volgnummer','next',s.next,'number','required min="1" max="999999999"')+
+          '<label>Nummerformaten (één per regel)<textarea name="formats" required>'+escape(s.formats.join('\n'))+'</textarea></label><p>De eerste regel geldt voor nieuwe trajecten. Gebruik {0000} voor het volgnummer en eventueel {jaar} en {type}.</p>'+
+          btn('saveOfferSeries','Nummering opslaan')+'</form></details>';
+      }).join('')+'</section>';
+    }
     if(view==='offer-settings'&&d.senders)html+=this.sendersCard();
     if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
     if(view==='dashboard'){
@@ -282,7 +291,7 @@ class SteelWorkspace extends HTMLElement{
         ${field('Projectnaam','name',prepared?.name??'','text',prepared?'readonly':'required maxlength="180" placeholder="Naam van het project" autofocus')}
         <div class="new-offer-pair"><label>Eigen bedrijf<select name="company">${companyOptions}</select></label>
         <label>Offertesoort<select name="offerType" required>${prepared?option(prepared.kind,prepared.kind,prepared.kind):'<option value="">Kies ST of DV</option><option>ST</option><option>DV</option>'}</select></label></div>
-        <div class="new-offer-pair">${field('Offertenummer','offerNumber','','text','maxlength="80" placeholder="Automatisch"')}
+        <div class="new-offer-pair">${field('Offertenummer','offerNumber',prepared?.offerNumber??'','text',prepared?.offerNumber?'readonly':'maxlength="80" placeholder="Automatisch"')}
         <label>Offertebedrag (€)<input name="manualAmount" inputmode="decimal" placeholder="0,00" aria-describedby="new-amount-tax"></label></div>
         <small id="new-amount-tax">Bedrag exclusief btw</small>
       </section>
@@ -478,6 +487,7 @@ class SteelWorkspace extends HTMLElement{
   async submit(form,button){
     if(this.busy||!button)return;
     const action=button.value,fd=new FormData(form),p={...Object.fromEntries(fd),action,company:fd.get('company')||this.cid};
+    if(action==='saveOfferSeries')p.formats=p.formats.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
     if(action==='saveReminderProfile'){
       p.rules=Object.fromEntries(reminderKinds.map(key=>[key,p[key]===''?null:Number(p[key])]));
       const interval=name=>p[name]===''?null:Number(p[name]);
