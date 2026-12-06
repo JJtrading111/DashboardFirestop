@@ -1,5 +1,4 @@
 import {getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin} from './model.mjs';
-import {mountPreparation} from './calculation-preparation.mjs';
 import {mountCustomers,mountCustomerFields} from './customers-ui.mjs';
 import {mountDvProducts} from './dv-products-ui.mjs';
 
@@ -17,6 +16,57 @@ let directoryView;
 const collapsedMenuGroups=new Set();
 
 function steelPanel(view,lead=""){return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(view==="dashboard"&&isChief()?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}"></steel-workspace>`;}
+async function mountPreparation(root, viewer, start) {
+  const key='calculation-preparation:'+viewer;
+  let draft={};
+  try { draft=JSON.parse(sessionStorage.getItem(key))||{}; } catch {}
+  root.innerHTML=`<div class="panel-head"><h1>Nieuw</h1></div>
+    <form class="panel-body form-grid">
+      <label class="field">Soort<select name="kind" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>
+      <label class="field">Projectnaam<input name="name" required minlength="2" maxlength="254"></label>
+      <label class="field">Aanvrager<select name="customerId" required><option value="">Kies een bedrijf</option></select></label>
+      <label class="field">Datum binnenkomst<input type="date" name="received" required></label>
+      <label class="field">Indieningsdatum<input type="date" name="deadline" required></label>
+      <p role="status">Klanten laden…</p>
+      <button type="button" class="button secondary" hidden>Opnieuw laden</button>
+      <button class="button primary" type="submit" disabled>Calculatie starten</button>
+    </form>`;
+  const form=root.querySelector('form'), fields=form.elements;
+  const status=form.querySelector('[role=status]'), retry=form.querySelector('[type=button]');
+  for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
+  const values=()=>Object.fromEntries(new FormData(form));
+  const validate=()=>{
+    fields.deadline.min=fields.received.value;
+    fields.namedItem('name').setCustomValidity(fields.namedItem('name').value.trim().length<2?'Vul minstens twee tekens in.':'');
+  };
+  validate();
+  form.oninput=()=>{
+    validate();
+    try { sessionStorage.setItem(key,JSON.stringify({...values(),customerId:fields.customerId.value||draft.customerId||''})); } catch {}
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    if(!form.reportValidity()||!fields.customerId.value)return;
+    const data=values();
+    data.name=data.name.trim();
+    start(data);
+    try { sessionStorage.removeItem(key); } catch {}
+  };
+  async function load(){
+    retry.hidden=true;
+    try {
+      const customers=await api('/api/steel/action',{method:'POST',body:{action:'calculationApplicants'}});
+      for(const c of customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')))fields.customerId.add(new Option(c.city?c.name+' · '+c.city:c.name,c.id));
+      fields.customerId.value=draft.customerId||'';
+      status.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
+      form.querySelector('[type=submit]').disabled=!customers.length;
+    } catch(error){status.textContent=error.message;retry.hidden=false;}
+  }
+  retry.onclick=load;
+  await load();
+}
+
 let preparedCalculation=null;
 function calculatorPage(){
  return '<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>'+steelPanel("calculator");
