@@ -25,28 +25,28 @@ async function mountPreparation(root,viewer,start,notice=''){
   root.innerHTML=`<header class="offers-header"><h1>Nieuw</h1><button type="button" class="offers-primary" data-new disabled><span aria-hidden="true">+</span> Nieuw traject</button></header>
     <div class="offers-toolbar"><strong data-count></strong><button type="button" class="button secondary" data-refresh>Vernieuwen</button></div>
     <p role="status"></p><div class="offers-table-frame"><div class="offers-scroll" tabindex="0" aria-label="Nieuwe trajecten"><table><thead><tr>
-    ${['ST/DV','Bedrijf','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
+    ${['ST/DV','Bedrijf','Offertenummer','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
     </tr></thead><tbody></tbody></table></div></div>`;
   const create=root.querySelector('[data-new]'),refresh=root.querySelector('[data-refresh]'),status=root.querySelector('[role=status]');
   const back=(message='')=>mountPreparation(root,viewer,start,typeof message==='string'?message:'');
   refresh.onclick=()=>back();
   status.textContent='Trajecten laden…';
   try{
-    const {companies,rows,today,offerCompanies=[]}=await preparationAction('preparationList');
+    const {companies,rows,today,previews={},offerCompanies=[]}=await preparationAction('preparationList');
     if(!create.isConnected)return;
     const names=new Map(companies.map(c=>[c.id,c.name]));
     const date=value=>value.split('-').reverse().join('-');
     root.querySelector('[data-count]').textContent=rows.length+' '+(rows.length===1?'traject':'trajecten');
     root.querySelector('tbody').innerHTML=rows.map(row=>`<tr>
       <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span>${row.projectType?'<span class="offer-request">'+(row.projectType==='opdracht'?'Opdracht':'Aanbesteding')+'</span>':''}</td>
-      <td>${esc(names.get(row.company))}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
+      <td>${esc(names.get(row.company))}</td><td>${esc(row.offerNumber||'–')}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
       <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.openedAt?'Calculator geopend':'Te calculeren'}${row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
       <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}">Calculatie starten</button>
       ${offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}</div></td></tr>`).join('')||
-      '<tr><td colspan="8" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
+      '<tr><td colspan="9" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
     status.textContent=notice;
     create.disabled=false;
-    create.onclick=()=>preparationForm(root,viewer,companies,start,back);
+    create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews);
     root.querySelector('tbody').onclick=async event=>{
       const offer=event.target.closest('[data-prepare-offer]');
       if(offer){
@@ -66,7 +66,7 @@ async function mountPreparation(root,viewer,start,notice=''){
     };
   }catch(error){status.textContent=error.message;}
 }
-async function preparationForm(root, viewer, companies, start, back) {
+async function preparationForm(root, viewer, companies, start, back, previews={}) {
   const requestId=crypto.randomUUID();
   const key='calculation-preparation:'+viewer;
   let draft={};
@@ -86,6 +86,7 @@ async function preparationForm(root, viewer, companies, start, back) {
         <select id="applicant-list" name="customerId" aria-label="Kies een bedrijf uit het klantenbestand" required><option value="">Kies een bedrijf</option></select>
         <small data-search-status role="status"></small>
       </div>
+      <label class="field">Verwacht offertenummer<output data-number></output></label>
       <label class="field">Datum binnenkomst<input type="date" name="received" required></label>
       <label class="field">Indieningsdatum<input type="date" name="deadline" required></label>
       <p role="status">Klanten laden…</p>
@@ -119,8 +120,10 @@ async function preparationForm(root, viewer, companies, start, back) {
   };
   if(draft.projectType==='opdracht')fields.namedItem('projectType').value='opdracht';
   for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
+  if(!draft.received)fields.received.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const values=()=>Object.fromEntries(new FormData(form));
   const validate=()=>{
+    form.querySelector('[data-number]').textContent=previews[fields.company.value]?.[fields.kind.value]||'Kies een bedrijf en soort';
     fields.deadline.min=fields.received.value;
     fields.namedItem('name').setCustomValidity(fields.namedItem('name').value.trim().length<2?'Vul minstens twee tekens in.':'');
   };
@@ -139,13 +142,13 @@ async function preparationForm(root, viewer, companies, start, back) {
     if(buttons[0].disabled)return;
     buttons.forEach(b=>b.disabled=true);
     try {
-      const {id}=await preparationAction('preparationSave',{...data,id:requestId});
+      const {id,offerNumber}=await preparationAction('preparationSave',{...data,id:requestId});
       try { sessionStorage.removeItem(key); } catch {}
       if(!form.isConnected)return;
       if(open){
         const prepared=await preparationAction('preparationOpen',{id});
         if(form.isConnected)start(prepared);
-      }else back('Traject opgeslagen.');
+      }else back('Traject opgeslagen met offertenummer '+offerNumber+'.');
     }catch(error){status.textContent=error.message;buttons.forEach(b=>b.disabled=false);}
   };
   async function load(){
