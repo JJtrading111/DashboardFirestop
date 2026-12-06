@@ -220,3 +220,8 @@
 .preparation-page .offers-toolbar { margin-bottom: 12px; }
 .preparation-page [role=status]:empty { display: none; }
 .preparation-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; grid-column: 1 / -1; }
+
+.preparation-type { grid-column: 1 / -1; margin: 0; padding: 0; border: 0; }
+.preparation-type legend { margin-bottom: 6px; }
+.preparation-type label { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; cursor: pointer; }
+.preparation-type input[type=radio] { width: 16px; height: 16px; margin: 0; accent-color: #1f4fd8; }
