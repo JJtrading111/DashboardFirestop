@@ -437,7 +437,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
       if(p.action==='preparationList')return preparations.list(companies);
       if(p.action==='preparationSave')return preparations.save(p,companies);
-      return preparations.open(p.id,companies);
+      return preparations.open(p.id,companies,async companyId=>{
+        await ensureCalculatorCompany(session,companyId);
+        return settings(companyId).nativeId;
+      });
     }
     if(p.action==='calculationApplicants'){
       if(!hasRouteAccess(u,'nieuw')||!s.companies.some(c=>canCalculate(u,c.id)))fail(403,'Je hebt geen calculatierechten.');
