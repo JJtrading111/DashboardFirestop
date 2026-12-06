@@ -51,7 +51,13 @@ async function fixture(t,{verstuur}={}){
     const browser=client();ok(await browser.request('/api/auth/activate',{method:'POST',body:{token:invitation.token,name,password}}));
     return browser;
   }
-  return {owner,member,client,noord,zuid,verzonden};
+  /** Een Calculator-aanmelding (lease) zoals de Calculator die krijgt bij het openen. */
+  async function lease(browser){
+    const open=ok(await browser.act('openWorkspace'));
+    const identity=ok(await browser.request('/api/steel/identity',{method:'POST',body:{code:open.code,purpose:'open'}}));
+    return identity.lease;
+  }
+  return {owner,member,client,noord,zuid,verzonden,lease};
 }
 
 test('een afzender toevoegen, koppelen en terugzien in het dashboard', async t=>{
@@ -127,4 +133,51 @@ test('een verwijderde gebruiker laat geen koppeling achter', async t=>{
   assert.deepEqual((await f.owner.steel()).senders[0].users,[]);
   ok(await f.owner.act('sender.delete',{sender:sender.id}));
   assert.deepEqual((await f.owner.steel()).senders,[]);
+});
+
+test('de Calculator haalt de afzenders op en laat het dashboard versturen', async t=>{
+  const f=await fixture(t);
+  // Het bedrijf moet aan een Calculator-bedrijf gekoppeld zijn; dat nummer gebruikt de Calculator.
+  const configs=ok(await f.owner.request('/api/steel/state')).companies;
+  ok(await f.owner.act('settings',{...configs.find(c=>c.id===f.noord).config,nativeId:15,threshold:25,company:f.noord}));
+  const sender=ok(await f.owner.act('sender.save',{name:'Flamestop Offertes',email:'offertes@flamestop.nl',route:'service',
+    companies:[f.noord],defaultFor:['company:'+f.noord]})).sender;
+
+  const beheerder=f.owner, code=await f.lease(beheerder);
+  const lijst=ok(await beheerder.request('/api/steel/offer-mail',{method:'POST',body:{lease:code,nativeId:15,action:'list'}}));
+  assert.equal(lijst.canSend,true);
+  assert.equal(lijst.defaultSender,sender.id);
+  assert.deepEqual(lijst.senders.map(s=>s.email),['offertes@flamestop.nl']);
+
+  const verstuurd=ok(await beheerder.request('/api/steel/offer-mail',{method:'POST',body:{lease:code,nativeId:15,action:'send',
+    sender:sender.id,to:'klant@example.nl',subject:'Offerte Hal Noord',text:'Beste,\n\nBijgaand de offerte.',
+    attachments:[{filename:'Offerte.pdf',content:Buffer.from('%PDF-1.4').toString('base64')}]}}));
+  assert.deepEqual(verstuurd.sent,['klant@example.nl']);
+  assert.equal(verstuurd.from,'offertes@flamestop.nl');
+  const opdracht=f.verzonden.at(-1);
+  assert.equal(opdracht.sender,sender.id);
+  assert.equal(opdracht.to,'klant@example.nl');
+  assert.equal(opdracht.subject,'Offerte Hal Noord');
+  assert.equal(opdracht.attachments.length,1);
+  assert.equal(Buffer.from(opdracht.attachments[0].content,'base64').toString(),'%PDF-1.4');
+});
+
+test('de Calculator kan geen afzender van een ander bedrijf gebruiken', async t=>{
+  const f=await fixture(t);
+  const configs=ok(await f.owner.request('/api/steel/state')).companies;
+  for(const [cid,nativeId] of [[f.noord,15],[f.zuid,16]])ok(await f.owner.act('settings',{...configs.find(c=>c.id===cid).config,nativeId,threshold:25,company:cid}));
+  const vreemd=ok(await f.owner.act('sender.save',{name:'Zuid',email:'offertes@zuid.nl',route:'service',companies:[f.zuid]})).sender;
+  ok(await f.owner.act('sender.save',{name:'Noord',email:'offertes@noord.nl',route:'service',companies:[f.noord],defaultFor:['company:'+f.noord]}));
+  const code=await f.lease(f.owner);
+  const geweigerd=await f.owner.request('/api/steel/offer-mail',{method:'POST',body:{lease:code,nativeId:15,action:'send',
+    sender:vreemd.id,to:'klant@example.nl',subject:'Offerte',text:'x',attachments:[]}});
+  assert.equal(geweigerd.status,403);
+  assert.match(geweigerd.data.error,/hoort niet bij jouw bedrijf/);
+});
+
+test('zonder geldige aanmelding verstuurt het dashboard niets', async t=>{
+  const f=await fixture(t);
+  const zonder=await f.owner.request('/api/steel/offer-mail',{method:'POST',body:{lease:'x'.repeat(43),nativeId:15,action:'list'}});
+  assert.equal(zonder.status,401);
+  assert.equal(f.verzonden.length,0);
 });

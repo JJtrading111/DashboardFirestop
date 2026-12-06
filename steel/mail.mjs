@@ -41,7 +41,7 @@ export function createMailer({senders=null,env=process.env,request=fetch,graph=g
   /** Is er überhaupt een manier om te versturen? */
   const ready=()=>graph.ready()||serviceReady()||!!senders?.list().length;
 
-  async function viaService({sender,to,subject,text,pdf,filename}){
+  async function viaService({sender,to,subject,text,attachments}){
     if(!serviceReady())throw Error('De verzenddienst is nog niet gekoppeld (RESEND_API_KEY ontbreekt).');
     let response;
     try{
@@ -50,7 +50,7 @@ export function createMailer({senders=null,env=process.env,request=fetch,graph=g
         headers:{authorization:'Bearer '+env.RESEND_API_KEY,'content-type':'application/json'},
         body:JSON.stringify({from:address(sender.email,sender.name),to:[to],subject,text,
           ...(sender.replyTo?{reply_to:sender.replyTo}:{}),
-          ...(pdf?{attachments:[{filename:filename||'Offerte.pdf',content:pdf}]}:{})}),
+          ...(attachments.length?{attachments:attachments.map(a=>({filename:a.filename,content:a.content}))}:{})}),
       });
     }catch{throw onzeker('Uitkomst onbekend. Controleer bij de verzenddienst of het bericht verstuurd is.');}
     if(response.ok)return;
@@ -60,9 +60,9 @@ export function createMailer({senders=null,env=process.env,request=fetch,graph=g
     throw Object.assign(Error('De verzenddienst heeft de verzending niet bevestigd (HTTP '+response.status+')'+(uitleg?': '+uitleg:'')+'.'),{uncertain:response.status>=500});
   }
 
-  async function viaSmtp({sender,to,subject,text,pdf,filename}){
+  async function viaSmtp({sender,to,subject,text,attachments}){
     const message=buildMessage({from:sender.email,fromName:sender.name,to,replyTo:sender.replyTo,subject,text,
-      attachments:pdf?[{filename:filename||'Offerte.pdf',content:pdf,type:'application/pdf'}]:[]});
+      attachments:attachments.map(a=>({filename:a.filename,content:a.content,type:'application/pdf'}))});
     await smtp({host:sender.host,port:sender.port,security:sender.security,username:sender.username,password:sender.password,
       from:sender.email,to,message});
   }
@@ -71,13 +71,16 @@ export function createMailer({senders=null,env=process.env,request=fetch,graph=g
    * `sender` is het id van een afzenderprofiel; ontbreekt dat, dan gaat het
    * bericht via Microsoft 365 met het adres in `from`.
    */
-  async function send({sender:senderId='',from='',to,subject,text,pdf,filename='Offerte.pdf'}){
-    if(!senderId)return graph.send({from,to,subject,text,pdf});
+  async function send({sender:senderId='',from='',to,subject,text,pdf,filename='Offerte.pdf',attachments}){
+    // Eén pdf (de wachtrij) of een lijst bijlagen (verzenden vanuit de Calculator).
+    const bijlagen=(attachments?.length?attachments:pdf?[{filename,content:pdf}]:[])
+      .map(a=>({filename:a.filename||'Offerte.pdf',content:a.content}));
+    if(!senderId)return graph.send({from,to,subject,text,pdf:bijlagen[0]?.content});
     const sender=senders?.credentials(senderId);
     if(!sender)throw Error('Deze afzender bestaat niet meer. Kies een andere afzender.');
-    if(sender.route==='smtp')return viaSmtp({sender,to,subject,text,pdf,filename});
-    if(sender.route==='service')return viaService({sender,to,subject,text,pdf,filename});
-    return graph.send({from:sender.email,to,subject,text,pdf});
+    if(sender.route==='smtp')return viaSmtp({sender,to,subject,text,attachments:bijlagen});
+    if(sender.route==='service')return viaService({sender,to,subject,text,attachments:bijlagen});
+    return graph.send({from:sender.email,to,subject,text,pdf:bijlagen[0]?.content});
   }
 
   /** Een testbericht naar een eigen adres, om de instellingen te controleren. */

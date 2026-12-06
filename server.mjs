@@ -772,6 +772,11 @@ export function createApp(options={}){
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
    if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
+   if(url.pathname==='/api/steel/offer-mail'&&req.method==='POST'){
+    // De Calculator laat offertes versturen vanaf het ingestelde afzenderadres.
+    rate('calculator-mail:'+ip,60,60000);
+    return json(res,200,await steel.calculatorMail(await body(req,26*1024*1024)));
+   }
    if(url.pathname==='/api/steel/customers'&&req.method==='POST'){
     rate('calculator-customers:'+ip,240,60000);
     const input=await body(req,32768);

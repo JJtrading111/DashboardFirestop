@@ -335,6 +335,44 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     await drain();
   }
+  /**
+   * Versturen vanuit de Calculator. De gebruiker is daar aangemeld via het
+   * dashboard; met zijn lease bepalen we welke afzenders hij mag gebruiken en
+   * versturen we het bericht met de meegestuurde pdf's.
+   */
+  async function calculatorMail(input){
+    const {actor,company}=identity.calculatorWorkspace(input.lease,input.nativeId);
+    if(!allowed(actor,company.id,'verzenden'))fail(403,'Je mag vanuit dit bedrijf geen offertes versturen.');
+    const keuzes=(senders?.available({companyId:company.id,userId:actor.id})??[])
+      .map(s=>({id:s.id,name:s.name,email:s.email,replyTo:s.replyTo,preferred:s.preferred===true}));
+    const standaard=senders?.resolve({companyId:company.id,userId:actor.id})||null;
+    const oud=settings(company.id).sender;
+    if(input.action==='list')return {senders:keuzes,defaultSender:standaard?.id||'',fallback:keuzes.length?'':oud||'',
+      canSend:!!keuzes.length||!!(oud&&(mail.graphReady?.()??false))};
+    if(input.action!=='send')fail(400,'Onbekende opdracht.');
+    const to=[...new Set((Array.isArray(input.to)?input.to:[input.to]).map(x=>String(x||'').trim().toLowerCase()).filter(Boolean))];
+    if(!to.length||to.length>10||!to.every(email))fail(400,'Vul geldige ontvangers in (maximaal 10).');
+    const kort=(v,n)=>String(v??'').replace(/[\r\n]+/g,' ').trim().slice(0,n);
+    const subject=kort(input.subject,180);
+    if(!subject)fail(400,'Vul een onderwerp in.');
+    const bericht=String(input.text??'').slice(0,20000);
+    const bijlagen=(Array.isArray(input.attachments)?input.attachments:[]).slice(0,10).map(a=>({
+      filename:kort(a?.filename,120)||'Offerte.pdf',content:String(a?.content||'')}));
+    if(bijlagen.some(a=>!/^[A-Za-z0-9+/=\s]+$/.test(a.content)))fail(400,'De bijlagen zijn onleesbaar.');
+    const gekozen=input.sender?keuzes.find(s=>s.id===input.sender):standaard?keuzes.find(s=>s.id===standaard.id):null;
+    if(input.sender&&!gekozen)fail(403,'Deze afzender hoort niet bij jouw bedrijf.');
+    if(!gekozen&&!(oud&&(mail.graphReady?.()??false)))fail(409,'Stel eerst een afzender in bij Beheer → Offertes → Afzenders voor e-mail.');
+    const afzender=gekozen?.id||'';
+    try{
+      for(const ontvanger of to)await mail.send({sender:afzender,from:gekozen?.email||oud,to:ontvanger,subject,text:bericht,
+        attachments:bijlagen,pdf:bijlagen[0]?.content,filename:bijlagen[0]?.filename});
+    }catch(error){
+      if(afzender)senders?.markTested(afzender,error.message);
+      fail(error.uncertain?202:502,error.message);
+    }
+    if(afzender)senders?.markTested(afzender);
+    return {ok:true,sent:to,from:gekozen?.email||oud};
+  }
   const accepting=new Set();
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
@@ -599,5 +637,5 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const doc=one('SELECT pdf FROM steel_versions WHERE job=? AND v=?',id,v);
     if(!doc)fail(404,'Offerte niet gevonden.');return Buffer.from(doc.pdf);
   }
-  return {state,act,identity,attachment,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies};
+  return {state,act,identity,attachment,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail};
 }
