@@ -130,7 +130,9 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
       const actor=exchange(code,purpose);
       if(purpose==='catalog')return [{id:15,name:'Noord'},{id:16,name:'Zuid'}];
       if(purpose==='create'){assert.ok(actor.job.name);return {id:33};}
-      assert.equal(actor.nativeId,15);assert.equal(actor.projectId,33);return {projectId:33,cents:4000000,days:1,pdf:Buffer.from('%PDF-1.4\nTestbijlage').toString('base64')};
+      assert.equal(actor.nativeId,15);assert.equal(actor.projectId,33);
+      if(purpose==='worker-drawing'){assert.equal(actor.variantId,12);return Buffer.from('%PDF-werktekening');}
+      return {projectId:33,variantId:12,cents:4000000,days:1,pdf:Buffer.from('%PDF-1.4\nTestbijlage').toString('base64')};
     }};
   const app=createApp(opts);t.after(()=>app.close());
   const admin=browser(app);await admin.request('/api/auth/login',{email:opts.adminEmail,password});
@@ -179,7 +181,13 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   const prefix='/uren/bedrijf/'+A+'/api/';
   await foreign.request(prefix+'session',undefined,403);
   await worker.request(prefix+'auth/pin',{pin:'123456',confirm:'123456'});await worker.request(prefix+'worker/consent',{});
-  assert.equal((await worker.request(prefix+'planning?week='+day)).shifts.length,1);
+  const shifts=(await worker.request(prefix+'planning?week='+day)).shifts;
+  assert.equal(shifts.length,1);assert.equal(shifts[0].workDrawing,true);
+  const drawingUrl=prefix+'work-drawing?shift='+encodeURIComponent(shifts[0].id);
+  assert.equal((await worker.request(drawingUrl)).toString(),'%PDF-werktekening');
+  await worker.request(prefix+'work-drawing?shift=onbekend',undefined,404);
+  await admin.request(drawingUrl,undefined,403);
+  await foreign.request(drawingUrl,undefined,403);
   t.mock.method(globalThis,'fetch',async()=>Response.json({response:{docs:[]}}));
   const startId=randomUUID();
   await worker.request(prefix+'worker/clock',{kind:'start',id:startId,project:job,device:start,queued:true,lat:53,lng:6,accuracy:10});

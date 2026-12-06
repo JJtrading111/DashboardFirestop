@@ -1599,6 +1599,9 @@ function planningNotes(messages){
     '<ul>'+unread.map(n=>'<li>'+h(planningDay(n.day))+' · '+(n.moved?'projectlocatie gewijzigd':n.changed?'planning gewijzigd':'planning gepubliceerd')+'</li>').join('')+'</ul>')+'</section>';
 }
 
+function workDrawingLink(shift){
+  return shift.workDrawing?pdfAction('./api/work-drawing?shift='+encodeURIComponent(shift.id),'Werktekening bekijken'):'';
+}
 function planningPreview(data){
   const info=data.planning;
   if(!info)return '';
@@ -1608,7 +1611,7 @@ function planningPreview(data){
     btn(unread?'Mijn planning ('+unread+')':'Mijn planning','plan-open','small','calendar')+'</div><div class="plan-near">'+days.map((day,i)=>{
       const list=info.shifts.filter(s=>s.day===day);
       return '<div class="plan-near-day"><h3>'+(i?'Morgen':'Vandaag')+' <small>'+h(date(day))+'</small></h3>'+
-        (list.length?list.map(s=>'<div class="plan-near-shift"><strong>'+h(s.project_name)+'</strong><p>'+h(address(s))+'</p><small>'+h(planningHours(s))+'</small></div>').join(''):'<p class="muted">Geen dienst gepland</p>')+'</div>';
+        (list.length?list.map(s=>'<div class="plan-near-shift"><strong>'+h(s.project_name)+'</strong><p>'+h(address(s))+'</p><small>'+h(planningHours(s))+'</small>'+workDrawingLink(s)+'</div>').join(''):'<p class="muted">Geen dienst gepland</p>')+'</div>';
     }).join('')+'</div></section>';
 }
 
@@ -1651,7 +1654,7 @@ function planningShift(s,admin,worker){
   const label=s.removed?'Te verwijderen':s.status==='draft'?'Concept':'Gepubliceerd';
   const content='<small class="plan-hours">'+h(planningHours(s))+'</small><strong>'+h(s.project_name)+'</strong>'+
     (worker?'<p class="muted">'+h(address(s))+'</p>':'<p>'+h(s.worker_name)+'</p>')+
-    (admin?badge(label,s.status==='draft'?'orange':'green'):'');
+    (worker?workDrawingLink(s):'')+(admin?badge(label,s.status==='draft'?'orange':'green'):'');
   return admin?'<button type="button" class="plan-shift '+(s.status==='draft'?'draft':'')+'" '+use('plan-edit',s.id)+'>'+content+'</button>'
     :'<article class="plan-shift">'+content+'</article>';
 }

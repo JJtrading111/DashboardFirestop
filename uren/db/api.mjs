@@ -61,8 +61,28 @@ export async function handleApi(request,env,context) {
       return json({user:profile(user),integrated:!!env.DASHBOARD_USER,demo:!!owner,accounts,mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),pushKey:pushReady(env)?env.VAPID_PUBLIC_KEY:null});
     }
     if(read&&path==='dashboard')return json(await dashboard(db,user,url.searchParams.get('week')));
-    if(read&&path==='planning')return json(await getPlanning(db,user,url.searchParams.get('week')));
-    if(read&&path==='worker')return json(await workerData(db,user));
+    function markDrawings(shifts){
+      if(!env.DRAWINGS||user.role!=='worker')return;
+      const availability=new Map();
+      for(const shift of shifts||[]){
+        if(!availability.has(shift.project_id))availability.set(shift.project_id,!!env.DRAWINGS.source(shift.project_id));
+        shift.workDrawing=availability.get(shift.project_id);
+      }
+    }
+    if(read&&path==='planning'){
+      const data=await getPlanning(db,user,url.searchParams.get('week'));
+      markDrawings(data.shifts);
+      return json(data);
+    }
+    if(read&&path==='work-drawing'){
+      signedIn(user,'worker');
+      const shift=await db.first('SELECT project_id FROM planning_diensten WHERE id=? AND user_id=?',url.searchParams.get('shift'),user.id);
+      const source=shift&&env.DRAWINGS?.source(shift.project_id);
+      if(!source)fail(404,'Geen werktekening beschikbaar voor deze dienst.');
+      const bytes=await env.DRAWINGS.read(source);
+      return new Response(bytes,{headers:{'content-type':'application/pdf','content-disposition':'inline; filename="Werktekening.pdf"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+    }
+    if(read&&path==='worker'){const data=await workerData(db,user);markDrawings(data.planning?.shifts);return json(data);}
     if(read&&path==='export')return await exportReport(db,user,url.searchParams);
     if(read&&path==='rates')return json(await hourlyRateSchedule(db,user,url.searchParams.get('user')));
     if(read&&path==='admin/home')return json(await listHomes(db,user,url.searchParams.get('id')));
@@ -146,6 +166,7 @@ export async function handleApi(request,env,context) {
     return result.cookie?json(result.value,200,result.cookie):json(result);
   }catch(error){
     if(!error.status)console.error('API:',String(error));
+    if(new URL(request.url).pathname==='/api/work-drawing')return new Response(error.status?error.message:'De werktekening kon niet worden geopend. Probeer het opnieuw.',{status:error.status||500,headers:{'content-type':'text/plain; charset=utf-8','cache-control':'private, no-store'}});
     return json({message:error.status?error.message:'Er is iets misgegaan. Probeer het opnieuw.',...error.details},error.status||500);
   }
 }

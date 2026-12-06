@@ -28,7 +28,7 @@ function documentBucket(directory) {
   };
 }
 
-export function urenHandler(dataDir,{steel=false,scheduledProjects}={}) {
+export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={}) {
   const {db,sqlite}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren-dashboard.sqlite'));
   const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
   async function serve(req,res,url,origin,session,users) {
@@ -53,7 +53,7 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects}={}) {
       const request=new Request(new URL('/'+route+url.search,origin),{
         method:req.method,headers,...(req.method==='POST'?{body:req,duplex:'half'}:{})
       });
-      const response=await handleApi(request,{DB:db,BUCKET:bucket,DASHBOARD_USER:actor,APP_URL:origin+'/uren'});
+      const response=await handleApi(request,{DB:db,BUCKET:bucket,DRAWINGS:drawings,DASHBOARD_USER:actor,APP_URL:origin+'/uren'});
       for(const [name,value] of response.headers) res.setHeader(name,name==='set-cookie'?value.replace('Path=/;', 'Path=/uren/;'):value);
       res.writeHead(response.status);
       res.end(Buffer.from(await response.arrayBuffer()));

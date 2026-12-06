@@ -4,13 +4,13 @@ import path from 'node:path';
 import {urenHandler} from '../uren/dashboard.mjs';
 import {syncAccounts} from '../uren/accounts.mjs';
 
-export function steelHourStores(dataDir,scheduledProjects){
+export function steelHourStores(dataDir,scheduledProjects,drawingAccess){
   const stores=new Map();
   function get(cid){
     if(stores.has(cid))return stores.get(cid);
     const dir=dataDir===':memory:'?dataDir:path.join(dataDir,'staal-uren',createHash('sha256').update(cid).digest('hex'));
     if(dir!==':memory:')mkdirSync(dir,{recursive:true});
-    const service=urenHandler(dir,{steel:true,scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
+    const service=urenHandler(dir,{steel:true,drawings:drawingAccess?.(cid),scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
     const users=rows=>rows.map(u=>({...u,urenAgency:null})).filter(u=>u.urenRole!=='agency');
     const api={serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
       hasWork:uid=>!!sql.prepare('SELECT 1 FROM planning_diensten WHERE user_id=? LIMIT 1').get(uid),

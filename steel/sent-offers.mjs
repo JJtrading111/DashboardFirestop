@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
-const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','accept-sent','archive-lost']);
+const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','accept-sent','archive-lost']);
 
 export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -15,6 +15,20 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS steel_accepted_offers(job TEXT PRIMARY KEY,cents INTEGER NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS steel_archive_queue(job TEXT PRIMARY KEY,calc INTEGER NOT NULL,native_id INTEGER NOT NULL,retry INTEGER NOT NULL DEFAULT 0)');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_version_variants(job TEXT NOT NULL,v INTEGER NOT NULL,variant INTEGER,PRIMARY KEY(job,v))');
+  function rememberVariant(job,v,snapshot){
+    if(Object.hasOwn(snapshot,'variantId'))run('INSERT INTO steel_version_variants(job,v,variant) VALUES(?,?,?)',job,v,snapshot.variantId);
+  }
+  function drawingSource(job,company){
+    return one(`SELECT v.calc,s.native_id,ref.job AS recorded,ref.variant FROM steel_jobs j
+      JOIN steel_offer_details o ON o.job=j.id AND o.kind='ST'
+      JOIN steel_versions v ON v.job=j.id AND v.v=j.version JOIN steel_settings s ON s.company=j.company
+      LEFT JOIN steel_version_variants ref ON ref.job=j.id AND ref.v=v.v
+      WHERE j.id=? AND j.won IS NOT NULL AND s.native_id IS NOT NULL AND (? IS NULL OR j.company=?)`,job,company,company);
+  }
+  async function workDrawing(source){
+    return fetchFromCalculator('worker-drawing',source.calc,source.native_id,source.recorded?{variantId:source.variant}:null);
+  }
   const tickets=new Map();
   function exchange(code,purpose){
     const ticket=tickets.get(code);
@@ -28,8 +42,14 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     try{
       if(transport)return await transport({code,purpose,exchange});
       const response=await fetch(calculatorUrl,{method:'POST',redirect:'error',headers:{'content-type':'application/json'},
-        body:JSON.stringify({code,purpose}),signal:AbortSignal.timeout(purpose==='sent-list'?8000:45000)});
+        body:JSON.stringify({code,purpose}),signal:AbortSignal.timeout(purpose==='sent-list'?8000:purpose==='worker-drawing'?180000:45000)});
       if(purpose==='accept-sent'&&response.status===409)fail(409,'Deze offerte staat niet meer in Verzonden.');
+      if(purpose==='worker-drawing'){
+        if(response.status===404)fail(404,'Er is nog geen werktekening beschikbaar voor dit project.');
+        if(response.status===409)fail(409,'De offertevariant van dit bestaande project is niet vastgelegd.');
+        if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))fail(502,'De werktekening kon niet worden opgehaald.');
+        return new Uint8Array(await response.arrayBuffer());
+      }
       if(!response.ok)throw Error('Calculator antwoordde met '+response.status);
       return await response.json();
     }finally{tickets.delete(code);}
@@ -139,6 +159,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
       // Never replace a newer calculation in an existing lead dossier.
       if(j.version||j.won)return;
       run('INSERT INTO steel_versions VALUES(?,?,?,?,?,?,?,?)',j.id,1,Date.now(),'Calculator',row.calc,snap.cents,mins,pdf);
+      rememberVariant(j.id,1,snap);
       run('UPDATE steel_jobs SET version=1 WHERE id=?',j.id);
       run('UPDATE steel_sent_offers SET version=1 WHERE calc=?',row.calc);
     });
@@ -161,5 +182,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {drawingSource,workDrawing,rememberVariant,synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }

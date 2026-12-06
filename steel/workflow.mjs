@@ -654,7 +654,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(snap.projectId!==p.calc||!Number.isSafeInteger(snap.cents)||snap.cents<=0||!Number.isSafeInteger(mins)||mins<=0||pdf.length>2600000||!pdf.subarray(0,5).equals(Buffer.from('%PDF-')))fail(422,'Deze offerte heeft geen geldig bedrag, urenbudget of PDF.');
       transaction(()=>{const active=readState().users.find(x=>x.id===u.id&&x.status==='actief');if(!one('SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?',session.token_hash,ts()))fail(401,'De dashboardaanmelding is verlopen.');need(active,cid,'calculeren');
         if(!run('UPDATE steel_jobs SET version=version+1 WHERE id=? AND won IS NULL AND version=?',j.id,j.version).changes)fail(409,'Het dossier is gewijzigd. Open het opnieuw.');
-        run('INSERT INTO steel_versions VALUES(?,?,?,?,?,?,?,?)',j.id,j.version+1,ts(),u.name,p.calc,snap.cents,mins,pdf);event(j.id,u,'Offerteversie '+(j.version+1)+' vastgelegd');
+        run('INSERT INTO steel_versions VALUES(?,?,?,?,?,?,?,?)',j.id,j.version+1,ts(),u.name,p.calc,snap.cents,mins,pdf);sentOffers.rememberVariant(j.id,j.version+1,snap);event(j.id,u,'Offerteversie '+(j.version+1)+' vastgelegd');
         run('UPDATE steel_contacts SET due=NULL WHERE job=?',j.id);});return {ok:true};
     }
     if(p.action==='send'||p.action==='remind'){
