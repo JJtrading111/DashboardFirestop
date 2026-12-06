@@ -38,7 +38,7 @@ async function mountPreparation(root,viewer,start,notice=''){
     const date=value=>value.split('-').reverse().join('-');
     root.querySelector('[data-count]').textContent=rows.length+' '+(rows.length===1?'traject':'trajecten');
     root.querySelector('tbody').innerHTML=rows.map(row=>`<tr>
-      <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span></td>
+      <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span>${row.projectType?'<span class="offer-request">'+(row.projectType==='opdracht'?'Opdracht':'Aanbesteding')+'</span>':''}</td>
       <td>${esc(names.get(row.company))}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
       <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.openedAt?'Calculator geopend':'Te calculeren'}${row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
       <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}">Calculatie starten</button>
@@ -75,6 +75,10 @@ async function preparationForm(root, viewer, companies, start, back) {
     <form class="panel panel-body form-grid">
       <label class="field" data-company>Bedrijf<select name="company" required></select></label>
       <label class="field">Soort<select name="kind" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>
+      <fieldset class="preparation-type"><legend>Projecttype</legend>
+        <label><input type="radio" name="projectType" value="aanbesteding" required checked> Aanbesteding</label>
+        <label><input type="radio" name="projectType" value="opdracht"> Opdracht</label>
+      </fieldset>
       <label class="field">Projectnaam<input name="name" required minlength="2" maxlength="254"></label>
       <div class="field">
         <label for="applicant-search">Aanvrager</label>
@@ -113,6 +117,7 @@ async function preparationForm(root, viewer, companies, start, back) {
   search.onkeydown=event=>{
     if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault();select.focus();}
   };
+  if(draft.projectType==='opdracht')fields.namedItem('projectType').value='opdracht';
   for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
   const values=()=>Object.fromEntries(new FormData(form));
   const validate=()=>{
