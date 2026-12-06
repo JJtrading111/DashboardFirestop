@@ -781,6 +781,7 @@ function render(){
   if(ui.route==='calculator')preparedCalculation=null;
   const slot=$('[data-preparation-view]');
   if(slot)mountPreparation(slot,ui.userId,data=>{
+   if(!Number.isSafeInteger(data.nativeCompanyId)||data.nativeCompanyId<=0)throw Error('Het gekozen bedrijf kon niet worden overgenomen. Open het traject opnieuw.');
    preparedCalculation={viewer:ui.userId,data};navTo('calculator');
   });
   const crm=$('[data-crm-view]');
