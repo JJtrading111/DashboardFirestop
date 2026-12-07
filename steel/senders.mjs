@@ -84,6 +84,7 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
    * bestaande wachtwoord staan. `companies` en `users` zijn complete lijsten;
    * `defaultFor` bevat 'company:<id>' of 'user:<id>' voor de standaardkeuze.
    */
+  const write=fn=>db.isTransaction?fn():transaction(fn);
   function save(input,{companyIds=[],userIds=[]}={}){
     const bestaand=input.id?one('SELECT * FROM steel_senders WHERE id=?',input.id):null;
     if(input.id&&!bestaand)fail(404,'Deze afzender bestaat niet meer.');
@@ -111,7 +112,7 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
     const id=bestaand?.id||randomUUID();
     const tijd=now();
     const secret=wachtwoord&&route==='smtp'?slot.seal(wachtwoord):route==='smtp'?(bestaand?.secret||''):'';
-    transaction(()=>{
+    write(()=>{
       if(bestaand){
         run(`UPDATE steel_senders SET name=?,email=?,reply_to=?,route=?,host=?,port=?,security=?,username=?,secret=?,updated=?,
           tested=CASE WHEN ?=1 THEN NULL ELSE tested END,last_error='' WHERE id=?`,
@@ -134,7 +135,7 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
 
   function remove(id){
     if(!one('SELECT 1 FROM steel_senders WHERE id=?',id))fail(404,'Deze afzender bestaat niet meer.');
-    transaction(()=>{run('DELETE FROM steel_sender_links WHERE sender=?',id);run('DELETE FROM steel_senders WHERE id=?',id);});
+    write(()=>{run('DELETE FROM steel_sender_links WHERE sender=?',id);run('DELETE FROM steel_senders WHERE id=?',id);});
   }
 
   const markTested=(id,error='')=>run('UPDATE steel_senders SET tested=?,last_error=? WHERE id=?',error?null:now(),String(error||'').slice(0,200),id);
