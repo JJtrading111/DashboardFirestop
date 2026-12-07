@@ -38,7 +38,18 @@ const projectStyles=`
 .projects-page form .offers-primary { margin-top: 12px; }
 .projects-page summary:focus-visible { outline: 2px solid var(--offer-accent); outline-offset: 3px; }
 `;
-function cacheKey(el){return ['viewer','view','company','lead'].map(k=>el.getAttribute(k)||'').join(':');}
+function cacheKey(el){return ['viewer','view','company','lead','scope'].map(k=>el.getAttribute(k)||'').join(':');}
+const dashboardSteelStyles=`
+  .ck-steel p {color:#56606E;margin:0 0 8px}
+  .ck-steel .scroll {overflow:auto}
+  .ck-steel table {width:100%;border-collapse:collapse;font:14px/1.5 Inter,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+  .ck-steel :is(th,td) {padding:9px 10px;border-bottom:1px solid #EDF0F4}
+  .ck-steel :is(th,td):not(:first-child) {text-align:right;white-space:nowrap}
+  .ck-steel thead th {background:#F2F4F7;color:#56606E;font-size:12px}
+  .ck-steel th {text-transform:none;letter-spacing:normal}
+  .ck-steel tbody th {font-weight:600}
+  .ck-steel :is(button,input) {min-height:44px}
+`;
 const termLabels={aanbesteding:'Aanbesteding',opdracht:'Opdracht',upsellDays:'DV-upsell'};
 const layoutLabels={plain:'Eenvoudig',line:'Gekleurde lijn',banner:'Gekleurde kopbalk'};
 const companyColors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
@@ -302,9 +313,9 @@ class SteelWorkspace extends HTMLElement{
     if(this.preparation)this.offerDialogId='new';
     this.offerView=initialOfferView();
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
-    const projects=this.view==='projects';
+    const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name'};
-    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
@@ -401,7 +412,18 @@ class SteelWorkspace extends HTMLElement{
     if(view==='dashboard'){
       const scope=this.getAttribute('scope')||'',list=companies.filter(c=>Object.hasOwn(c,'threshold')&&(!scope||c.id===scope));
       const alerts=d.jobs.filter(j=>j.alert&&!j.handled&&list.some(c=>c.id===j.company));
-      html='<section class="card"><h2>Staaltraject</h2>'+alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt · '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('')+((d.reports||[]).length?'<div class="scroll"><table><caption>Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt één keer.</caption><thead><tr><th>Bedrijf</th><th>Verzonden dossiers</th><th>Open</th><th>Open bedrag excl. btw</th><th>Offerte / opgevolgde leads</th><th>Gewonnen / beslist</th></tr></thead><tbody>'+d.reports.filter(r=>list.some(c=>c.id===r.company)).map(r=>'<tr><td>'+escape(list.find(c=>c.id===r.company).name)+'</td><td>'+r.sent+'</td><td>'+r.open+'</td><td>'+money(r.openCents)+'</td><td>'+ratio(r.sentFromLeads??r.sent,r.processed)+'</td><td>'+ratio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</section>';
+      const inControlekamer=this.getAttribute('layout')==='controlekamer';
+      const intro='Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt één keer.';
+      const formatter=new Intl.NumberFormat('nl-NL');
+      const number=value=>value==null?'–':formatter.format(value);
+      const reportRatio=(part,total)=>inControlekamer?(total?number(part)+' / '+number(total)+' ('+number(Math.round(part*100/total))+'%)':'–'):ratio(part,total);
+      const rows=(d.reports||[]).filter(r=>list.some(c=>c.id===r.company));
+      const table=rows.length?'<div class="scroll" tabindex="0" aria-label="Staaltraject per bedrijf"><table>'+(inControlekamer?'':'<caption>'+intro+'</caption>')+
+       '<thead><tr>'+['Bedrijf','Verzonden dossiers','Open','Open bedrag excl. btw','Offerte / opgevolgde leads','Gewonnen / beslist'].map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+
+       rows.map(r=>'<tr><th scope="row">'+escape(list.find(c=>c.id===r.company).name)+'</th><td>'+number(r.sent)+'</td><td>'+number(r.open)+'</td><td>'+
+        (r.openCents==null?'–':money(r.openCents))+'</td><td>'+reportRatio(r.sentFromLeads??r.sent,r.processed)+'</td><td>'+reportRatio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'';
+      const notices=alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt · '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('');
+      html=inControlekamer?'<div class="ck-steel"><p>'+intro+'</p>'+table+notices+'</div>':'<section class="card"><h2>Staaltraject</h2>'+notices+table+'</section>';
     }
     this.shadowRoot.querySelector('#body').innerHTML=html;
     

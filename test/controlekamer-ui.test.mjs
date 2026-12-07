@@ -76,7 +76,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   };
  }
  const section=(f,key)=>f.page.locator('[data-ck-section="'+key+'"]');
- const chip=(f,id)=>f.page.locator('[data-action="ck-company"][data-company-id="'+id+'"]');
+ const chip=(f,id)=>f.page.locator('.ck-company-filters [data-action="ck-company"][data-company-id="'+id+'"]');
  const kpi=(f,key)=>f.page.locator('[data-ck-kpi="'+key+'"]');
  async function number(locator){return Number(await locator.locator('[data-ck-number]').first().getAttribute('data-value'));}
  async function totals(f,expected){for(const[key,value]of Object.entries(expected))assert.equal(await number(kpi(f,key)),value,key);}
@@ -100,7 +100,16 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const group=dashboard.locator('[data-ck-offer-applicants]');await group.locator('summary').click();
   await group.getByText('Aanvrager voor controle',{exact:true}).waitFor();
   assert.match(await group.innerText(),/800,25/);
-  await section(f,'actions').locator('[data-ck-action-id="preparations-'+company+'"]').getByRole('button',{name:'Open Nieuw'}).click();
+  const total=dashboard.locator('tfoot');
+  assert.match(await total.innerText(),/Totaal\s*1\s*€\s*800,25\s*1\s*1/);
+  await dashboard.getByRole('tab',{name:'Per bedrijf'}).press('ArrowRight');
+  const steel=dashboard.locator('steel-workspace');
+  await steel.locator('tbody tr').waitFor();
+  assert.equal(await steel.locator('tbody tr').count(),1);
+  assert.match(await steel.locator('tbody tr').innerText(),/Flameguard/);
+  await dashboard.getByRole('tab',{name:'Staaltraject'}).press('ArrowLeft');
+  assert.equal(await group.locator('summary').evaluate(node=>node.parentElement.open),true);
+  await section(f,'actions').locator('[data-ck-action-id="preparations-overdue"]').getByRole('button',{name:'Open Nieuw'}).click();
   await f.page.getByRole('button',{name:'Offerte aanmaken',exact:true}).click();
   const dialog=f.page.getByRole('dialog',{name:'Nieuwe offerte'});
   assert.equal(await dialog.getByLabel('Projectnaam').inputValue(),'Verlopen aanvraag');
@@ -118,15 +127,15 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const f=await fixture(t);assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');
   for(const key of ['health','actions','kpis','companies','team','signals','hours','pipeline','timeline'])assert.equal(await section(f,key).count(),1,key);
   await totals(f,{calls:4,notes:4,status:3,active:2});assert.match(await kpi(f,'active').innerText(),/2\s*(?:\/|van)\s*4/);
-  assert.equal(await f.page.locator('[data-action="ck-company"]').count(),4);assert.match(await chip(f,'c-noord').innerText(),/3/);assert.match(await chip(f,f.guard.id).innerText(),/1/);
+  assert.equal(await f.page.locator('.ck-company-filters [data-action="ck-company"]').count(),4);assert.match(await chip(f,'c-noord').innerText(),/3/);assert.match(await chip(f,f.guard.id).innerText(),/1/);
   const team=await section(f,'team').innerText();for(const name of ['Remond Stop','Maria Zonder Belmoment','Jacco Guard','Jan Seal'])assert.ok(team.includes(name),name);assert.match(team,/Nog geen belmoment/);
   assert.equal(await f.page.locator('[data-ck-event-id]').count(),7);assert.equal(await f.page.locator('[data-ck-event-id]').filter({hasText:'Gisteren'}).count(),0);
-  for(const[key,value]of [['mail',2],['callback',2],['done',1]])assert.equal(Number(await section(f,'signals').locator('[data-ck-number="signal-'+key+'"]').getAttribute('data-value')),value,key);
-  const pipeline=await section(f,'pipeline').locator('[data-ck-number]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.value)));assert.deepEqual(pipeline,[10,0,1,1,0]);assert.equal(await section(f,'pipeline').locator('.ck-pipeline-warning').count(),0);
+  for(const[key,value]of [['mail',2],['callback',2],['done',1]])assert.equal(Number(await section(f,'signals').locator('[data-ck-signal="'+key+'"] > strong').innerText()),value,key);
+  const pipeline=await section(f,'pipeline').locator('.ck-pipeline-value').evaluateAll(nodes=>nodes.map(node=>Number(node.textContent.replaceAll('.',''))));assert.deepEqual(pipeline,[10,0,1,1,0]);assert.equal(await section(f,'pipeline').locator('.ck-zero-badge').count(),0);
   assert.equal(await section(f,'actions').locator('[data-lead-id="'+f.archived.id+'"]').count(),0);assert.match(await section(f,'health').innerText(),/2.*4/s);assert.match(await section(f,'pipeline').innerText(),/Nieuw/);
   assert.equal(await f.page.locator('[data-ck-hour]').count(),10);assert.deepEqual(await f.page.locator('[data-ck-hour]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.ckHour))),[8,9,10,11,12,13,14,15,16,17]);
   const state=await f.snapshot(),today=localDay(f.clock),events=[...Object.values(state.workspaces).flatMap(workspace=>Object.values(workspace).flatMap(work=>work.notes.map(note=>note.createdAt))),...state.feed.filter(event=>event.type==='status').map(event=>event.at)].filter(at=>Date.parse(at)<=f.clock&&localDay(at)===today),currentHour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'}).format(new Date(f.clock)));
-  for(const hour of await f.page.locator('[data-ck-hour]').all()){const index=Number(await hour.getAttribute('data-ck-hour')),expected=events.filter(at=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'}).format(new Date(at)))===index).length;assert.equal(Number(await hour.getAttribute('data-count')),expected);assert.equal(await hour.getAttribute('data-current'),String(index===currentHour));assert.equal(await hour.getAttribute('data-future'),String(index>currentHour));if(index>currentHour)assert.match(await hour.locator('.ck-hour-bar').evaluate(node=>getComputedStyle(node).backgroundImage),/gradient/);}
+  for(const hour of await f.page.locator('[data-ck-hour]').all()){const index=Number(await hour.getAttribute('data-ck-hour')),expected=events.filter(at=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'}).format(new Date(at)))===index).length;assert.equal(Number(await hour.getAttribute('data-count')),expected);assert.equal(await hour.getAttribute('data-current'),String(index===currentHour));assert.equal(await hour.getAttribute('data-future'),String(index>currentHour));if(!expected)assert.equal(await hour.locator('.ck-hour-zero').count(),1);else assert.ok(await hour.locator('.ck-hour-bar').count());}
   assert.deepEqual(f.errors,[]);
  });
 
@@ -135,7 +144,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await selectCompany(f,'c-noord');await totals(f,{calls:3,notes:3,status:2,active:1});assert.match(await kpi(f,'active').innerText(),/1\s*(?:\/|van)\s*2/);
   assert.equal(await section(f,'actions').locator('[data-kind="logbook"]').count(),0);assert.equal(await f.page.locator('[data-ck-health="sources"] strong').innerText(),'—');assert.equal((await section(f,'team').innerText()).includes('Jacco Guard'),false);assert.equal((await section(f,'companies').innerText()).includes('Flameguard'),false);
   for(const event of await f.page.locator('[data-ck-event-id]').all())assert.equal((await event.innerText()).includes('Flameguard'),false);
-  await selectCompany(f,f.seal.id);await totals(f,{calls:0,notes:0,status:0,active:0});assert.match(await section(f,'team').innerText(),/Jan Seal/);assert.match(await section(f,'companies').innerText(),/vandaag nog niet gebeld/i);assert.match(await section(f,'pipeline').locator('.ck-pipeline-warning').innerText(),/100%/);assert.equal(await f.page.locator('[data-ck-event-id]').count(),0);for(const signal of await section(f,'signals').locator('[data-ck-number]').all())assert.equal(await signal.getAttribute('data-value'),'0');
+  await selectCompany(f,f.seal.id);await totals(f,{calls:0,notes:0,status:0,active:0});assert.match(await section(f,'team').innerText(),/Jan Seal/);assert.match(await section(f,'companies').innerText(),/Flameseal\s*0/i);assert.match(await section(f,'pipeline').locator('.ck-zero-badge').innerText(),/100%/);assert.equal(await f.page.locator('[data-ck-event-id]').count(),0);for(const signal of await section(f,'signals').locator('[data-ck-signal] > strong').all())assert.equal(await signal.innerText(),'0');
   await selectCompany(f,'all');await totals(f,{calls:4,notes:4,status:3,active:2});assert.ok(await section(f,'actions').locator('[data-kind="logbook"]').count());assert.deepEqual(f.errors,[]);
  });
 
@@ -207,18 +216,40 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.deepEqual(f.errors,[]);assert.deepEqual(seller.errors,[]);
  });
 
- await t.test('Nu doen collapses and keeps its count and keyboard focus during live refresh',async t=>{
-  const f=await fixture(t),card=section(f,'actions'),heading=card.locator('summary'),rows=card.locator('.ck-actions');
-  const count=await card.locator('.ck-action').count();assert.ok(count>0);
-  assert.equal(await rows.isVisible(),true);
-  await heading.click();assert.equal(await rows.isVisible(),false);
-  assert.match(await heading.innerText(),new RegExp('Nu doen\\s+'+count+' acties?'));
-  await f.page.waitForFunction(()=>document.activeElement?.matches('summary[data-ck-actions-toggle]'));
+ await t.test('Sales collapses and keeps focus while Nu doen and Offertes remain visible',async t=>{
+  const f=await fixture(t),card=section(f,'actions'),heading=f.page.locator('[data-action="ck-sales"]'),rows=card.locator('.ck-actions');
+  assert.equal(await card.locator('[data-ck-action-id="pipeline-new"]').count(),1);
+  assert.equal(await card.locator('[data-ck-action-id="pipeline-new"] button').count(),3);
+  await heading.click();assert.equal(await section(f,'kpis').isVisible(),false);
+  assert.equal(await rows.isVisible(),true);assert.equal(await section(f,'offer-monitor').isVisible(),true);
+  assert.match(await heading.innerText(),/4 telefoontjes/);
+  assert.equal(await heading.getAttribute('aria-expanded'),'false');
   const before=f.reads();await f.tick(30000);await f.page.waitForFunction(()=>document.querySelector('[data-ck-seconds]')?.textContent.trim()==='30');
-  assert.equal(f.reads(),before+1);assert.equal(await rows.isVisible(),false);
+  assert.equal(f.reads(),before+1);assert.equal(await section(f,'kpis').isVisible(),false);
   assert.equal(await heading.evaluate(node=>node===document.activeElement),true);
-  await selectCompany(f,f.guard.id);assert.equal(await rows.isVisible(),false);
-  await heading.press('Enter');assert.equal(await rows.isVisible(),true);assert.deepEqual(f.errors,[]);
+  await selectCompany(f,f.guard.id);assert.match(await heading.innerText(),/1 telefoontje/);
+  assert.equal(await f.page.locator('[data-ck-footer-company]').innerText(),'Flameguard');
+  await heading.press('Enter');assert.equal(await section(f,'kpis').isVisible(),true);
+  await section(f,'companies').getByRole('button',{name:/Flameguard/}).click();
+  assert.equal(await chip(f,'all').getAttribute('aria-pressed'),'true');
+  await selectCompany(f,f.guard.id);
+  await section(f,'timeline').getByRole('button',{name:'Alle activiteit in het logboek'}).click();
+  await f.page.waitForURL('**/#all-companies');
+  assert.equal(await f.page.locator('[data-admin-filter="company"]').inputValue(),f.guard.id);
+  assert.equal(await f.page.locator('[data-admin-filter="period"]').inputValue(),'today');
+  assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('the scrollable navigation reaches Beheer on a short viewport and opens its panel',async t=>{
+  const f=await fixture(t);
+  await f.page.setViewportSize({width:1100,height:420});
+  const rail=f.page.locator('.rail-links');
+  assert.ok(await rail.evaluate(node=>node.scrollHeight>node.clientHeight));
+  await rail.hover();await f.page.mouse.wheel(0,800);
+  await f.page.waitForFunction(()=>document.querySelector('.rail-links')?.scrollTop>0);
+  await rail.getByRole('button',{name:'Beheer',exact:true}).click();
+  await rail.getByRole('navigation',{name:'Beheer',exact:true}).waitFor({state:'visible'});
+  assert.equal(await f.page.locator('.sidebar-footer').isVisible(),true);
  });
 
  await t.test('action buttons open the actual logbook, call report, lead planning and filtered company Kanban',async t=>{
@@ -334,15 +365,15 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  });
 
  await t.test('empty data has honest zero states and nonchief users retain their existing own-company dashboard',async t=>{
-  const empty=await fixture(t,{empty:true});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await section(empty,'timeline').innerText(),/geen activiteit|nog geen/i);assert.equal((await empty.page.locator('#main').innerText()).includes('NaN'),false);assert.equal(await empty.page.locator('[data-action="ck-company"]').count(),2);assert.deepEqual(empty.errors,[]);
-  await empty.action('user.update',{userId:'u-admin',role:'hoofdbeheerder',companyId:null});await empty.action('company.delete',{companyId:'c-noord',confirmed:true});await empty.page.reload();await empty.page.locator('.controlekamer').waitFor({state:'visible'});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await kpi(empty,'active').innerText(),/0\s*\/\s*0/);assert.equal(await empty.page.locator('[data-action="ck-company"]').count(),1);assert.equal((await empty.snapshot()).companies.length,0);assert.deepEqual(empty.errors,[]);
+  const empty=await fixture(t,{empty:true});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await section(empty,'timeline').innerText(),/geen activiteit|nog geen/i);assert.equal((await empty.page.locator('#main').innerText()).includes('NaN'),false);assert.equal(await empty.page.locator('.ck-company-filters [data-action="ck-company"]').count(),2);assert.deepEqual(empty.errors,[]);
+  await empty.action('user.update',{userId:'u-admin',role:'hoofdbeheerder',companyId:null});await empty.action('company.delete',{companyId:'c-noord',confirmed:true});await empty.page.reload();await empty.page.locator('.controlekamer').waitFor({state:'visible'});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await kpi(empty,'active').innerText(),/0\s*\/\s*0/);assert.equal(await empty.page.locator('.ck-company-filters [data-action="ck-company"]').count(),1);assert.equal((await empty.snapshot()).companies.length,0);assert.deepEqual(empty.errors,[]);
   for(const role of ['verkoper','bedrijfsbeheerder']){const f=await fixture(t,{role});assert.equal(await f.page.locator('.controlekamer').count(),0);assert.match(await f.page.locator('#main h1').innerText(),/Elke kans/);await f.page.goto(origin+'/#all-companies');assert.equal(await f.page.locator('.controlekamer,[data-admin-activity]').count(),0);assert.equal(await f.page.locator('[data-nav-section="calculator"],#nav-panel-calculator').count(),0);assert.deepEqual(f.errors,[]);}
  });
 
  await t.test('a transferred employee report keeps the same historical company scope as its displayed count',async t=>{
   const f=await fixture(t);await f.action('user.update',{userId:f.remond.user.id,role:'verkoper',companyId:f.guard.id});await f.page.reload();await f.page.locator('.controlekamer').waitFor({state:'visible'});
-  const row=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(await number(row),3);const report=row.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await report.getAttribute('data-company-id'),'all');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'all');assert.equal(await f.page.locator('[data-call-report-filter="seller"]').inputValue(),f.remond.user.id);assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);await back(f);
-  await selectCompany(f,'c-noord');await totals(f,{calls:3,active:0});assert.match(await kpi(f,'active').innerText(),/0\s*\/\s*1/);const historical=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(await number(historical),3);assert.match(await historical.innerText(),/Buiten huidig team/);const scoped=historical.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await scoped.getAttribute('data-company-id'),'c-noord');await scoped.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'c-noord');assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);assert.deepEqual(f.errors,[]);
+  const row=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(Number(await row.locator('.ck-row-label strong').last().innerText()),3);const report=row.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await report.getAttribute('data-company-id'),'all');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'all');assert.equal(await f.page.locator('[data-call-report-filter="seller"]').inputValue(),f.remond.user.id);assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);await back(f);
+  await selectCompany(f,'c-noord');await totals(f,{calls:3,active:0});assert.match(await kpi(f,'active').innerText(),/0\s*\/\s*1/);const historical=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(Number(await historical.locator('.ck-row-label strong').last().innerText()),3);assert.match(await historical.innerText(),/Buiten huidig team/);const scoped=historical.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await scoped.getAttribute('data-company-id'),'c-noord');await scoped.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'c-noord');assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('leaving the Controlekamer and logging out prevents late refreshes from restoring private UI',async t=>{
@@ -350,14 +381,17 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.locator('.controlekamer,.app-shell').count(),0);assert.equal(await f.page.evaluate(()=>document.body.classList.contains('ck-dashboard')),false);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('normal motion counts from the displayed value after filtering and highlights only a newly saved timeline item',async t=>{
+ await t.test('normal motion replays from zero after filtering and refresh loads new timeline data',async t=>{
   const f=await fixture(t,{reducedMotion:'no-preference'}),calls=kpi(f,'calls').locator('[data-ck-number]').first();await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='4');
-  const immediately=await f.page.evaluate(()=>{document.querySelector('[data-action="ck-company"][data-company-id="c-noord"]').click();const number=document.querySelector('[data-ck-kpi="calls"] [data-ck-number]');return{value:number.textContent,target:number.dataset.value};});assert.equal(immediately.value,'4');assert.equal(immediately.target,'3');await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='3');
-  const text='Nieuwe actuele notitie voor animatie';await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);await f.page.locator('[data-action="ck-refresh"]').click();const fresh=f.page.locator('[data-ck-event-id]').filter({hasText:text});await fresh.waitFor({state:'visible'});assert.equal(await fresh.evaluate(node=>node.classList.contains('ck-fresh')),true);assert.notEqual(await fresh.evaluate(node=>getComputedStyle(node).animationName),'none');assert.equal(await f.page.locator('[data-ck-event-id].ck-fresh').count(),1);assert.deepEqual(f.errors,[]);
+  const immediately=await f.page.evaluate(()=>{document.querySelector('[data-action="ck-company"][data-company-id="c-noord"]').click();const number=document.querySelector('[data-ck-kpi="calls"] [data-ck-number]');return{value:number.textContent,target:number.dataset.value};});assert.equal(immediately.value,'0');assert.equal(immediately.target,'3');await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='3');
+  const text='Nieuwe actuele notitie voor animatie';await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);await f.page.locator('[data-action="ck-refresh"]').click();const fresh=f.page.locator('[data-ck-event-id]').filter({hasText:text});await fresh.waitFor({state:'visible'});await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="notes"] [data-ck-number]')?.textContent.trim()==='4');assert.deepEqual(f.errors,[]);
  });
 
  for(const mobile of [false,true])await t.test((mobile?'mobile':'desktop')+': cards and navigation fit the viewport and reduced motion disables all decorative movement',async t=>{
   const f=await fixture(t,{mobile});await mkdir(fileURLToPath(new URL('../work/',import.meta.url)),{recursive:true});
+  const columns=await f.page.locator('.ck-sales-columns').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(Number.parseFloat));
+  assert.equal(columns.length,mobile?1:2);
+  if(!mobile)assert.ok(Math.abs(columns[0]/columns[1]-1.4)<.01);
   assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   for(const card of await f.page.locator('[data-ck-section]').all()){const box=await card.boundingBox();assert.ok(box&&box.x>=-1&&box.x+box.width<=f.page.viewportSize().width+1,JSON.stringify(box));}
   assert.equal(await f.page.evaluate(()=>[...document.querySelectorAll('.controlekamer,.controlekamer *')].every(node=>{const style=getComputedStyle(node);return style.animationName==='none'&&style.transitionDuration.split(',').every(value=>Number.parseFloat(value)===0);})),true);
@@ -373,7 +407,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
    await f.page.getByRole('button',{name:'Menu sluiten',exact:true}).click();
    await sidebar.waitFor({state:'hidden'});
   }
-  while(await f.page.locator('[data-action="dismiss-callback"]').count())await f.page.locator('[data-action="dismiss-callback"]').first().click();
+  await f.page.evaluate(()=>document.querySelectorAll('[data-action="dismiss-callback"]').forEach(button=>button.click()));
   await f.page.screenshot({path:fileURLToPath(new URL('../work/controlekamer-'+(mobile?'mobile':'desktop')+'.png',import.meta.url)),fullPage:true});assert.deepEqual(f.errors,[]);
  });
 });
