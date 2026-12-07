@@ -1,4 +1,4 @@
-import {reminderKinds,offerMailHtml,mailText} from './offer-mail.mjs';
+import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults,offerLink} from './offers-overview.mjs';
 
@@ -51,7 +51,7 @@ function editableProfile(p){
 }
 function settingsSnapshot(data){
   return {terms:{...data.firstFollowup,upsellDays:data.upsellDays},reasons:[...data.lossChoices],
-    companies:Object.fromEntries(data.mailCompanies.map(c=>[c.id,{profile:editableProfile(c.profile),series:{next:String(c.series.next),formats:c.series.formats.join('\n')}}]))};
+    companies:Object.fromEntries(data.mailCompanies.map(c=>[c.id,{profile:editableProfile(c.profile),images:{...c.imageKeys},series:{next:String(c.series.next),formats:c.series.formats.join('\n')}}]))};
 }
 function reminderSummary(p,k){
   const f=p.followups[k],days=[];let day=0;
@@ -76,9 +76,12 @@ function termExample(k,n){
 class OfferSettingsEditor{
   constructor(host){
     this.host=host;this.root=host.shadowRoot.querySelector('#body');
+    this.imageCache=new Map();this.pendingImages=0;
     this.reset();this.company=host.data.mailCompanies[0]?.id;this.tab='message';
     this.root.onclick=e=>this.click(e);
     this.root.oninput=e=>this.input(e);
+    this.root.onchange=e=>{if(e.target.dataset.imageSlot)void this.uploadImage(e.target);};
+    this.root.addEventListener('focusin',e=>{const el=e.target;if(el.dataset.text||['heading','footer'].includes(el.dataset.design))this.insertTarget=el;});
   }
   reset(){
     this.source=structuredClone(this.host.data);
@@ -136,13 +139,47 @@ class OfferSettingsEditor{
     return '<section id="sender"><div class="os-title"><h3>1. Afzender</h3>'+(this.host.data.senders?'<button type="button" data-edit-sender="nieuw">Afzender toevoegen</button>':'')+'</div><p>Van welk adres offertes en herinneringen de deur uit gaan. Eén afzender kan bij meerdere bedrijven en gebruikers horen; de standaard staat voorgevuld bij het verzenden.</p>'+
     '<div class="os-services">'+[['Verzenddienst','Voor automatische herinneringen',this.host.data.mailSetup.service],['Microsoft 365','Verzenden vanuit je eigen mailbox',this.host.data.mailSetup.graph]].map(([t,d,v])=>'<div><b>'+t+'</b><small>'+d+'</small>'+osBadge(v)+'</div>').join('')+'</div>'+this.host.sendersCard(this.company)+'</section>';
   }
+  imageSource(slot){
+    const ref=this.config.images[slot];if(!ref)return '';
+    if(ref.startsWith('data:'))return ref;
+    const key=this.company+':'+ref;
+    if(!this.imageCache.has(key)){
+      this.imageCache.set(key,'');
+      this.host.api('steel/action',{action:'readMailImage',company:this.company,hash:ref}).then(({data})=>{
+        this.imageCache.set(key,data);if(this.root.isConnected)this.refresh();
+      }).catch(()=>{this.imageCache.delete(key);this.host.msg('De afbeelding kon niet worden geladen.');});
+    }
+    return this.imageCache.get(key)||'';
+  }
+  imageSection(){
+    return '<fieldset class="os-images"><legend>Afbeeldingen van '+escape(this.companyInfo.name)+'</legend><p>Upload een logo en een handtekening als PNG of JPG. Klik in de koptekst, tekst of ondertekening en kies het gewenste veld.</p>'+
+      ['logo','handtekening'].map(slot=>'<div class="os-row"><label>'+(slot==='logo'?'Logo':'Handtekening')+'<input type="file" accept="image/png,image/jpeg" data-image-slot="'+slot+'"></label><img data-image-thumb="'+slot+'" alt="'+slot+'" hidden style="max-width:140px;max-height:55px">'+(this.config.images[slot]?osButton('removeImage','Verwijderen','data-id="'+slot+'" aria-label="'+slot+' verwijderen"'):'')+'</div>').join('')+'</fieldset>';
+  }
+  async uploadImage(input){
+    const file=input.files[0];if(!file)return;
+    const config=this.config,slot=input.dataset.imageSlot;this.pendingImages++;this.refresh();
+    let bitmap;
+    try{
+      if(!['image/jpeg','image/png'].includes(file.type)||file.size>8*1024*1024)throw Error('Kies een PNG of JPG van maximaal 8 MB.');
+      bitmap=await createImageBitmap(file);
+      const canvas=document.createElement('canvas');
+      let scale=Math.min(1,640/bitmap.width,300/bitmap.height),data;
+      do{
+        canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+        canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+        data=canvas.toDataURL(file.type,0.86);scale*=0.8;
+      }while(data.length>60000);
+      config.images[slot]=data;this.host.msg('');
+    }catch(err){this.host.msg(err.message||'De afbeelding kan niet worden gelezen.');}
+    finally{bitmap?.close();this.pendingImages--;if(this.root.isConnected)this.draw();}
+  }
   template(){
     const p=this.profile,d=p.design,isOffer=this.tab==='message',subject=isOffer?'subject':'reminderSubject';
     return '<section id="template"><h3>2. E-mailsjabloon</h3><p>Links pas je aan, rechts zie je direct wat de klant ontvangt.</p><div class="os-split"><div><b>Opmaak</b><div class="os-layouts">'+Object.entries(layoutLabels).map(([k,v])=>osButton('layout','<i class="sample '+k+'"></i>'+v,'data-id="'+k+'" aria-pressed="'+(k===d.layout)+'"')).join('')+'</div>'+
       '<label>Huisstijlkleur <input data-design="color" type="color" value="'+escape(d.color)+'"><output data-color></output></label>'+
       '<label>Koptekst<input required maxlength="150" data-design="heading" value="'+escape(d.heading)+'"></label><div class="os-tabs">'+[['message','Offerte'],['reminder','Herinnering']].map(([k,v])=>osButton('tab',v,'data-id="'+k+'" aria-pressed="'+(this.tab===k)+'"')).join('')+'</div>'+
-      '<label>Onderwerp<input required maxlength="180" data-text="'+subject+'" value="'+escape(p[subject])+'"></label><label>Tekst<textarea required rows="7" maxlength="4000" data-text="'+this.tab+'">'+escape(p[this.tab])+'</textarea></label><div class="os-row">Invoegen in de tekst '+['{bedrijf}','{project}'].map(v=>osButton('insert',v,'data-id="'+v+'"')).join('')+'</div>'+
-      '<label>Ondertekening<textarea rows="3" maxlength="1000" data-design="footer">'+escape(d.footer)+'</textarea><small>Naam, functie en telefoonnummer, onder elke e-mail</small></label></div><div class="os-preview" data-preview-mail></div></div></section>';
+      '<label>Onderwerp<input required maxlength="180" data-text="'+subject+'" value="'+escape(p[subject])+'"></label><label>Tekst<textarea required rows="7" maxlength="4000" data-text="'+this.tab+'">'+escape(p[this.tab])+'</textarea></label><div class="os-row">Invoegen in de tekst '+Object.entries(mailFields).map(([key,label])=>osButton('insert','{'+key+'}','data-id="{'+key+'}" title="'+escape(label)+'"')).join('')+'</div>'+
+      '<label>Ondertekening<textarea rows="3" maxlength="1000" data-design="footer">'+escape(d.footer)+'</textarea><small>Naam, functie en telefoonnummer, onder elke e-mail</small></label></div><div class="os-preview" data-preview-mail></div></div>'+this.imageSection()+'</section>';
   }
   reminders(){
     return '<section id="reminders"><div class="os-title"><h3>3. Automatische herinneringen</h3>'+osButton('copyrow','Bovenste regel overnemen voor alle soorten')+'</div><p>Per offertesoort tot drie herinneringen, en daarna eventueel blijven herhalen zolang de offerte openstaat. Een leeg veld slaat die stap over.</p><div class="os-scroll"><table><thead><tr><th>Offertesoort</th><th>1e herinnering<small>Dagen na verzending</small></th><th>2e herinnering<small>Dagen na de vorige</small></th><th>3e herinnering<small>Dagen na de vorige</small></th><th>Daarna herhalen<small>Elke … weken</small></th><th>Wat de klant krijgt, vanaf verzending</th></tr></thead><tbody>'+
@@ -157,7 +194,7 @@ class OfferSettingsEditor{
     const root=this.root,dirty=neq(this.base,this.draft)||this.senderChanges.size>0||!!this.reason.trim()||!!this.senderDraft;
     for(const node of root.querySelectorAll('[data-state]'))node.textContent=dirty?'Niet-opgeslagen wijzigingen':'Alles is opgeslagen';
     for(const b of root.querySelectorAll('[data-os="undo"]'))b.hidden=!dirty;
-    for(const b of root.querySelectorAll('[data-os="save"]'))b.disabled=!dirty||this.busy;
+    for(const b of root.querySelectorAll('[data-os="save"]'))b.disabled=!dirty||this.busy||this.pendingImages>0;
     for(const n of root.querySelectorAll('[data-example]'))n.innerHTML=termExample(n.dataset.example,this.draft.terms[n.dataset.example]);
     const items=[['terms','Opvolgtermijnen',Object.values(this.draft.terms).map(v=>v??'zelf').join(' · ')+' dagen','ok'],['reasons','Redenen niet gekregen',(this.draft.reasons.length+1)+' keuzes','ok']];
     if(this.companyInfo){
@@ -167,9 +204,18 @@ class OfferSettingsEditor{
         const badge=root.querySelector('[data-enabled="'+k+'"]');badge.className='os-tag '+(on?'yes':'off');badge.textContent=on?'Aan':'Uit';
         root.querySelector('[data-summary="'+k+'"]').innerHTML=html;
       }
-      const c=this.companyInfo,p=this.profile,d=p.design,offer=this.tab==='message',project='Voorbeeldproject',sample=v=>mailText(v,project,c.name);
+      const c=this.companyInfo,p=this.profile,d=p.design,offer=this.tab==='message',project='Voorbeeldproject';
+      const details={offertenummer:'ST-'+new Intl.DateTimeFormat('nl-NL',{year:'numeric',timeZone:'Europe/Amsterdam'}).format(Date.now())+'-0042',
+        offertebedrag:'€ 12.500,00',offertesoort:'ST',projecttype:'Aanbesteding',contactpersoon:'Sam de Vries',
+        email_ontvanger:'sam@example.com',email_afzender:this.currentSender().address||'offertes@example.com',
+        datum:new Intl.DateTimeFormat('nl-NL',{dateStyle:'long',timeZone:'Europe/Amsterdam'}).format(Date.now())};
+      const sample=v=>mailText(v,project,c.name,details);
+      const media={};for(const slot of ['logo','handtekening']){
+        const src=this.imageSource(slot),thumb=root.querySelector('[data-image-thumb="'+slot+'"]');
+        thumb.hidden=!src;if(src){media[slot]=src;if(thumb.getAttribute('src')!==src)thumb.src=src;}else thumb.removeAttribute('src');
+      }
       root.querySelector('[data-color]').textContent=d.color.toUpperCase();root.querySelector('.os-layouts').style.setProperty('--brand',d.color);
-      root.querySelector('[data-preview-mail]').innerHTML='<h4>Voorbeeld: '+(offer?'de offerte-e-mail':'de herinnering')+'</h4><p><b>Van</b> '+escape(c.name)+' · '+escape(this.currentSender().address||'afzender nog niet ingesteld')+'</p><p><b>Onderwerp</b> '+escape(sample(p[offer?'subject':'reminderSubject']))+'</p><div class="os-letter">'+offerMailHtml(d,sample(p[this.tab]),project,c.name)+'</div><small>In het voorbeeld staat "Voorbeeldproject" op de plek van {project}.</small>';
+      root.querySelector('[data-preview-mail]').innerHTML='<h4>Voorbeeld: '+(offer?'de offerte-e-mail':'de herinnering')+'</h4><p><b>Van</b> '+escape(c.name)+' · '+escape(this.currentSender().address||'afzender nog niet ingesteld')+'</p><p><b>Onderwerp</b> '+escape(sample(p[offer?'subject':'reminderSubject']))+'</p><div class="os-letter">'+offerMailHtml(d,sample(p[this.tab]),project,c.name,details,media,p[this.tab])+'</div><small>Het voorbeeld gebruikt fictieve offerte- en contactgegevens.</small>';
       items.push(['sender','1. Afzender',this.currentSender().address||'Niet gekoppeld',this.currentSender().ready?'ok':'warn'],['template','2. E-mailsjabloon',layoutLabels[d.layout],'ok'],['reminders','3. Herinneringen',enabled?enabled+' van 4 soorten aan':'Uit',enabled?'ok':'off'],['series','Offertenummering','Volgend nummer '+this.config.series.next,'ok']);
     }
     root.querySelector('[data-os-nav]').innerHTML=items.map(([id,name,status,icon],i)=>(i===0?'<h4>Opvolging door ons</h4>':i===2?'<h4>E-mail naar de klant · '+escape(this.companyInfo.name)+'</h4>':'')+osButton('jump','<i class="os-icon '+icon+'">'+({ok:'✓',warn:'!',off:'–'}[icon])+'</i><span>'+name+'<small>'+escape(status)+'</small></span>','data-to="'+id+'"')).join('');
@@ -195,7 +241,14 @@ class OfferSettingsEditor{
     if(k==='company'){this.company=id;this.host.editSender='';this.host.senderRoute='';}
     if(k==='tab')this.tab=id;
     if(k==='layout')this.profile.design.layout=id;
-    if(k==='insert')this.profile[this.tab]+=id;
+    if(k==='removeImage')delete this.config.images[id];
+    if(k==='insert'){
+      let el=this.insertTarget;
+      const image=['{logo}','{handtekening}'].includes(id);
+      if(!el?.isConnected||image&&['subject','reminderSubject'].includes(el.dataset.text))el=this.root.querySelector('[data-text="'+this.tab+'"]');
+      const at=this.insertTarget===el?el.selectionStart:el.value.length,end=this.insertTarget===el?el.selectionEnd:at;
+      el.setRangeText(id,at,end,'end');this.input({target:el});el.focus();return;
+    }
     if(k==='add'){const v=this.reason.trim();if(!v)return;if(v.toLowerCase()!=='andere reden'&&!this.draft.reasons.some(r=>r.toLowerCase()===v.toLowerCase()))this.draft.reasons.push(v);this.reason='';}
     if(k==='remove')this.draft.reasons.splice(Number(b.dataset.index),1);
     if(k==='copy'){const from=this.root.querySelector('[data-copy]').value;this.config.profile=structuredClone(this.draft.companies[from].profile);}
@@ -217,10 +270,17 @@ class OfferSettingsEditor{
       const b=this.base.companies[c.id],d=this.draft.companies[c.id],item={id:c.id};
       if(neq(b.profile,d.profile))item.profile={before:c.profile,value:d.profile};
       if(neq(b.series,d.series))item.series={seriesKey:c.series.key,originalNext:c.series.next,originalFormats:JSON.stringify(c.series.formats),next:d.series.next,formats:d.series.formats.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)};
-      if(item.profile||item.series)p.companies.push(item);
+      if(neq(b.images,d.images))item.images={before:b.images,value:{...d.images}};
+      if(item.profile||item.series||item.images)p.companies.push(item);
     }
     this.busy=true;this.root.inert=true;
     try{
+      for(const c of p.companies)if(c.images){
+        for(const [slot,src] of Object.entries(c.images.value))if(src.startsWith('data:')){
+          const {hash}=await this.host.api('steel/action',{action:'stageMailImage',company:c.id,data:src});
+          c.images.value[slot]=hash;this.imageCache.set(c.id+':'+hash,src);
+        }
+      }
       await this.host.api('steel/action',p);
       const state=await this.host.api('steel/state');this.host.data=state;this.reset();this.draw();this.host.msg('');
     }catch(error){
