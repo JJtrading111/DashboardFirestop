@@ -46,9 +46,15 @@ export function buildMessage({from,fromName='',to,replyTo='',subject='',text='',
     return koppen.concat(['Content-Type: '+contentType+'; charset=utf-8','Content-Transfer-Encoding: base64','']).join(CRLF)+CRLF+wrap(body);
   }
   const grens='msg-'+randomUUID();
+  const inline=lijst.filter(a=>a.cid),related='related-'+randomUUID();
+  const bodyPart='Content-Type: '+contentType+'; charset=utf-8'+CRLF+'Content-Transfer-Encoding: base64'+CRLF+CRLF+wrap(body);
+  const imagePart=a=>'--'+related+CRLF+'Content-Type: '+clean(a.type)+CRLF+'Content-ID: <'+clean(a.cid)+'>'+CRLF+
+    'Content-Disposition: inline; filename="'+clean(a.filename)+'"'+CRLF+'Content-Transfer-Encoding: base64'+CRLF+CRLF+wrap(Buffer.from(a.content,'base64'));
+  const richPart=inline.length?'Content-Type: multipart/related; boundary="'+related+'"'+CRLF+CRLF+'--'+related+CRLF+bodyPart+
+    inline.map(imagePart).join('')+'--'+related+'--'+CRLF:bodyPart;
   const delen=[
-    '--'+grens+CRLF+'Content-Type: '+contentType+'; charset=utf-8'+CRLF+'Content-Transfer-Encoding: base64'+CRLF+CRLF+wrap(body),
-    ...lijst.map(a=>{
+    '--'+grens+CRLF+richPart,
+    ...lijst.filter(a=>!a.cid).map(a=>{
       const inhoud=Buffer.isBuffer(a.content)?a.content:Buffer.from(String(a.content),'base64');
       const naam=clean(a.filename||'bijlage.pdf');
       return '--'+grens+CRLF+'Content-Type: '+clean(a.type||'application/pdf')+'; name="'+naam.replace(/"/g,'')+'"'+CRLF+
