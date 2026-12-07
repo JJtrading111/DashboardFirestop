@@ -778,6 +778,14 @@ export function createApp(options={}){
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
    if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
+   if(url.pathname==='/api/steel/dv-products'&&req.method==='POST'){
+    // De Calculator haalt de prijslijst Producten DV op voor een sparingslijst.
+    rate('calculator-dv:'+ip,120,60000);
+    const input=await body(req,2048);
+    const {actor,company}=steel.identity.calculatorWorkspace(input.lease,input.nativeId);
+    if(!steel.allowed(actor,company.id,'calculeren'))fail(403,'Je mag voor dit bedrijf niet calculeren.');
+    return json(res,200,{products:dvProducts.list()});
+   }
    if(url.pathname==='/api/steel/offer-mail'&&req.method==='POST'){
     // De Calculator laat offertes versturen vanaf het ingestelde afzenderadres.
     rate('calculator-mail:'+ip,60,60000);
