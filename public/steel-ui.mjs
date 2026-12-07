@@ -355,17 +355,13 @@ class SteelWorkspace extends HTMLElement{
   }
   draw(){
     const d=this.data,view=this.view;
-    const companies=d.companies.filter(c=>view==='calculator'?c.allowed.includes('calculeren'):view==='settings'?d.admin:view==='hours'||view==='dashboard'||view==='lead'||Object.hasOwn(c,'threshold'));
+    const companies=d.companies.filter(c=>view==='settings'?d.admin:view==='hours'||view==='dashboard'||view==='lead'||Object.hasOwn(c,'threshold'));
     if(!companies.some(c=>c.id===this.cid))this.cid=companies[0]?.id||'';
     const co=companies.find(c=>c.id===this.cid);
     this.co=co;let html='';
     const choose=companies.length>1?'<label>Bedrijf<select name="chooseCompany">'+companies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>':'';
     const jobs=d.jobs.filter(j=>j.company===this.cid);
     if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Staalcalculatie aanvragen')+'</form>':'';
-    if(view==='calculator'){
-      const visible=d.jobs.filter(j=>(j.lead||!j.sentCalc)&&companies.some(c=>c.id===j.company));
-      html=visible.length?'<details><summary>Staalcalculaties uit leads ('+visible.length+')</summary>'+this.jobCards(visible,true)+'</details>':'';
-    }
     if(view==='archive'&&this.archiveSection==='completed'){
       this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>Archief</h1></header>'+archiveSections('completed')+'<div class="offers-table-frame"><p class="offers-empty">Er zijn nog geen afgeronde projecten.</p></div></section>';
       return;

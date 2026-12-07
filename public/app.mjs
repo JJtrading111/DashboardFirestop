@@ -171,7 +171,7 @@ async function preparationForm(root, viewer, companies, start, back, previews={}
 
 let preparedCalculation=null;
 function calculatorPage(){
- return '<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>'+steelPanel("calculator");
+ return '<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>';
 }
 const hoursEntry=location.pathname==='/uren/';
 let hoursSource='/uren/index.html'+(hoursEntry?location.search+location.hash:'');

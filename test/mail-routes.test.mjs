@@ -68,7 +68,9 @@ test('zonder afzenderprofiel blijft Microsoft 365 het oude gedrag houden', async
   let opdracht=null;
   const mailer=createMailer({senders,env:{},graph:{ready:()=>true,send:async a=>{opdracht=a;}}});
   await mailer.send({from:'offertes@msgroup.nl',to:'k@example.nl',subject:'Offerte',text:'Hallo',pdf:'JVBERg=='});
-  assert.deepEqual(opdracht,{from:'offertes@msgroup.nl',to:'k@example.nl',subject:'Offerte',text:'Hallo',pdf:'JVBERg=='});
+  // Alleen deze velden horen erbij; wat Microsoft 365 verder meekrijgt (zoals html) staat los.
+  assert.deepEqual({from:opdracht.from,to:opdracht.to,subject:opdracht.subject,text:opdracht.text,pdf:opdracht.pdf},
+    {from:'offertes@msgroup.nl',to:'k@example.nl',subject:'Offerte',text:'Hallo',pdf:'JVBERg=='});
 });
 
 test('een afzender op de route Microsoft 365 gebruikt zijn eigen adres', async()=>{

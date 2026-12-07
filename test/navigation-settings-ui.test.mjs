@@ -46,7 +46,7 @@ test('menu order and per-user section visibility work through the real browser a
   await context.addInitScript(()=>{window.__navigationTimers=[];window.setInterval=(callback,ms,...args)=>{window.__navigationTimers.push({callback:()=>callback(...args),ms});return window.__navigationTimers.length;};});
   const page=await context.newPage(),errors=[],requests=[];page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async intercepted=>{const request=intercepted.request(),url=new URL(request.url());if(url.origin!==origin)return intercepted.abort();requests.push({path:url.pathname,method:request.method(),body:request.postData()});const response=await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes:request.postDataBuffer()});await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});});
-  const navigate=async route=>{await page.goto(origin+'/#'+route);await page.locator(route==='calculator'?'steel-workspace[view="calculator"]':'#main h1').waitFor({state:route==='calculator'?'attached':'visible'});};
+  const navigate=async route=>{await page.goto(origin+'/#'+route);await page.locator(route==='calculator'?'ms-calculator':'#main h1').waitFor({state:route==='calculator'?'attached':'visible'});};
   const tick=()=>page.evaluate(async()=>{for(const timer of window.__navigationTimers.filter(timer=>timer.ms===30000))await timer.callback();});
   await navigate('settings');
   return{page,context,current,owner,seller,colleague,manager,foreign,otherCompany,lead,errors,requests,action,requestAction,dispatch,snapshot,navigate,tick};
@@ -543,7 +543,7 @@ test('menu order and per-user section visibility work through the real browser a
    await f.navigate(route);assert.doesNotMatch(await f.page.locator('#main h1').innerText(),/geen toegang/i,route);await assertNoForeign(f);
   }
   await f.navigate('leads');assert.match(await f.page.locator('#main').innerText(),/geen toegang|geen toegang tot/i);assert.equal(await f.page.locator('[data-action="open-lead"]').count(),0);
-  await f.navigate('calculator');assert.equal(await f.page.locator('steel-workspace[view="calculator"]').count(),1,'Calculator can be granted without a chief role');
+  await f.navigate('calculator');assert.equal(await f.page.locator('ms-calculator').count(),1,'Calculator can be granted without a chief role');
   const state=await f.snapshot(f.seller);assert.deepEqual(state.companies.map(company=>company.id),['c-noord']);assert.equal(state.users.some(user=>user.id===f.foreign.user.id),false);assert.equal(state.users.find(user=>user.id===f.seller.user.id).role,'verkoper');assert.deepEqual(f.errors,[]);
  });
 
