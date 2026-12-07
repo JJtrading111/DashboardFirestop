@@ -1636,10 +1636,11 @@ function monthWeeks(week){
   let rows='';
   while(start<=first||start.slice(0,7)===first.slice(0,7)){
     const days=Array.from({length:7},(_,i)=>addDay(start,i));
-    rows+=`<button type="button" ${use('agenda-week',start)} aria-label="Week van ${h(date(start))}" aria-pressed="${week===start}">${days.map(d=>`<span class="${d===today()?'now ':''}${d.slice(0,7)!==first.slice(0,7)?'other':''}">${Number(d.slice(-2))}</span>`).join('')}</button>`;
+    const {number,year}=weekNumber(start);
+    rows+=`<button type="button" ${use('agenda-week',start)} aria-label="Week ${number} van ${year}, vanaf ${h(date(start))}" aria-pressed="${week===start}"><strong class="mini-week-number">${number}</strong>${days.map(d=>`<span class="${d===today()?'now ':''}${d.slice(0,7)!==first.slice(0,7)?'other':''}">${Number(d.slice(-2))}</span>`).join('')}</button>`;
     start=addDay(start,7);
   }
-  return `<section class="agenda-box mini-month"><h3>${h(month)}</h3><div class="letters">${['ma','di','wo','do','vr','za','zo'].map(x=>`<span>${x}</span>`).join('')}</div>${rows}</section>`;
+  return `<section class="agenda-box mini-month"><h3>${h(month)}</h3><div class="letters"><strong class="mini-week-number">Wk</strong>${['ma','di','wo','do','vr','za','zo'].map(x=>`<span>${x}</span>`).join('')}</div>${rows}</section>`;
 }
 
 function agendaView(data,picker){
