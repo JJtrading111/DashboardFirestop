@@ -1,6 +1,6 @@
 const scope=new URL(self.registration.scope);
 const prefix='msgroup-uren-shell:'+encodeURIComponent(scope.pathname)+':';
-const CACHE=prefix+'v18';
+const CACHE=prefix+'v19';
 const SHELL = ['/index.html', '/assets/app.css', '/assets/app.js', '/assets/clock.js', '/assets/signature.js', '/assets/invoice-file.js', '/favicon.svg', '/manifest.webmanifest', '/assets/icon-192.png', '/assets/icon-512.png'].map(file=>scope.pathname+file.slice(1));
 
 self.addEventListener('install', event => {

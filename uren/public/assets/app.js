@@ -62,7 +62,7 @@ const euroFormat=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}
 const hourlyRate=cents=>cents==null?'—':euroFormat.format(cents/100)+' / uur';
 const reportLink=(label,type)=>'<a class="btn small" href="./api/export?format='+type+'&amp;week='+h(state.dash.week)+'">'+h(label)+'</a>';
 const alerts=r=>[r.start_outside||r.stop_outside?'Buiten straal':null,r.start_drift||r.stop_drift?'Tijdsafwijking':null,r.auto_closed?'Niet afgemeld':null,r.pending_correction?'Open correctie':null,r.planning_projects?'Afwijking van planning':null].filter(Boolean);
-const state={session:null,user:null,dash:null,documents:null,documentProject:null,documentPage:0,worker:null,tab:'week',workerTab:'clock',week:null,plan:null,planWeek:null,planDay:null,planMode:'board',expanded:new Set(),sidebar:false,selected:null,unlock:null,queue:[],online:navigator.onLine,loginMode:'link',busy:false};
+const state={session:null,user:null,dash:null,documents:null,documentProject:null,documentPage:0,worker:null,tab:'week',workerTab:'clock',week:null,plan:null,planWeek:null,planDay:null,planMode:'worker',expanded:new Set(),sidebar:false,selected:null,unlock:null,queue:[],online:navigator.onLine,loginMode:'link',busy:false};
 let dismiss,toastTimer,mapCounter=0;
 let pendingEvent,installPrompt,syncing=false,syncError='';
 let documentRequest=0;
@@ -163,7 +163,7 @@ function dashboardView(){
   const banner=admin&&state.dash.unread&&state.tab!=='notices'?'<div class="alert-strip">'+icon('bell')+h(state.dash.unread===1?'1 ongelezen locatiemelding':state.dash.unread+' ongelezen locatiemeldingen')+btn('Bekijk meldingen','tab','small','right','notices')+'</div>':'';
   const views={directory:directoryView,week:weekView,planning:planningView,notices:noticesView,workers:workersView,projects:projectsView,documents:documentsView,agencies:agenciesView,corrections:correctionAdminView,settings:settingsView};
   if(state.session.integrated){
-    const navigation=navKeys.map(key=>'<button class="btn small" '+use('tab',key)+(key===state.tab?' aria-current="page"':'')+'>'+h(tabs[key][0])+'</button>').join('');
+    const navigation=hoursTabs(navKeys);
     return '<main class="content hours-content"><nav class="hours-tabs" aria-label="Onderdelen urenregistratie">'+navigation+'</nav>'+banner+views[state.tab]()+'</main>';
   }
   return '<div class="shell">'+sidebar+'<div class="main"><header class="topbar"><div class="crumb">'+ibtn(state.sidebar?'Menu sluiten':'Menu openen','menu',state.sidebar?'x':'menu',null,'mobile-nav')+'<span>Urenregistratie</span>'+icon('right')+'<strong>'+h(tabs[state.tab][0])+'</strong></div><div class="profile">'+avatar(state.user.name)+'<div><strong>'+h(state.user.name)+'</strong><small>'+roles[state.user.role]+(state.user.demo?' · Demo':'')+'</small></div></div></header><main class="content">'+banner+views[state.tab]()+'</main></div></div>';
@@ -431,7 +431,7 @@ function projectModal(id){
     pair(fld('Straat','street',p.street,'required'),fld('Huisnummer','number',p.number,'required maxlength="16"'))+
     pair(fld('Postcode','zip',p.zip,'required maxlength="10"'),fld('Plaats','city',p.city,'required'))+
     '<div class="actions">'+btn('Zoek adres via PDOK','geocode','','pin')+'</div><div data-pdok role="status"></div>'+
-    mapHTML({lat:p.lat??52.09,lng:p.lng??5.12,radius:p.radius,edit:true,label:'Projectpin'})+
+    mapHTML({lat:Number.isFinite(p.lat)?p.lat:52.09,lng:Number.isFinite(p.lng)?p.lng:5.12,radius:p.radius,edit:true,label:'Projectpin'})+
     '<p class="muted small">Sleep de pin of klik op de kaart om de exacte projectlocatie te kiezen.</p>'+
     pair(fld('Breedtegraad','lat',p.lat,'type="number" step="any" min="-90" max="90" required'),fld('Lengtegraad','lng',p.lng,'type="number" step="any" min="-180" max="180" required'))+
     fld('Straal in meters','radius',p.radius,'type="number" min="1" max="50000" required')+
@@ -865,12 +865,13 @@ async function refreshClockData(){
 async function useSession(user){
   state.user=user;
   planningRequest++;
-  state.plan=null;state.planWeek=null;state.planDay=null;state.planMode='board';state.selected=null;
+  state.plan=null;state.planWeek=null;state.planDay=null;state.planMode='worker';state.agendaProject=null;state.agendaWorker=null;state.selected=null;
   documentRequest++;
   state.documents=null;state.documentProject=null;state.documentPage=0;
-  state.tab='week';
+  state.tab=user?.role==='admin'?'planning':'week';
   state.workerTab='clock';
   if(user&&user.role!=='worker')await loadDashboard();
+  if(state.tab==='planning')await refreshPlanning();
   render();
 }
 async function startApp(){
@@ -1002,13 +1003,20 @@ async function buttonAction(action,id,node){
     case 'plan-open':state.workerTab='planning';return refreshPlanning();
     case 'plan-add':return planningEdit();
     case 'plan-board-mode':state.planMode=id;return render();
-    case 'plan-board-day':{
-      state.planDay=id;render();
-      root.querySelector('[data-action="plan-board-day"][data-id="'+id+'"]')?.focus();
-      return;
+    case 'agenda-week':return refreshPlanning(id);
+    case 'agenda-choice':if(state.planMode==='project')state.agendaWorker=id;else state.agendaProject=id;return render();
+    case 'agenda-add':return agendaPlace(node.closest('td'));
+    case 'agenda-remove':await api('planning/cancel',{id});closeModal();return refreshPlanning();
+    case 'agenda-location':await loadDashboard();return projectModal(id);
+    case 'agenda-worker':{
+      await loadDashboard();
+      if(!state.session.integrated)return workerModal(id);
+      const account=state.directory.users.find(u=>u.id===id);
+      if(account&&state.directory.canEdit&&account.status==='actief')return editDirectory(id);
+      const worker=state.dash.workers.find(u=>u.id===id);
+      const help=account?.status==='uitgenodigd'?'Deze zzp’er activeert het account via de persoonlijke uitnodigingslink.':'De urenrol en accountstatus worden beheerd in het dashboard.';
+      return modal('Zzp’er activeren',pad('<strong>'+h(worker?.name)+'</strong><p>'+help+'</p><a class="btn" target="_top" href="/#companies">Open bedrijfsbeheer</a>'));
     }
-    case 'plan-board-assign':return boardDestination('worker',id);
-    case 'plan-board-move':return boardDestination('shift',id);
     case 'plan-edit':return planningEdit(id);
     case 'plan-copy':return planningCopyModal();
     case 'plan-publish':return planningPublishModal();
@@ -1189,7 +1197,6 @@ document.addEventListener('submit',async event=>{
       case 'home-search':await searchHome(f,data);break;
       case 'plan-save':case 'plan-copy':case 'plan-publish':case 'plan-cancel':
         await submitPlanning(f,data);break;
-      case 'plan-board-place':await submitBoardPlacement(data,f);break;
       case 'plan-confirm-move':{
         if(!pendingPlacement)throw new Error('Open de verplaatsing opnieuw.');
         await sendPlanning('save',pendingPlacement,f);break;
@@ -1227,7 +1234,7 @@ document.addEventListener('submit',async event=>{
       case 'project':case 'worker':case 'agency':{
         if(f.dataset.form!=='agency')data.active=f.elements.active.checked;
         await api('admin/'+f.dataset.form,data);
-        closeModal();await refreshDash();toast('Wijzigingen opgeslagen.');
+        closeModal();await refreshDash();if(state.tab==='planning')await refreshPlanning();toast('Wijzigingen opgeslagen.');
         break;
       }
       case 'password':await api('auth/set-password',data);f.reset();closeModal();toast('Wachtwoord opgeslagen.');break;
@@ -1615,6 +1622,103 @@ function planningPreview(data){
     }).join('')+'</div></section>';
 }
 
+function hoursTabs(keys){
+  const primary=['planning','week','notices','corrections'].filter(k=>keys.includes(k));
+  const management=['directory','workers','agencies','projects','documents','settings'].filter(k=>keys.includes(k));
+  const tab=k=>`<button type="button" class="btn" ${use('tab',k)} ${state.tab===k?'aria-current="page"':''}>${h(k==='week'?'Uren':tabs[k][0])}</button>`;
+  return primary.map(tab).join('')+(management.length?`<details class="hours-management"><summary class="btn ${management.includes(state.tab)?'selected':''}">Beheer ▾</summary><div>${management.map(tab).join('')}</div></details>`:'');
+}
+
+function monthWeeks(week){
+  const first=week.slice(0,7)+'-01';
+  let start=addDay(first,-((new Date(first).getUTCDay()+6)%7));
+  const month=new Intl.DateTimeFormat('nl-NL',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(first));
+  let rows='';
+  while(start<=first||start.slice(0,7)===first.slice(0,7)){
+    const days=Array.from({length:7},(_,i)=>addDay(start,i));
+    rows+=`<button type="button" ${use('agenda-week',start)} aria-label="Week van ${h(date(start))}" aria-pressed="${week===start}">${days.map(d=>`<span class="${d===today()?'now ':''}${d.slice(0,7)!==first.slice(0,7)?'other':''}">${Number(d.slice(-2))}</span>`).join('')}</button>`;
+    start=addDay(start,7);
+  }
+  return `<section class="agenda-box mini-month"><h3>${h(month)}</h3><div class="letters">${['ma','di','wo','do','vr','za','zo'].map(x=>`<span>${x}</span>`).join('')}</div>${rows}</section>`;
+}
+
+function agendaView(data,picker){
+  const week=data.week,days=Array.from({length:7},(_,i)=>addDay(week,i)),end=days[6];
+  const byProject=state.planMode==='project';
+  const projects=data.projects.filter(p=>p.from_day<=end&&(!p.to_day||p.to_day>=week));
+  const workers=data.workers;
+  const shifts=data.shifts.filter(s=>!s.removed), drafts=data.shifts.filter(s=>s.status==='draft').length;
+  const projectMap=new Map(data.projects.map(p=>[p.id,p]));
+  const color=id=>'pc'+((projectMap.get(id)?.color_index??0)%10);
+  const mark=(item,project)=>project?`<i aria-hidden="true" class="project-mark ${color(item.id)}"></i>`:avatar(item.name);
+  const total=(item,project)=>shifts.filter(s=>s[project?'project_id':'user_id']===item.id).length;
+  function caption(item,project,side){
+    const n=total(item,project);
+    return `<small class="${n?'':'attention'}">${n?n+(n===1?' dienst':' diensten')+(side?' deze week':''):project?'Geen diensten deze week':'Nog niet ingepland'}</small>`;
+  }
+  const choices=byProject?workers:projects;
+  const selected=choices.find(p=>p.id===(byProject?state.agendaWorker:state.agendaProject))||choices[0];
+  if(byProject)state.agendaWorker=selected?.id;else state.agendaProject=selected?.id;
+  const choiceList=choices.map(p=>`<button type="button" ${use('agenda-choice',p.id)} ${byProject?`draggable="true" data-plan-drag="worker" data-item="${h(p.id)}"`:''} aria-pressed="${p===selected}">${mark(p,!byProject)}<span><strong>${h(p.name)}</strong>${caption(p,!byProject,true)}</span><i class="choice-dot"></i></button>`).join('');
+  const missing=(data.missingLocations||[]).filter(p=>p.from_day<=end&&(!p.to_day||p.to_day>=week)).map(p=>[p,'Project heeft nog geen projectlocatie.','Locatie aanmaken','agenda-location']);
+  for(const u of state.dash.workers.filter(u=>!u.active&&!u.anonymized))missing.push([u,'Zzp’er staat op inactief.','Activeren','agenda-worker']);
+  const blockers=missing.length?`<section class="agenda-box blockers"><h3>Nog niet in te plannen</h3>${missing.map(([p,msg,label,action])=>`<div><strong>${h(p.name)}</strong><small>${msg}</small>${btn(label,action,'subtle',null,p.id)}</div>`).join('')}</section>`:'';
+  const rows=[...(byProject?projects:workers)];
+  const ids=new Set(rows.map(p=>p.id));
+  for(const s of shifts){
+    const id=byProject?s.project_id:s.user_id;
+    if(!ids.has(id)){rows.push({id,name:byProject?s.project_name:s.worker_name});ids.add(id);}
+  }
+  const counts=new Map();
+  for(const s of shifts){const key=s.user_id+'|'+s.day;counts.set(key,(counts.get(key)||0)+1);}
+  function cell(row,day){
+    const items=shifts.filter(s=>s.day===day&&s[byProject?'project_id':'user_id']===row.id);
+    const person=byProject?selected:row,project=byProject?projectMap.get(row.id):selected;
+    const enabled=person&&workers.some(w=>w.id===person.id)&&project&&project.from_day<=day&&(!project.to_day||project.to_day>=day);
+    const label=`${person?.name||'Zzp’er'} inplannen op ${planningDay(day)} voor ${project?.name||'project'}`;
+    const blocks=items.map(s=>{
+      const double=counts.get(s.user_id+'|'+day)>1, draft=s.status==='draft';
+      const time=s.starts&&s.ends?s.starts+'–'+s.ends:s.starts||s.ends?planningHours(s):'hele dag';
+      const detail=time+(draft?' · concept':'')+(double?' · dubbel':'');
+      return `<button type="button" draggable="true" data-plan-drag="shift" data-item="${h(s.id)}" ${use('plan-edit',s.id)} aria-label="${h(s.worker_name+' · '+s.project_name+' · '+planningDay(day)+' · '+detail)}" class="agenda-shift ${color(s.project_id)} ${draft?'draft':''} ${double?'double':''}"><strong>${h(byProject?s.worker_name:s.project_name)}</strong><small>${h(detail)}</small></button>`;
+    }).join('');
+    return `<td class="${dayClass(day)}" data-agenda-row="${h(row.id)}" data-agenda-day="${day}" data-plan-drop=""><div>${blocks}<button type="button" class="agenda-plus ${items.length?'compact':''}" ${use('agenda-add')} aria-label="${h(label)}" ${enabled?'':'disabled'}>+</button></div></td>`;
+  }
+  const body=rows.map(r=>`<tr><th scope="row"><div>${mark(r,byProject)}<span>${h(r.name)}${caption(r,byProject,false)}</span></div></th>${days.map(day=>cell(r,day)).join('')}</tr>`).join('');
+  const head=days.map((day,i)=>`<th scope="col" class="${dayClass(day)}"><small>${weekdays[i].slice(0,2).toUpperCase()}</small><b>${Number(day.slice(-2))}</b> ${h(date(day).split(' ').slice(1).join(' '))}</th>`).join('');
+  const foot=days.map(day=>{const n=workers.filter(w=>counts.has(w.id+'|'+day)).length;return `<td><strong>${n} van ${workers.length}</strong><small>${workers.length===0?'Geen actieve zzp’ers':n===workers.length?'iedereen ingepland':(workers.length-n)+' vrij'}</small></td>`}).join('');
+  const tools=`<div class="agenda-actions">${btn('Vandaag','agenda-week','',null,today())}${picker}${btn('Dienst toevoegen','plan-add','','plus')}${btn('Week kopiëren','plan-copy','','calendar')}<div class="publish-state ${drafts?'pending':''}">${drafts?drafts+(drafts===1?' concept':' concepten'):'Alles gepubliceerd'} <button class="btn primary" ${use('plan-publish')} ${drafts?'':'disabled'}>Publiceren</button></div></div>`;
+  return `<section class="agenda">${heading('Planning',date(week)+' t/m '+date(end)+' '+end.slice(0,4),tools)}<div class="agenda-mode"><div>${['worker','project'].map((key,i)=>`<button class="btn" ${use('plan-board-mode',key)} aria-pressed="${i===Number(byProject)}">${i?'Per project':'Per zzp’er'}</button>`).join('')}</div><p>Kies links een ${byProject?'zzp’er':'project'} en klik op een dag om in te plannen. Klik op een dienst om hem te wijzigen.</p></div><div class="agenda-layout"><aside>${monthWeeks(week)}<section class="agenda-box agenda-choices"><h3>${byProject?'Zzp’er inplannen':'Inplannen op project'}</h3><p>Gekozen: ${h(selected?.name||'—')}</p>${choiceList}</section>${blockers}</aside><div class="agenda-main"><div class="agenda-scroll" tabindex="0" aria-label="Weekrooster"><table><thead><tr><th scope="col">${byProject?'Project':'Zzp’er'}</th>${head}</tr></thead><tbody>${body||`<tr><td colspan="8">${byProject?'Geen projecten met een projectlocatie deze week.':'Geen actieve zzp’ers.'}</td></tr>`}</tbody><tfoot><tr><th>Bezetting<small>zzp’ers met een dienst</small></th>${foot}</tr></tfoot></table></div><div class="agenda-legend"><span>gepubliceerd</span><span>concept, nog niet zichtbaar voor de zzp’er</span><span>dubbel ingepland op dezelfde dag</span></div></div></div></section>`;
+}
+
+function dayClass(day){return day===today()?'current-day':[0,6].includes(new Date(day).getUTCDay())?'weekend':'';}
+
+function shiftDialog(s){
+  const options=state.plan.projects.filter(p=>p.id===s.project_id||(p.from_day<=s.day&&(!p.to_day||p.to_day>=s.day)));
+  if(!options.some(p=>p.id===s.project_id))options.unshift({id:s.project_id,name:s.project_name});
+  const draft=s.status==='draft';
+  const selector=options.map(p=>`<label class="agenda-option"><i class="project-mark pc${(p.color_index??0)%10}"></i>${h(p.name)}<input type="radio" name="project" value="${h(p.id)}" ${p.id===s.project_id?'checked':''}></label>`).join('');
+  modal('Dienst wijzigen',form('plan-save',`<p>${h(s.worker_name)} · ${h(new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(s.day)))} ${badge(draft?'Concept':'Gepubliceerd',draft?'orange':'green')}</p><input type="hidden" name="id" value="${h(s.id)}"><input type="hidden" name="workers" value="${h(s.user_id)}"><input type="hidden" name="days" value="${s.day}"><fieldset class="agenda-options"><legend>Project</legend>${selector}</fieldset>${pair(fld('Begintijd','starts',s.starts,'type="time"'),fld('Eindtijd','ends',s.ends,'type="time"'))}<small>Tijden zijn optioneel. Zonder tijden geldt de dienst voor de hele dag.</small><div class="actions">${btn('Verwijderen','agenda-remove','agenda-remove',null,s.id)}${btn('Annuleren','close')}${submit('Opslaan als concept')}</div>`));
+  overlay.querySelector('.modal').classList.add('agenda-dialog');
+}
+
+async function agendaPlace(cell,drag){
+  if(!cell||!state.plan||state.user.role!=='admin')return;
+  const {agendaDay:day,agendaRow:row}=cell.dataset;
+  const byProject=state.planMode==='project';
+  const shift=drag?.type==='shift'?state.plan.shifts.find(s=>s.id===drag.id&&!s.removed):null;
+  if(drag?.type==='shift'&&!shift)return;
+  const project=byProject?row:state.agendaProject;
+  const worker=byProject?(drag?.type==='worker'?drag.id:shift?.user_id||state.agendaWorker):row;
+  if(!project||!worker||!state.plan.projects.some(p=>p.id===project&&p.from_day<=day&&(!p.to_day||p.to_day>=day))||!state.plan.workers.some(w=>w.id===worker))return;
+  if(state.plan.shifts.some(s=>!s.removed&&s.user_id===worker&&s.project_id===project&&s.day===day))return;
+  const request={week:state.plan.week,project,days:[day],workers:[worker],starts:shift?.starts||'',ends:shift?.ends||''};
+  if(shift)return sendPlanning('save',{...request,id:shift.id});
+  if(drag)return sendPlanning('save',request);
+  await api('planning/save',{...request,force:true,quick:true});
+  await refreshPlanning();
+}
+
 function planningView(){
   const admin=state.user.role==='admin';
   const worker=state.user.role==='worker';
@@ -1625,19 +1729,11 @@ function planningView(){
   const title=worker?'Mijn planning':'Planning';
   const headingHtml=heading(title,date(week)+' t/m '+date(addDay(week,6)),picker);
   const data=state.plan;
+  if(admin&&data)return agendaView(data,picker);
   const cached=(state.worker?.planning?.shifts||[]).filter(s=>s.day>=week&&s.day<=addDay(week,6));
   if(worker&&!state.online&&!data&&!cached.length)return headingHtml+empty('Deze week is offline niet beschikbaar.');
   if(!data&&!worker)return headingHtml+empty('Planning laden…');
   const shifts=data?.shifts||cached;
-  const drafts=shifts.filter(s=>s.status==='draft').length;
-  const tools=admin?'<div class="card plan-tools"><div class="actions">'+
-    btn('Dienst toevoegen','plan-add','primary','plus')+btn('Week kopiëren','plan-copy','','calendar')+'</div>'+
-    '<div class="actions"><small>'+ (drafts?drafts+' '+(drafts===1?'conceptwijziging':'conceptwijzigingen'):'Alle wijzigingen gepubliceerd')+'</small>'+
-    (drafts?btn('Week publiceren','plan-publish','primary','check'):'')+'</div></div>':'';
-  const mode=admin?'<div class="plan-switch" role="group" aria-label="Planningweergave">'+
-    [['board','Projectbord','dashboard'],['week','Weekoverzicht','calendar']].map(([mode,label,symbol])=>
-      '<button type="button" class="btn subtle small" '+use('plan-board-mode',mode)+' aria-pressed="'+(state.planMode===mode)+'">'+icon(symbol)+h(label)+'</button>').join('')+'</div>':'';
-  if(admin&&state.planMode==='board')return headingHtml+'<div class="stack">'+tools+mode+planningBoard(data)+'</div>';
   const cells=Array.from({length:7},(_,i)=>{
     const day=addDay(week,i);
     const items=shifts.filter(s=>s.day===day);
@@ -1646,7 +1742,7 @@ function planningView(){
       '<div class="plan-day-shifts">'+(items.length?items.map(s=>planningShift(s,admin,worker)).join(''):'<p class="plan-empty">Geen diensten</p>')+'</div></section>';
   }).join('');
   const inbox=worker?planningNotes(data?.messages||state.worker?.planning?.messages):'';
-  return headingHtml+'<div class="stack">'+tools+mode+inbox+(worker&&!state.online&&!data?'<p class="muted">Je ziet de laatst opgehaalde diensten voor vandaag en morgen.</p>':'')+
+  return headingHtml+'<div class="stack">'+inbox+(worker&&!state.online&&!data?'<p class="muted">Je ziet de laatst opgehaalde diensten voor vandaag en morgen.</p>':'')+
     '<div class="plan-grid'+(worker?' plan-grid-worker':'')+'">'+cells+'</div></div>';
 }
 
@@ -1674,22 +1770,17 @@ function planningEdit(id){
       btn('Verwijdering terugdraaien','plan-undo','primary',null,id)));
     return;
   }
+  if(s)return shiftDialog(s);
   const {workers,projects,week}=state.plan;
   const days=sameWeekChoices(week);
   const personOptions=workers.map(u=>[u.id,u.name]);
   const projectOptions=projects.map(p=>[p.id,p.name]);
-  if(s&&!personOptions.some(([id])=>id===s.user_id))personOptions.unshift([s.user_id,s.worker_name+' (inactief)']);
-  if(s&&!projectOptions.some(([id])=>id===s.project_id))projectOptions.unshift([s.project_id,s.project_name+' (inactief)']);
-  const workerPicker=s?select('Zzp’er','workers',personOptions,s.user_id)
-    :'<fieldset class="plan-fields"><legend>Zzp’ers</legend><div class="plan-worker-options">'+(personOptions.length?personOptions.map(([value,name])=>planCheck('workers',value,name)).join(''):'<p class="muted">Geen actieve zzp’ers</p>')+'</div></fieldset>';
-  const dayPicker=s?select('Dag','days',days,s.day)
-    :'<fieldset class="plan-fields"><legend>Dagen</legend><div class="plan-options">'+days.map(([value,label])=>planCheck('days',value,label,state.planMode==='board'&&value===planningBoardDay(week))).join('')+'</div></fieldset>';
-  modal(s?'Dienst bewerken':'Diensten inplannen',form('plan-save',
-    '<input type="hidden" name="id" value="'+h(id)+'">'+workerPicker+
-    select('Project','project',[['','Kies een project'],...projectOptions],s?.project_id||'')+dayPicker+
-    pair(fld('Begintijd (optioneel)','starts',s?.starts,'type="time"'),fld('Eindtijd (optioneel)','ends',s?.ends,'type="time"'))+
-    '<div class="actions">'+submit('Opslaan als concept')+
-    (s?btn('Dienst verwijderen','plan-cancel','small',null,id):'')+(s?.status==='draft'?btn('Concept terugdraaien','plan-undo','small',null,id):'')+'</div>'));
+  const workerPicker='<fieldset class="plan-fields"><legend>Zzp’ers</legend><div class="plan-worker-options">'+(personOptions.length?personOptions.map(([value,name])=>planCheck('workers',value,name)).join(''):'<p class="muted">Geen actieve zzp’ers</p>')+'</div></fieldset>';
+  const dayPicker='<fieldset class="plan-fields"><legend>Dagen</legend><div class="plan-options">'+days.map(([value,label])=>planCheck('days',value,label,value===planningBoardDay(week))).join('')+'</div></fieldset>';
+  modal('Diensten inplannen',form('plan-save',workerPicker+
+    select('Project','project',[['','Kies een project'],...projectOptions],'')+dayPicker+
+    pair(fld('Begintijd (optioneel)','starts','','type="time"'),fld('Eindtijd (optioneel)','ends','','type="time"'))+
+    '<div class="actions">'+submit('Opslaan als concept')+'</div>'));
 }
 
 function planningCopyModal(){
@@ -1699,7 +1790,8 @@ function planningCopyModal(){
 
 function planningPublishModal(){
   const {number,year}=weekNumber(planningMonday());
-  modal('Week '+number+' · '+year+' publiceren',form('plan-publish','<p>Zzp’ers en bemiddelaars zien daarna de gepubliceerde diensten. Bij een gewijzigde projectlocatie geldt de pushvoorkeur van de zzp’er.</p>'+submit('Publiceer week')));
+  const removed=state.plan.shifts.filter(s=>s.removed).map(s=>'<div>'+h(s.worker_name+' · '+date(s.day)+' · '+s.project_name)+' '+btn('Verwijdering terugdraaien','plan-undo','small',null,s.id)+'</div>').join('');
+  modal('Week '+number+' · '+year+' publiceren',form('plan-publish',removed+'<p>Zzp’ers en bemiddelaars zien daarna de gepubliceerde diensten. Bij een gewijzigde projectlocatie geldt de pushvoorkeur van de zzp’er.</p>'+submit('Publiceer week')));
 }
 
 function planningCancelModal(id){
@@ -1726,63 +1818,6 @@ function planningPreferenceCard(preferences){
     '<small>0 betekent alleen vandaag. Zet ook pushmeldingen aan op dit toestel.</small>'+submit('Voorkeur opslaan'))));
 }
 
-function boardProjects(data,day){
-  return data.projects.filter(p=>p.from_day<=day&&(!p.to_day||p.to_day>=day));
-}
-function boardTitleBar(day,week){
-  const days=sameWeekChoices(week);
-  return '<div class="board-days" role="group" aria-label="Planningsdag">'+days.map(([key,label],i)=>
-    '<button type="button" class="btn board-date" '+use('plan-board-day',key)+' aria-pressed="'+(key===day)+'">'+
-      '<strong>'+h(weekdays[i].slice(0,2))+'</strong><small>'+h(label.slice(weekdays[i].length+1))+'</small></button>').join('')+'</div>';
-}
-function boardPerson(type,id,name,detail,shift){
-  const action=type==='worker'?'plan-board-assign':'plan-board-move';
-  const movable=!shift?.removed;
-  return '<div class="board-person'+(shift?.removed?' board-removed':'')+'"'+(movable?' draggable="true" data-plan-drag="'+type+'" data-item="'+h(id)+'"':'')+
-    '><div class="row"><span class="board-grip" aria-hidden="true">'+(movable?'⋮⋮':'')+'</span><div class="grow"><strong>'+h(name)+'</strong>'+
-    (detail?'<small>'+h(detail)+'</small>':'')+'</div></div>'+
-    '<div class="board-person-actions">'+(movable?btn(type==='worker'?'Indelen':'Verplaatsen',action,'small subtle',null,id):'')+
-    (shift?btn(shift.removed?'Terugdraaien':'Bewerken',shift.removed?'plan-undo':'plan-edit','small subtle',null,id):'')+'</div></div>';
-}
-function planningBoard(data){
-  const day=planningBoardDay(data.week);
-  const services=data.shifts.filter(s=>s.day===day);
-  const plannedIds=new Set(services.filter(s=>!s.removed).map(s=>s.user_id));
-  const idle=data.workers.filter(w=>!plannedIds.has(w.id));
-  const projects=boardProjects(data,day);
-  const activeIds=new Set(projects.map(p=>p.id));
-  const inactive=Array.from(new Map(services.filter(s=>!activeIds.has(s.project_id)).map(s=>[s.project_id,{...s,id:s.project_id,name:s.project_name,inactive:true}])).values());
-  const columns=[...projects,...inactive];
-  const pool='<section class="card board-pool"><div class="card-title"><div><h2>Niet ingedeeld</h2><p>'+idle.length+' beschikbaar</p></div></div>'+
-    '<div class="board-list">'+(idle.length?idle.map(w=>boardPerson('worker',w.id,w.name,'')).join(''):'<p class="plan-empty">Iedereen is ingedeeld.</p>')+'</div></section>';
-  const boards=columns.map(p=>{
-    const items=services.filter(s=>s.project_id===p.id);
-    const count=items.filter(s=>!s.removed).length;
-    return '<section class="card board-project"'+(p.inactive?'':' data-plan-drop="'+h(p.id)+'"')+' aria-label="'+h(p.name)+'">'+
-      '<div class="card-title"><div><h2>'+h(p.name)+'</h2><p>'+h(address(p))+'</p></div><span class="board-count">'+count+'</span></div>'+
-      '<div class="board-list">'+(p.inactive?'<div>'+badge('Project inactief','orange')+'</div>':'')+
-      (items.length?items.map(s=>boardPerson('shift',s.id,s.worker_name,planningHours(s)+(s.removed?' · Te verwijderen':s.status==='draft'?' · Concept':''),s)).join(''):
-      '<p class="board-empty">Sleep een zzp’er hierheen</p>')+'</div></section>';
-  }).join('');
-  return boardTitleBar(day,data.week)+'<div class="board-explainer"><h2>'+h(planningDay(day))+'</h2>'+
-    '<p class="muted">Sleep een zzp’er naar een project. Op een aanraakscherm kun je ook Indelen of Verplaatsen kiezen.</p></div>'+
-    '<div class="board-layout">'+pool+'<div class="board-projects">'+(boards||empty('Er zijn geen actieve projecten voor deze dag.'))+'</div></div>';
-}
-function boardDestination(type,id){
-  const data=state.plan;
-  if(!data)return;
-  const shift=type==='shift'?data.shifts.find(s=>s.id===id&&!s.removed):null;
-  const worker=type==='worker'?data.workers.find(w=>w.id===id):null;
-  if(!shift&&!worker)return;
-  const day=shift?.day||planningBoardDay(data.week);
-  const options=boardProjects(data,day).filter(p=>p.id!==shift?.project_id);
-  if(!options.length){toast('Er is geen ander actief project voor deze dag.',true);return;}
-  modal(shift?'Zzp’er verplaatsen':'Zzp’er indelen',form('plan-board-place',
-    '<input type="hidden" name="type" value="'+h(type)+'"><input type="hidden" name="id" value="'+h(id)+'">'+
-    '<p>'+h(shift?.worker_name||worker.name)+' · '+h(planningDay(day))+'</p>'+
-    select('Naar project','project',options.map(p=>[p.id,p.name+' · '+p.city]),options[0].id)+
-    submit(shift?'Bekijk verplaatsing':'Indelen als concept')));
-}
 let pendingPlacement;
 function moveApproval(request,details){
   const {previous,destination,originProject,destinationProject,worker}=details;
@@ -1797,24 +1832,6 @@ function moveApproval(request,details){
     '<div><small>Naar</small><strong>'+h(destinationProject.name)+'</strong><p>'+h(address(destinationProject))+'</p></div></div>'+
     '<p class="muted">De wijziging wordt zichtbaar na publicatie. De zzp’er ontvangt een pushmelding als de dienst binnen de gekozen termijn valt.</p>'+
     '<div class="actions">'+submit('Ja, verplaatsen')+btn('Annuleren','close','subtle')+'</div>'));
-}
-async function submitBoardPlacement(data,f){
-  if(state.user?.role!=='admin'||!state.plan)return;
-  const shift=data.type==='shift'?state.plan.shifts.find(s=>s.id===data.id&&!s.removed):null;
-  const worker=data.type==='worker'?state.plan.workers.find(w=>w.id===data.id):null;
-  if(!shift&&!worker)throw new Error('De dienst is gewijzigd. Open de planning opnieuw.');
-  const day=shift?.day||planningBoardDay(state.plan.week);
-  const project=boardProjects(state.plan,day).find(p=>p.id===data.project);
-  if(!project)throw new Error('Dit project is niet beschikbaar op deze dag.');
-  if(shift?.project_id===project.id)return;
-  const request={week:state.plan.week,project:project.id,workers:[shift?.user_id||worker.id],days:[day],
-    id:shift?.id||'',starts:shift?.starts||'',ends:shift?.ends||''};
-  if(shift){
-    return moveApproval(request,{previous:shift,destination:{...shift,project_id:project.id},
-      worker:shift.worker_name,originProject:{...shift,name:shift.project_name},destinationProject:project});
-  }
-  if(f)return sendPlanning('save',request,f);
-  try{await sendPlanning('save',request);}catch(error){toast(error.message,true);}
 }
 let boardDrag;
 function clearBoardDrag(){
@@ -1846,9 +1863,9 @@ document.addEventListener('drop',event=>{
   const target=event.target.closest('[data-plan-drop]');
   if(!boardDrag||!target)return;
   event.preventDefault();
-  const placement={...boardDrag,project:target.dataset.planDrop};
+  const placement={...boardDrag};
   clearBoardDrag();
-  void submitBoardPlacement(placement).catch(handleError);
+  void agendaPlace(target,placement).catch(handleError);
 });
 
 async function submitPlanning(f,data){
@@ -1858,6 +1875,13 @@ async function submitPlanning(f,data){
     const values=new FormData(f);
     request.workers=values.getAll('workers');
     request.days=values.getAll('days');
+    if(request.id){
+      request.saveDraft=true;
+      const previous=state.plan.shifts.find(s=>s.id===request.id);
+      if(previous&&previous.project_id!==request.project){
+        request.move={from:previous.project_id,to:request.project,day:previous.day,worker:previous.user_id,toDay:previous.day,toWorker:previous.user_id};
+      }
+    }
   }
   return sendPlanning(command,request,f);
 }

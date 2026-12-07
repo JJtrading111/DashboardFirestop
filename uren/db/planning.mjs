@@ -32,9 +32,10 @@ export async function getPlanning(db,user,date){
 async function planningOptions(db){
   const [workers,projects]=await Promise.all([
     db.all("SELECT id,name FROM gebruikers WHERE role='worker' AND active=1 AND anonymized IS NULL ORDER BY name"),
-    db.all('SELECT id,name,from_day,to_day,street,number,zip,city FROM projecten WHERE active=1 ORDER BY name')
+    db.all('SELECT id,name,from_day,to_day,street,number,zip,city,lat,lng,rowid-1 AS color_index FROM projecten WHERE active=1 ORDER BY name')
   ]);
-  return {workers,projects};
+  const hasLocation=p=>Number.isFinite(p.lat)&&Number.isFinite(p.lng)&&!!p.street.trim();
+  return {workers,projects:projects.filter(hasLocation),missingLocations:projects.filter(p=>!hasLocation(p))};
 }
 export async function planningMessages(db,userId){
   const messages=await db.all('SELECT id,day,changed,moved,created,seen FROM planning_meldingen WHERE user_id=? ORDER BY created DESC,id DESC LIMIT 20',userId);
@@ -94,8 +95,8 @@ function assertNoOverlap(shifts,peers,force,options){
   if(conflicts.length)fail(409,'Een of meer diensten overlappen.',{code:'planning-overlap',conflicts:conflicts.slice(0,8)});
 }
 const weekRows=(db,week)=>db.all('SELECT * FROM ('+effectiveShifts+') WHERE day BETWEEN ? AND ?',week,addDays(week,6));
-function putDrafts(db,shifts,previous=null){
-  const filter=previous?'EXISTS(SELECT 1 FROM ('+effectiveShifts+') old WHERE old.id=? AND old.user_id=? AND old.project_id=? AND old.day=? AND old.starts IS ? AND old.ends IS ? AND old.removed=? AND old.status=?)':'true';
+function putDrafts(db,shifts,previous=null,quick=false){
+  const filter=previous?'EXISTS(SELECT 1 FROM ('+effectiveShifts+') old WHERE old.id=? AND old.user_id=? AND old.project_id=? AND old.day=? AND old.starts IS ? AND old.ends IS ? AND old.removed=? AND old.status=?)':quick?"NOT EXISTS(SELECT 1 FROM ("+effectiveShifts+") old WHERE old.removed=0 AND old.user_id=json_extract(value,'$.user_id') AND old.project_id=json_extract(value,'$.project_id') AND old.day=json_extract(value,'$.day'))":'true';
   const expected=previous?[previous.id,previous.user_id,previous.project_id,previous.day,previous.starts,previous.ends,previous.removed,previous.status]:[];
   return db.prepare("INSERT INTO planning_concepten (id,user_id,project_id,day,starts,ends,removed) SELECT json_extract(value,'$.id'),json_extract(value,'$.user_id'),json_extract(value,'$.project_id'),json_extract(value,'$.day'),json_extract(value,'$.starts'),json_extract(value,'$.ends'),0 FROM json_each(?) WHERE "+filter+" ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id,project_id=excluded.project_id,day=excluded.day,starts=excluded.starts,ends=excluded.ends,removed=0",JSON.stringify(shifts),...expected);
 }
@@ -125,7 +126,7 @@ export async function savePlanning(db,user,b){
   const peers=existing.filter(s=>!s.removed&&s.id!==id);
   const requested=workers.flatMap(user_id=>days.map(day=>({id:id||guid(),user_id,project_id:project,day,starts,ends})));
   if(requested.some(s=>!available(options,s)))fail(400,'Een zzp’er of het project is op een gekozen dag niet actief.');
-  const shifts=requested.filter(s=>!peers.some(p=>sameShift(p,s))&&!(previous&&!previous.removed&&sameShift(previous,s)));
+  const shifts=requested.filter(s=>!peers.some(p=>sameShift(p,s)||(b.quick===true&&p.user_id===s.user_id&&p.project_id===s.project_id&&p.day===s.day))&&!(previous&&!previous.removed&&sameShift(previous,s)&&!(b.saveDraft===true&&previous.status==='published')));
   if(!shifts.length){
     if(previous&&peers.some(s=>sameShift(s,requested[0])))fail(409,'Deze dienst staat al op de planning.');
     return {ok:true,count:0};
@@ -133,8 +134,9 @@ export async function savePlanning(db,user,b){
   await confirmProjectMove(db,b,previous,shifts[0],options);
   assertNoOverlap(shifts,peers,b.force===true,options);
   const now=Date.now();
-  const [written]=await db.batch([putDrafts(db,shifts,previous),db.prepare('INSERT INTO auditlog SELECT ?,?,?,?,?,?,? WHERE changes()>0',
+  const [written]=await db.batch([putDrafts(db,shifts,previous,b.quick===true),db.prepare('INSERT INTO auditlog SELECT ?,?,?,?,?,?,? WHERE changes()>0',
     guid(),user.id,'Planningconcept opgeslagen',id||week,previous?JSON.stringify(previous):null,JSON.stringify(shifts),now)]);
+  if(!written.meta.changes&&b.quick===true&&!previous)return {ok:true,count:0};
   if(!written.meta.changes)fail(409,'Deze dienst is ondertussen gewijzigd. Ververs de planning en probeer het opnieuw.');
   return {ok:true,count:shifts.length};
 }

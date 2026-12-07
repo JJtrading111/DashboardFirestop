@@ -601,3 +601,17 @@ test('the general agreement fills the current business profile and records a sep
   }),env);
   assert.equal(invalid.status,400);
 });
+
+test('een roosterklik verdubbelt een bestaande dienst met tijden niet en laat een ander project toe',async()=>{
+  const {action,login}=await fixture();
+  const admin=await login('demo-admin');
+  const {week,projects}=await action('planning',null,admin);
+  const request={week,workers:['worker-daan'],days:[week],project:projects[0].id};
+  await action('planning/save',{...request,starts:'07:00',ends:'15:30'},admin);
+  assert.equal((await action('planning/save',{...request,quick:true,force:true},admin)).count,0);
+  assert.equal((await action('planning/save',{...request,project:projects[1].id,quick:true,force:true},admin)).count,1);
+  await action('planning/publish',{week},admin);
+  const original=(await action('planning',null,admin)).shifts.find(s=>s.project_id===request.project);
+  await action('planning/save',{...request,id:original.id,starts:original.starts,ends:original.ends,saveDraft:true,force:true},admin);
+  assert.equal((await action('planning',null,admin)).shifts.find(s=>s.id===original.id).status,'draft');
+});
