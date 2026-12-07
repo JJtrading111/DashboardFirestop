@@ -10,8 +10,8 @@ const dateLabel=new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',wee
 const partsAt=value=>Object.fromEntries(zone.formatToParts(value).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
 const localDay=value=>{const p=partsAt(value);return`${p.year}-${p.month}-${p.day}`;};
 const initials=name=>text(name).split(/\s+/).filter(Boolean).map(part=>Array.from(part)[0]).slice(0,2).join('').toLocaleUpperCase('nl-NL');
-const namedColors={flamestop:'#E8590C',flameguard:'#7C3AED',flameseal:'#0F9F8F'};
-const companyColor=company=>namedColors[normalized(company.name)]||(/^#[0-9a-f]{6}$/i.test(company.color||'')?company.color:'#245DE4');
+const namedColors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
+const companyColor=company=>namedColors[normalized(company.name).replace(/\s+b\.?v\.?$/,'')]||(/^#[0-9a-f]{6}$/i.test(company.color||'')?company.color:'#1F4FD8');
 const phrase=(count,singular,plural)=>count+' '+(count===1?singular:plural);
 const callbackSignal=value=>/\b(?:tb|terug\s*bellen)\b/i.test(text(value));
 const mailSignal=value=>/mail/i.test(text(value));
@@ -113,10 +113,22 @@ export function buildControlekamer(state,{now=Date.now(),companyId='all',type='a
  const signals=[
   {key:'mail',title:'Mail genoemd',text:'Notities waarin mail wordt genoemd.',count:notes.filter(note=>mailSignal(note.text)).length},
   {key:'callback',title:'Terugbellen genoemd',text:'Notities met tb of terugbellen.',count:notes.filter(note=>callbackSignal(note.text)).length},
-  {key:'done',title:'Al geregeld of opgeleverd',text:'Tekstsignaal uit notities; beoordeel de lead zelf.',count:notes.filter(note=>doneSignal(note.text)).length}
+  {key:'done',title:'Al geregeld of opgeleverd',text:'Tekstsignaal; beoordeel de lead zelf.',count:notes.filter(note=>doneSignal(note.text)).length}
  ];
- const hourCounts=new Map();for(const event of events){const hour=Number(partsAt(timestamp(event.at)).hour);hourCounts.set(hour,(hourCounts.get(hour)||0)+1);}
- const hours=Array.from({length:10},(_,index)=>{const hour=index+8;return{hour,label:String(hour).padStart(2,'0')+':00',count:hourCounts.get(hour)||0,current:hour===currentHour,future:hour>currentHour};});
+ const hourCounts=new Map();
+ for(const event of events){
+  const hour=Number(partsAt(timestamp(event.at)).hour);
+  if(!hourCounts.has(hour))hourCounts.set(hour,new Map());
+  const counts=hourCounts.get(hour);counts.set(event.companyId,(counts.get(event.companyId)||0)+1);
+ }
+ const hours=Array.from({length:10},(_,index)=>{
+  const hour=index+8;
+  const breakdown=selectedCompanies.flatMap(({id,name,color})=>{
+   const count=hourCounts.get(hour)?.get(id);
+   return count?[{id,name,color,count}]:[];
+  });
+  return{hour,label:String(hour).padStart(2,'0')+':00',count:breakdown.reduce((sum,row)=>sum+row.count,0),breakdown,current:hour===currentHour,future:hour>currentHour};
+ });
  const columns=[...pipelineGroups.values()],pipelineTotal=columns.reduce((total,column)=>total+column.count,0),newCount=columns.filter(column=>column.isNew).reduce((total,column)=>total+column.count,0),newPercent=percentage(newCount,pipelineTotal);
  for(const column of columns)column.percent=percentage(column.count,pipelineTotal);
  const pipeline={columns,total:pipelineTotal,newCount,newPercent,newWarning:pipelineTotal>0&&newPercent>90,warning:pipelineTotal>0&&newPercent>90?Math.round(newPercent)+'% staat op Nieuw':null,description:selectedCompanies.length>1?'Telt per bedrijfswerkplek; dezelfde centrale lead kan bij meerdere bedrijven meetellen.':selectedCompanies.length===1?'Status van de centrale leads bij '+selectedCompanies[0].name+'.':'Geen bedrijfswerkplekken beschikbaar.',byCompany:pipelineByCompany.map(({companyId,companyName,columns})=>({companyId,companyName,columns}))};

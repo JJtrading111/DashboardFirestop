@@ -38,7 +38,7 @@ const count=(data,key)=>data.signals.find(signal=>signal.key===key).count;
 test('control room derives exact real daily calls, notes and status and never mutates its state',()=>{
  const state=fixture(),before=structuredClone(state),data=buildControlekamer(state,{now:NOW});
  assert.deepEqual(data.kpis,{calls:4,notes:5,status:3,activeCallers:2,teamSize:4});assert.equal(data.today,'2026-11-25');assert.equal(data.currentHour,13);
- assert.deepEqual(data.companies.map(company=>[company.name,company.color,company.callsToday]),[['Flamestop','#E8590C',3],['Flameguard','#7C3AED',1],['Flameseal','#0F9F8F',0]]);
+ assert.deepEqual(data.companies.map(company=>[company.name,company.color,company.callsToday]),[['Flamestop','#E0570F',3],['Flameguard','#6A4CE2',1],['Flameseal','#00A383',0]]);
  assert.equal(data.kpis.calls,buildCallReport({...state,archivedCompanies:[]},{now:NOW,from:data.today,to:data.today}).totals.calls);
  assert.equal(data.team.filter(member=>member.eligible).length,4);assert.equal(data.team.find(member=>member.id==='old').eligible,false);assert.equal(data.team.find(member=>member.id==='old').callsToday,1);
  assert.equal(data.team.some(member=>member.id==='chief'),false);assert.equal(data.team.some(member=>member.id==='invite'),false);assert.equal(data.team.reduce((sum,member)=>sum+member.callsToday,0),4);
@@ -127,6 +127,10 @@ test('hourly activity counts only today notes and real status records from 08 th
  const data=buildControlekamer(fixture(),{now:NOW});assert.equal(data.hours.length,10);assert.deepEqual(data.hours.map(hour=>hour.hour),[8,9,10,11,12,13,14,15,16,17]);
  assert.equal(data.hours.find(hour=>hour.hour===10).count,2);assert.equal(data.hours.find(hour=>hour.hour===11).count,3);assert.equal(data.hours.find(hour=>hour.hour===12).count,2);assert.equal(data.hours.find(hour=>hour.hour===13).count,1);assert.equal(data.hours.find(hour=>hour.hour===13).current,true);
  assert.equal(data.hours.filter(hour=>hour.future).every(hour=>hour.hour>13&&hour.count===0),true);assert.equal(data.hours.reduce((sum,hour)=>sum+hour.count,0),8);
+ for(const hour of data.hours)assert.equal(hour.breakdown.reduce((sum,row)=>sum+row.count,0),hour.count);
+ const scoped=buildControlekamer(fixture(),{now:NOW,companyId:'a'});
+ assert.ok(scoped.hours.flatMap(hour=>hour.breakdown).length);
+ assert.ok(scoped.hours.every(hour=>hour.breakdown.every(row=>row.id==='a'&&row.color==='#E0570F')));
 });
 
 test('pipeline uses every active company-lead combination, respects renamed columns and never invents a Nieuw warning',()=>{
