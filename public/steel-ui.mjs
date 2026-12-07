@@ -39,6 +39,200 @@ const projectStyles=`
 .projects-page summary:focus-visible { outline: 2px solid var(--offer-accent); outline-offset: 3px; }
 `;
 function cacheKey(el){return ['viewer','view','company','lead'].map(k=>el.getAttribute(k)||'').join(':');}
+const termLabels={aanbesteding:'Aanbesteding',opdracht:'Opdracht',upsellDays:'DV-upsell'};
+const layoutLabels={plain:'Eenvoudig',line:'Gekleurde lijn',banner:'Gekleurde kopbalk'};
+const companyColors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
+const neq=(a,b)=>JSON.stringify(a)!==JSON.stringify(b);
+const osButton=(key,title,extra='')=>'<button type="button" data-os="'+key+'" '+extra+'>'+title+'</button>';
+const osBadge=(on)=>'<span class="os-tag '+(on?'yes':'warn')+'">'+(on?'Gekoppeld':'Niet gekoppeld')+'</span>';
+function editableProfile(p){
+  return {subject:p.subject,message:p.message,reminderSubject:p.reminderSubject,reminder:p.reminder,
+    design:{...p.design},rules:{...p.rules},followups:Object.fromEntries(reminderKinds.map(k=>[k,{second:null,third:null,weeks:null,...p.followups?.[k]}]))};
+}
+function settingsSnapshot(data){
+  return {terms:{...data.firstFollowup,upsellDays:data.upsellDays},reasons:[...data.lossChoices],
+    companies:Object.fromEntries(data.mailCompanies.map(c=>[c.id,{profile:editableProfile(c.profile),series:{next:String(c.series.next),formats:c.series.formats.join('\n')}}]))};
+}
+function reminderSummary(p,k){
+  const f=p.followups[k],days=[];let day=0;
+  for(const n of [p.rules[k],f.second,f.third])if(n>0){day+=n;days.push(day);}
+  const repeat=Number.isInteger(f.weeks)&&f.weeks>0&&f.weeks<=520?f.weeks:0, weeks=repeat===1?'week':'weken';
+  const times=new Intl.ListFormat('nl',{style:'long',type:'conjunction'}).format(days.map(String));
+  const sentence=days.length?'Op dag '+times+(repeat?', daarna elke '+repeat+' '+weeks:'')+'.':repeat?'Elke '+repeat+' '+weeks+' vanaf verzending, zolang de offerte openstaat.':'Geen herinneringen voor deze soort.';
+  const dot=(d,open)=>'<i class="'+(open?'repeat':'fixed')+'" style="left:'+d/112*100+'%" title="Dag '+d+'"></i>';
+  let dots=days.filter(n=>n<=112).map(n=>dot(n,false)).join('');
+  if(repeat)for(let n=day+repeat*7;n<=112;n+=repeat*7)dots+=dot(n,true);
+  return {on:!!(repeat||days.length),html:'<span>'+sentence+'</span><div class="os-line" aria-hidden="true">'+dots+'</div>'};
+}
+function termExample(k,n){
+  if(n===null||n==='')return k==='upsellDays'?'Vul de beltermijn voor DV-upsell in.':'Leeg: je plant de eerste contactdatum zelf.';
+  const date=new Date(new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(Date.now())+'T12:00:00Z');
+  do{date.setUTCDate(date.getUTCDate()+1);}while([0,6].includes(date.getUTCDay()));
+  const fmt=year=>new Intl.DateTimeFormat('nl-NL',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short',...(year?{year:'numeric'}:{})}).format(date).replaceAll('.','');
+  const prefix=(k==='upsellDays'?'Project geworden op ':'Verzonden op ')+fmt(false);
+  date.setUTCDate(date.getUTCDate()+Number(n));
+  return (n%7===0?'<b>= '+n/7+' '+(n===7?'week':'weken')+'</b><br>':'')+prefix+(k==='upsellDays'?': belafspraak op ':': eerste contact op ')+fmt(true)+'.';
+}
+class OfferSettingsEditor{
+  constructor(host){
+    this.host=host;this.root=host.shadowRoot.querySelector('#body');
+    this.reset();this.company=host.data.mailCompanies[0]?.id;this.tab='message';
+    this.root.onclick=e=>this.click(e);
+    this.root.oninput=e=>this.input(e);
+  }
+  reset(){
+    this.source=structuredClone(this.host.data);
+    this.base=settingsSnapshot(this.source);this.draft=structuredClone(this.base);this.reason='';this.senderChanges=new Map();this.senderOriginal=structuredClone(this.host.data.senders||[]);this.senderDraft=null;
+  }
+  get senders(){
+    const all=new Map(this.senderOriginal.map(s=>[s.id,s]));
+    for(const [id,c] of this.senderChanges){if(c.remove)all.delete(id);else all.set(id,{...all.get(id),...c,id,hasSecret:!!c.password||all.get(id)?.hasSecret});}
+    return [...all.values()];
+  }
+  stageSender(p){
+    const id=p.sender||'draft-'+crypto.randomUUID();
+    if(p.action==='sender.delete'){
+      if(id.startsWith('draft-'))this.senderChanges.delete(id);
+      else this.senderChanges.set(id,{sender:id,remove:true});
+    }else{
+      if(!p.companies.length&&!p.users.length){this.host.msg('Koppel de afzender aan minstens één bedrijf of gebruiker.');return;}
+      this.senderChanges.set(id,{...p,password:p.password||this.senderChanges.get(id)?.password||'',sender:id.startsWith('draft-')?'':id});
+    }
+    this.host.editSender='';this.host.senderRoute='';this.senderDraft=null;this.draw();
+  }
+  get companyInfo(){return this.host.data.mailCompanies.find(c=>c.id===this.company);}
+  currentSender(){
+    const c=this.companyInfo;if(!c)return {address:'',ready:false};
+    const setup=this.host.data.mailSetup;
+    if(!this.host.data.senders)return {address:c.sender,ready:!!c.sender};
+    const linked=this.senders.filter(s=>s.companies.includes(c.id));
+    const sender=linked.find(s=>s.defaultFor.includes('company:'+c.id))||(linked.length===1?linked[0]:null);
+    if(!sender)return {address:c.fallbackSender||'',ready:!!c.fallbackSender};
+    return {address:sender.email,ready:sender.route==='smtp'||(sender.route==='service'?setup.service:setup.graph)};
+  }
+  get config(){return this.draft.companies[this.company];}
+  get profile(){return this.config.profile;}
+  bar(){return '<div class="os-bar"><span data-state role="status"></span>'+osButton('undo','Ongedaan maken')+osButton('save','Opslaan','class="main"')+'</div>';}
+  draw(){
+    if(!this.senderChanges.size)this.senderOriginal=structuredClone(this.host.data.senders||[]);
+    const c=this.companyInfo;
+    this.root.innerHTML='<article class="os"><header><div><small>Beheer / Offertes</small><h1>Offerte-instellingen</h1><p>Wanneer wij opvolgen, en wat de klant automatisch per e-mail ontvangt.</p></div>'+this.bar()+'</header>'+
+      (c&&!this.currentSender().ready?'<aside class="os-alert"><div><strong>E-mail is nog niet gekoppeld</strong><p>Sjabloon en herinneringen kun je al instellen, maar er wordt pas iets verstuurd als er een afzender is.</p></div>'+osButton('jump','Afzender instellen','data-to="sender"')+'</aside>':'')+
+      '<div class="os-grid"><nav aria-label="Onderdelen" data-os-nav></nav><main><h2>Opvolging door ons</h2><p>Geldt voor alle bedrijven.</p>'+
+      '<section id="terms"><h3>Opvolgtermijnen</h3><p>Hoeveel kalenderdagen na verzending de eerste contactdatum wordt gepland.</p><div class="os-terms">'+Object.entries(termLabels).map(([key,title])=>'<div><label>'+title+'<small>'+(key==='upsellDays'?'Belafspraak voor doorvoeringen zodra de ST-offerte een project wordt.':'Eerste contact na verzending van de offerte.')+'</small><input type="number" min="0" max="3650" step="1" '+(key==='upsellDays'?'required':'placeholder="Zelf"')+' data-term="'+key+'" value="'+escape(this.draft.terms[key]??'')+'"> dagen</label><p data-example="'+key+'"></p></div>').join('')+'</div><p>Laat Aanbesteding of Opdracht leeg om de eerste contactdatum zelf te plannen.</p></section>'+
+      '<section id="reasons"><h3>Redenen bij “Offerte niet gekregen”</h3><p>Deze keuzes verschijnen in de offerte pop-up als een offerte als niet gekregen wordt gemeld.</p><ul>'+this.draft.reasons.map((r,i)=>'<li>'+escape(r)+osButton('remove','×','data-index="'+i+'" aria-label="Verwijder '+escape(r)+'"')+'</li>').join('')+'<li><strong>Andere reden</strong><small>Altijd beschikbaar, met een tekstvak</small></li></ul><div class="os-row"><label>Nieuwe reden<input data-new-reason maxlength="120" value="'+escape(this.reason)+'"></label>'+osButton('add','Toevoegen')+'</div></section>'+
+      (c?'<h2>E-mail naar de klant</h2><p>Per bedrijf in te stellen. Je bewerkt nu '+escape(c.name)+'.</p>'+this.companyPicker()+this.sender()+this.template()+this.reminders()+this.numbering():'')+
+      '</main></div><footer>'+this.bar()+'</footer></article>';
+    const dlg=this.root.querySelector('[data-sender-dialog]');
+    if(dlg){dlg.showModal();dlg.oncancel=()=>{this.host.editSender='';this.host.senderRoute='';this.senderDraft=null;this.refresh();};}
+    this.refresh();
+  }
+  companyPicker(){
+    const others=this.host.data.mailCompanies.filter(c=>c.id!==this.company);
+    return '<div class="os-tools"><div class="os-row">'+this.host.data.mailCompanies.map(c=>osButton('company','<i style="background:'+(companyColors[c.name.toLowerCase()]||'#536582')+'"></i>'+escape(c.name),'data-id="'+escape(c.id)+'" aria-pressed="'+(c.id===this.company)+'"')).join('')+'</div>'+
+      (others.length?'<div class="os-row"><label>Instellingen overnemen van<select data-copy>'+others.map(c=>option(c.id,c.name,'')).join('')+'</select></label>'+osButton('copy','Overnemen')+'</div>':'')+'</div>';
+  }
+  sender(){
+    return '<section id="sender"><div class="os-title"><h3>1. Afzender</h3>'+(this.host.data.senders?'<button type="button" data-edit-sender="nieuw">Afzender toevoegen</button>':'')+'</div><p>Van welk adres offertes en herinneringen de deur uit gaan. Eén afzender kan bij meerdere bedrijven en gebruikers horen; de standaard staat voorgevuld bij het verzenden.</p>'+
+    '<div class="os-services">'+[['Verzenddienst','Voor automatische herinneringen',this.host.data.mailSetup.service],['Microsoft 365','Verzenden vanuit je eigen mailbox',this.host.data.mailSetup.graph]].map(([t,d,v])=>'<div><b>'+t+'</b><small>'+d+'</small>'+osBadge(v)+'</div>').join('')+'</div>'+this.host.sendersCard(this.company)+'</section>';
+  }
+  template(){
+    const p=this.profile,d=p.design,isOffer=this.tab==='message',subject=isOffer?'subject':'reminderSubject';
+    return '<section id="template"><h3>2. E-mailsjabloon</h3><p>Links pas je aan, rechts zie je direct wat de klant ontvangt.</p><div class="os-split"><div><b>Opmaak</b><div class="os-layouts">'+Object.entries(layoutLabels).map(([k,v])=>osButton('layout','<i class="sample '+k+'"></i>'+v,'data-id="'+k+'" aria-pressed="'+(k===d.layout)+'"')).join('')+'</div>'+
+      '<label>Huisstijlkleur <input data-design="color" type="color" value="'+escape(d.color)+'"><output data-color></output></label>'+
+      '<label>Koptekst<input required maxlength="150" data-design="heading" value="'+escape(d.heading)+'"></label><div class="os-tabs">'+[['message','Offerte'],['reminder','Herinnering']].map(([k,v])=>osButton('tab',v,'data-id="'+k+'" aria-pressed="'+(this.tab===k)+'"')).join('')+'</div>'+
+      '<label>Onderwerp<input required maxlength="180" data-text="'+subject+'" value="'+escape(p[subject])+'"></label><label>Tekst<textarea required rows="7" maxlength="4000" data-text="'+this.tab+'">'+escape(p[this.tab])+'</textarea></label><div class="os-row">Invoegen in de tekst '+['{bedrijf}','{project}'].map(v=>osButton('insert',v,'data-id="'+v+'"')).join('')+'</div>'+
+      '<label>Ondertekening<textarea rows="3" maxlength="1000" data-design="footer">'+escape(d.footer)+'</textarea><small>Naam, functie en telefoonnummer, onder elke e-mail</small></label></div><div class="os-preview" data-preview-mail></div></div></section>';
+  }
+  reminders(){
+    return '<section id="reminders"><div class="os-title"><h3>3. Automatische herinneringen</h3>'+osButton('copyrow','Bovenste regel overnemen voor alle soorten')+'</div><p>Per offertesoort tot drie herinneringen, en daarna eventueel blijven herhalen zolang de offerte openstaat. Een leeg veld slaat die stap over.</p><div class="os-scroll"><table><thead><tr><th>Offertesoort</th><th>1e herinnering<small>Dagen na verzending</small></th><th>2e herinnering<small>Dagen na de vorige</small></th><th>3e herinnering<small>Dagen na de vorige</small></th><th>Daarna herhalen<small>Elke … weken</small></th><th>Wat de klant krijgt, vanaf verzending</th></tr></thead><tbody>'+
+      reminderKinds.map(k=>{const title=k.replace('-',' · ').replace('aanbesteding','Aanbesteding').replace('opdracht','Opdracht');return '<tr><th>'+title+'<br><span data-enabled="'+k+'"></span></th>'+['first','second','third','weeks'].map((v,i)=>'<td><input aria-label="'+title+' '+['eerste termijn','tweede termijn','derde termijn','herhaalweken'][i]+'" type="number" min="1" max="'+(i===3?520:3650)+'" step="1" placeholder="Uit" data-kind="'+k+'" data-step="'+v+'" value="'+escape((i===0?this.profile.rules[k]:this.profile.followups[k][v])??'')+'"></td>').join('')+'<td data-summary="'+k+'"></td></tr>';}).join('')+
+      '</tbody></table></div><p class="os-legend">● vaste herinnering　○ herhaling　 De tijdlijn loopt over 16 weken.</p></section>';
+  }
+  numbering(){
+    const s=this.config.series;
+    return '<section id="series"><h3>Offertenummering</h3><label>Volgend volgnummer<input type="number" required min="1" max="999999999" data-series="next" value="'+escape(s.next)+'"></label><label>Nummerformaten (één per regel)<textarea required data-series="formats">'+escape(s.formats)+'</textarea></label><p>De eerste regel geldt voor nieuwe trajecten. Gebruik {0000} voor het volgnummer en eventueel {jaar} en {type}.</p></section>';
+  }
+  refresh(){
+    const root=this.root,dirty=neq(this.base,this.draft)||this.senderChanges.size>0||!!this.reason.trim()||!!this.senderDraft;
+    for(const node of root.querySelectorAll('[data-state]'))node.textContent=dirty?'Niet-opgeslagen wijzigingen':'Alles is opgeslagen';
+    for(const b of root.querySelectorAll('[data-os="undo"]'))b.hidden=!dirty;
+    for(const b of root.querySelectorAll('[data-os="save"]'))b.disabled=!dirty||this.busy;
+    for(const n of root.querySelectorAll('[data-example]'))n.innerHTML=termExample(n.dataset.example,this.draft.terms[n.dataset.example]);
+    const items=[['terms','Opvolgtermijnen',Object.values(this.draft.terms).map(v=>v??'zelf').join(' · ')+' dagen','ok'],['reasons','Redenen niet gekregen',(this.draft.reasons.length+1)+' keuzes','ok']];
+    if(this.companyInfo){
+      let enabled=0;
+      for(const k of reminderKinds){
+        const {on,html}=reminderSummary(this.profile,k);enabled+=Number(on);
+        const badge=root.querySelector('[data-enabled="'+k+'"]');badge.className='os-tag '+(on?'yes':'off');badge.textContent=on?'Aan':'Uit';
+        root.querySelector('[data-summary="'+k+'"]').innerHTML=html;
+      }
+      const c=this.companyInfo,p=this.profile,d=p.design,offer=this.tab==='message',project='Voorbeeldproject',sample=v=>mailText(v,project,c.name);
+      root.querySelector('[data-color]').textContent=d.color.toUpperCase();root.querySelector('.os-layouts').style.setProperty('--brand',d.color);
+      root.querySelector('[data-preview-mail]').innerHTML='<h4>Voorbeeld: '+(offer?'de offerte-e-mail':'de herinnering')+'</h4><p><b>Van</b> '+escape(c.name)+' · '+escape(this.currentSender().address||'afzender nog niet ingesteld')+'</p><p><b>Onderwerp</b> '+escape(sample(p[offer?'subject':'reminderSubject']))+'</p><div class="os-letter">'+offerMailHtml(d,sample(p[this.tab]),project,c.name)+'</div><small>In het voorbeeld staat "Voorbeeldproject" op de plek van {project}.</small>';
+      items.push(['sender','1. Afzender',this.currentSender().address||'Niet gekoppeld',this.currentSender().ready?'ok':'warn'],['template','2. E-mailsjabloon',layoutLabels[d.layout],'ok'],['reminders','3. Herinneringen',enabled?enabled+' van 4 soorten aan':'Uit',enabled?'ok':'off'],['series','Offertenummering','Volgend nummer '+this.config.series.next,'ok']);
+    }
+    root.querySelector('[data-os-nav]').innerHTML=items.map(([id,name,status,icon],i)=>(i===0?'<h4>Opvolging door ons</h4>':i===2?'<h4>E-mail naar de klant · '+escape(this.companyInfo.name)+'</h4>':'')+osButton('jump','<i class="os-icon '+icon+'">'+({ok:'✓',warn:'!',off:'–'}[icon])+'</i><span>'+name+'<small>'+escape(status)+'</small></span>','data-to="'+id+'"')).join('');
+  }
+  input(e){
+    const el=e.target,k=el.dataset,v=el.value,n=v===''?null:Number(v);
+    if(el.closest('.sender-form')){this.senderDraft=true;this.refresh();return;}
+    if(k.term)this.draft.terms[k.term]=n;
+    else if(k.design)this.profile.design[k.design]=v;
+    else if(k.text)this.profile[k.text]=v;
+    else if(k.kind){if(k.step==='first')this.profile.rules[k.kind]=n;else this.profile.followups[k.kind][k.step]=n;}
+    else if(k.series)this.config.series[k.series]=v;
+    else if(k.newReason!==undefined){this.reason=v;this.refresh();return;}
+    else return;
+    this.refresh();
+  }
+  click(e){
+    const b=e.target.closest('[data-os]');if(!b||this.busy)return;
+    const k=b.dataset.os,id=b.dataset.id;
+    if(k==='jump'){this.root.querySelector('#'+b.dataset.to)?.scrollIntoView({block:'start'});return;}
+    if(k==='save'){void this.save();return;}
+    if(k==='undo'){this.draft=structuredClone(this.base);this.reason='';this.senderChanges.clear();this.senderDraft=null;this.host.editSender='';this.host.senderRoute='';}
+    if(k==='company'){this.company=id;this.host.editSender='';this.host.senderRoute='';}
+    if(k==='tab')this.tab=id;
+    if(k==='layout')this.profile.design.layout=id;
+    if(k==='insert')this.profile[this.tab]+=id;
+    if(k==='add'){const v=this.reason.trim();if(!v)return;if(v.toLowerCase()!=='andere reden'&&!this.draft.reasons.some(r=>r.toLowerCase()===v.toLowerCase()))this.draft.reasons.push(v);this.reason='';}
+    if(k==='remove')this.draft.reasons.splice(Number(b.dataset.index),1);
+    if(k==='copy'){const from=this.root.querySelector('[data-copy]').value;this.config.profile=structuredClone(this.draft.companies[from].profile);}
+    if(k==='copyrow'){const first=reminderKinds[0];for(const key of reminderKinds.slice(1)){this.profile.rules[key]=this.profile.rules[first];this.profile.followups[key]=structuredClone(this.profile.followups[first]);}}
+    this.draw();
+    if(['tab','layout','company','insert'].includes(k))Array.from(this.root.querySelectorAll('[data-os]')).find(x=>x.dataset.os===k&&x.dataset.id===id)?.focus({preventScroll:true});
+  }
+  async save(){
+    const invalid=this.root.querySelector('.os input:invalid,.os textarea:invalid');
+    if(invalid&&!invalid.closest('.sender-form')){invalid.reportValidity();return;}
+    if(this.reason.trim()){
+      const reason=this.reason.trim();if(reason.toLowerCase()!=='andere reden'&&!this.draft.reasons.some(s=>s.toLowerCase()===reason.toLowerCase()))this.draft.reasons.push(reason);
+      this.reason='';
+    }
+    const p={action:'offerSettings.save',companies:[]};
+    if(this.senderChanges.size){p.beforeSenders=this.senderOriginal;p.senderChanges=[...this.senderChanges.values()];}
+    for(const key of ['terms','reasons'])if(neq(this.base[key],this.draft[key]))p[key]={before:this.base[key],value:this.draft[key]};
+    for(const c of this.source.mailCompanies){
+      const b=this.base.companies[c.id],d=this.draft.companies[c.id],item={id:c.id};
+      if(neq(b.profile,d.profile))item.profile={before:c.profile,value:d.profile};
+      if(neq(b.series,d.series))item.series={seriesKey:c.series.key,originalNext:c.series.next,originalFormats:JSON.stringify(c.series.formats),next:d.series.next,formats:d.series.formats.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)};
+      if(item.profile||item.series)p.companies.push(item);
+    }
+    this.busy=true;this.root.inert=true;
+    try{
+      await this.host.api('steel/action',p);
+      const state=await this.host.api('steel/state');this.host.data=state;this.reset();this.draw();this.host.msg('');
+    }catch(error){
+      this.host.msg(error.message);
+      const bar=this.root.querySelector('header .os-bar');
+      let message=bar.querySelector('[role=alert]');if(!message){message=document.createElement('p');message.setAttribute('role','alert');bar.append(message);}
+      message.textContent=error.message;message.scrollIntoView({block:'nearest'});
+    }
+    finally{this.busy=false;this.root.inert=false;this.refresh();}
+  }
+}
+
 class SteelWorkspace extends HTMLElement{
   constructor(){super();this.attachShadow({mode:'open'});}
   connectedCallback(){
@@ -50,21 +244,19 @@ class SteelWorkspace extends HTMLElement{
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
     const projects=this.view==='projects';
     this.projectFilters={company:'',query:'',status:'all',sort:'name'};
-    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
-    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){this.senderRoute=e.target.value;this.draw();return;}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
+    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
+      const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
+      const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
+        if(input.type==='checkbox')input.checked=values.getAll(input.name).includes(input.value);
+        else if(input.name&&input.type!=='submit'&&values.has(input.name))input.value=values.get(input.name);
+      }return;}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerCompanyFilter:'companyId',offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density',offerReasonFilter:'reason',archiveFrom:'from',archiveTo:'to'}[e.target.name];
       if(this.isOfferPage&&filter){this.offerView[filter]=e.target.value;if(filter==='companyId')this.draw();else this.drawOfferResults();}
-      if(e.target.name==='reminderCompany'){
-        this.reminderCompany=e.target.value;
-        const target=this.shadowRoot.querySelector('[data-reminder-editor]');
-        target.innerHTML=this.reminderForm();this.updateMailPreview(target.querySelector('form'));
-      }
-      if(e.target.closest('[data-mail-profile]'))this.updateMailPreview(e.target.form);
       if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
-      if(e.target.closest('[data-mail-profile]'))this.updateMailPreview(e.target.form);
       if(e.target.name==='projectQuery'){this.projectFilters.query=e.target.value;this.filterProjects();return;}
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
@@ -73,6 +265,14 @@ class SteelWorkspace extends HTMLElement{
     void this.load();
   }
   disconnectedCallback(){
+    if(this.view==='offer-settings'){
+      const editor=this.offerEditor;
+      if(editor)queueMicrotask(()=>{
+        const next=document.querySelector('steel-workspace[view="offer-settings"]');
+        if(next&&next!==this&&cacheKey(next)===this.key)next.previousSettings=this;
+      });
+      return;
+    }
     if(!this.editing||!this.isConnected&&this.busy)return;
     const active=this.shadowRoot.activeElement;
     draft={key:this.key,values:[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')].map(e=>[e.name,e.value,e.checked]),open:[...this.shadowRoot.querySelectorAll('details')].map(e=>e.open),focus:active?.name,cid:this.cid,user:this.pickedUser,reminderCompany:this.reminderCompany,projectFilters:this.projectFilters,at:Date.now()};
@@ -90,7 +290,7 @@ class SteelWorkspace extends HTMLElement{
       const d=draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
       if(d){this.cid=d.cid;this.pickedUser=d.user;this.reminderCompany=d.reminderCompany;if(d.projectFilters)this.projectFilters=d.projectFilters;}
       this.draw();
-      if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;this.updateMailPreview(this.shadowRoot.querySelector("[data-mail-profile]"));}
+      if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;}
     }catch(e){if(this.isConnected)this.msg(e.message);}
   }
   draw(){
@@ -127,29 +327,20 @@ class SteelWorkspace extends HTMLElement{
     }
     if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
     if(view==='offer-settings'&&d.firstFollowup){
-      const rules=[
-        ['Aanbesteding','Eerste contact na verzending van de offerte.','aanbesteding',d.firstFollowup.aanbesteding],
-        ['Opdracht','Eerste contact na verzending van de offerte.','opdracht',d.firstFollowup.opdracht],
-        ['DV-upsell','Belafspraak voor doorvoeringen zodra de ST-offerte een project wordt.','upsellDays',d.upsellDays]
-      ];
-      html='<section class="card followup"><h1>Offertes</h1><h2>Opvolgtermijnen</h2><form><ul>'+rules.map(([title,description,key,value])=>
-        '<li><div><label for="days-'+key+'">'+title+'</label><p>'+description+'</p></div><div class="term"><input id="days-'+key+'" aria-label="Termijn '+title+' in kalenderdagen" type="number" name="'+key+'" min="0" max="3650" step="1" '+(key==='upsellDays'?'required':'')+' value="'+escape(value??'')+'"> dagen</div></li>'
-      ).join('')+'</ul><p>Termijnen zijn in kalenderdagen. Laat Aanbesteding of Opdracht leeg om de eerste contactdatum zelf te plannen.</p>'+btn('firstFollowup','Opslaan')+'</form></section>';
+      this.closest('main')?.classList.add('main-full-width');
+      const previous=this.previousSettings;this.previousSettings=null;
+      if(previous?.offerEditor&&previous.data.mailCompanies.map(c=>c.id).join('|')===d.mailCompanies.map(c=>c.id).join('|')&&Boolean(previous.data.senders)===Boolean(d.senders)){
+        const editor=previous.offerEditor;
+        this.shadowRoot.querySelector('#body').replaceWith(editor.root);
+        editor.host=this;this.offerEditor=editor;
+        this.editSender=previous.editSender;this.senderRoute=previous.senderRoute;
+        const dialog=editor.root.querySelector('[data-sender-dialog]');
+        if(dialog){dialog.close();dialog.showModal();}
+        return;
+      }
+      this.offerEditor??=new OfferSettingsEditor(this);
+      this.offerEditor.draw();return;
     }
-    if(view==='offer-settings'&&d.mailCompanies?.length){
-      if(!d.mailCompanies.some(c=>c.id===this.reminderCompany))this.reminderCompany=d.mailCompanies[0].id;
-      html+='<section class="card followup"><h2>Automatische herinneringen en e-mailopmaak</h2><label>Bedrijf<select name="reminderCompany" aria-label="Bedrijf">'+d.mailCompanies.map(c=>option(c.id,c.name,this.reminderCompany)).join('')+'</select></label><div data-reminder-editor>'+this.reminderForm()+'</div></section>';
-    }
-    if(view==='offer-settings'&&d.mailCompanies?.length){
-      html+='<section class="card followup"><h2>Offertenummers per bedrijf</h2>'+d.mailCompanies.filter(c=>c.series).map(c=>{
-        const s=c.series;
-        return '<details><summary>'+escape(c.name)+'</summary><form>'+hidden('company',c.id)+hidden('seriesKey',s.key)+hidden('originalNext',s.next)+hidden('originalFormats',JSON.stringify(s.formats))+
-          field('Volgend volgnummer','next',s.next,'number','required min="1" max="999999999"')+
-          '<label>Nummerformaten (één per regel)<textarea name="formats" required>'+escape(s.formats.join('\n'))+'</textarea></label><p>De eerste regel geldt voor nieuwe trajecten. Gebruik {0000} voor het volgnummer en eventueel {jaar} en {type}.</p>'+
-          btn('saveOfferSeries','Nummering opslaan')+'</form></details>';
-      }).join('')+'</section>';
-    }
-    if(view==='offer-settings'&&d.senders)html+=this.sendersCard();
     if(view==='settings'&&d.admin&&co)html='<section class="card"><h2>Staaltraject</h2>'+choose+this.settings(co)+'</section>';
     if(view==='dashboard'){
       const scope=this.getAttribute('scope')||'',list=companies.filter(c=>Object.hasOwn(c,'threshold')&&(!scope||c.id===scope));
@@ -157,31 +348,7 @@ class SteelWorkspace extends HTMLElement{
       html='<section class="card"><h2>Staaltraject</h2>'+alerts.map(j=>'<div class="alert"><strong>Urenbudgetgrens bereikt · '+escape(j.name)+'</strong><p>'+hours(j.used)+' van '+hours(j.minutes)+' uur bij '+escape(companies.find(c=>c.id===j.company)?.name)+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+field('Afhandelnotitie','note')+btn('handle','Afhandelen')+'</form></div>').join('')+((d.reports||[]).length?'<div class="scroll"><table><caption>Staaloffertes sinds de start van het staaltraject. Iedere aanbesteding telt één keer.</caption><thead><tr><th>Bedrijf</th><th>Verzonden dossiers</th><th>Open</th><th>Open bedrag excl. btw</th><th>Offerte / opgevolgde leads</th><th>Gewonnen / beslist</th></tr></thead><tbody>'+d.reports.filter(r=>list.some(c=>c.id===r.company)).map(r=>'<tr><td>'+escape(list.find(c=>c.id===r.company).name)+'</td><td>'+r.sent+'</td><td>'+r.open+'</td><td>'+money(r.openCents)+'</td><td>'+ratio(r.sentFromLeads??r.sent,r.processed)+'</td><td>'+ratio(r.won,r.decided)+'</td></tr>').join('')+'</tbody></table></div>':'')+'</section>';
     }
     this.shadowRoot.querySelector('#body').innerHTML=html;
-    this.updateMailPreview(this.shadowRoot.querySelector('[data-mail-profile]'));
-  }
-  reminderForm(){
-    const c=this.data.mailCompanies.find(c=>c.id===this.reminderCompany),p=c.profile,d=p.design;
-    const rules=reminderKinds.map(key=>{
-      const [kind,type]=key.split('-'),label=kind+' · '+(type==='opdracht'?'Opdracht':'Aanbesteding');
-      const follow=p.followups?.[key]||{};
-      const inputs=[[key,'Eerste (dagen)',p.rules[key],3650],[key+'-second','Tweede (dagen)',follow.second,3650],[key+'-third','Derde (dagen)',follow.third,3650],[key+'-weeks','Herhaal elke (weken)',follow.weeks,520]];
-      return '<fieldset><legend>'+label+'</legend><div class="grid">'+inputs.map(([name,title,value,max])=>'<label>'+title+'<input type="number" min="1" max="'+max+'" step="1" name="'+name+'" placeholder="Uit" value="'+escape(value??'')+'"></label>').join('')+'</div></fieldset>';
-    }).join('');
-    const area=(name,label,value,max)=>'<label>'+label+'<textarea name="'+name+'" rows="3" maxlength="'+max+'" '+(name==='footer'?'':'required')+'>'+escape(value)+'</textarea></label>';
-    return '<form data-mail-profile>'+hidden('company',c.id)+'<h3>Herinnering na verzending</h3><p>De eerste termijn begint bij verzending van de offerte. De tweede en derde beginnen bij de vorige verzonden herinnering. Vul weken in om daarna te blijven herhalen zolang de offerte openstaat. Vul alleen weken in voor een vaste herhaling vanaf de offerte. Een leeg veld slaat die stap over.</p>'+rules+'<p>Afzender: '+escape(c.sender||'Nog niet ingesteld')+(!this.data.mailReady?' · E-mailverzending nog niet gekoppeld':'')+'</p>'+
-      '<h3>E-mailsjabloon</h3><p>Gebruik {bedrijf} en {project} in de teksten.</p><div class="grid"><label>Opmaak<select name="layout" aria-label="Opmaak">'+[['plain','Eenvoudig'],['line','Gekleurde lijn'],['banner','Gekleurde kopbalk']].map(([k,v])=>option(k,v,d.layout)).join('')+'</select></label>'+
-      field('Huisstijlkleur','color',d.color,'color','required')+'</div>'+field('Koptekst','heading',d.heading,'text','required maxlength="150"')+area('footer','Ondertekening',d.footer,1000)+
-      '<h4>Offerte</h4>'+field('Onderwerp offerte','subject',p.subject,'text','required maxlength="180"')+area('message','Offertetekst',p.message,4000)+
-      '<h4>Herinnering</h4>'+field('Onderwerp herinnering','reminderSubject',p.reminderSubject,'text','required maxlength="180"')+area('reminder','Herinneringstekst',p.reminder,4000)+
-      '<h4>Voorbeeld</h4><label>E-mail bekijken<select name="previewKind"><option value="reminder">Herinnering</option><option value="message">Offerte</option></select></label><div data-preview></div>'+btn('saveReminderProfile','Instellingen opslaan')+'</form>';
-  }
-  updateMailPreview(form){
-    if(!form)return;
-    const c=this.data.mailCompanies.find(c=>c.id===form.elements.company.value);
-    if(!c)return;
-    const values=Object.fromEntries(new FormData(form)),reminder=values.previewKind==='reminder';
-    const subject=mailText(reminder?values.reminderSubject:values.subject,'Voorbeeldproject',c.name);
-    form.querySelector('[data-preview]').innerHTML='<p><strong>'+escape(subject)+'</strong></p>'+offerMailHtml(values,mailText(reminder?values.reminder:values.message,'Voorbeeldproject',c.name),'Voorbeeldproject',c.name);
+    
   }
   drawOffers(companies){
     const root=this.shadowRoot, active=root.activeElement, scroll=root.querySelector('.offers-scroll')?.scrollLeft??0;
@@ -427,8 +594,8 @@ class SteelWorkspace extends HTMLElement{
    * voor welke bedrijven en gebruikers. Eén adres kan bij meerdere gebruikers
    * horen; per bedrijf en per gebruiker is er één standaard.
    */
-  sendersCard(){
-    const d=this.data,lijst=d.senders||[],bedrijven=(d.companies||[]).map(c=>[c.id,c.name]);
+  sendersCard(companyId){
+    const d=this.data,lijst=this.offerEditor.senders.filter(s=>s.companies.includes(companyId)||s.users.some(id=>d.users?.some(u=>u.id===id&&u.company===companyId))),bedrijven=(d.companies||[]).map(c=>[c.id,c.name]);
     const gebruikers=(d.users||[]).map(u=>[u.id,u.name+(d.companies.find(c=>c.id===u.company)?' · '+d.companies.find(c=>c.id===u.company).name:'')]);
     const bewerkt=lijst.find(s=>s.id===this.editSender)||null;
     const nieuw=this.editSender==='nieuw';
@@ -440,17 +607,11 @@ class SteelWorkspace extends HTMLElement{
       '<td>'+(s.companies.map(id=>escape(naam(id))+(s.defaultFor.includes('company:'+id)?' (standaard)':'')).join('<br>')||'—')+'</td>'+
       '<td>'+(s.users.map(id=>escape(naam(id))+(s.defaultFor.includes('user:'+id)?' (standaard)':'')).join('<br>')||'—')+'</td>'+
       '<td>'+status(s)+'</td>'+
-      '<td><form>'+hidden('sender',s.id)+btn('sender.test','Testmail')+' '+btn('sender.delete','Verwijderen')+'</form>'+
+      '<td><form>'+hidden('sender',s.id)+(this.offerEditor?.senderChanges.has(s.id)?'<small>Opslaan vóór testmail</small>':btn('sender.test','Testmail'))+' '+btn('sender.delete','Verwijderen')+'</form>'+
       '<button type="button" class="button secondary small" data-edit-sender="'+escape(s.id)+'">Wijzigen</button></td></tr>').join('');
-    const formulier=(bewerkt||nieuw)?this.senderForm(bewerkt,bedrijven,gebruikers):
-      '<button type="button" class="button secondary small" data-edit-sender="nieuw">Afzender toevoegen</button>';
-    return '<section class="card"><h2>Afzenders voor e-mail</h2>'+
-      '<p>Van welk adres gaan offertes en herinneringen de deur uit. Eén afzender kan bij meerdere bedrijven en gebruikers horen; de standaard staat voorgevuld bij het verzenden.</p>'+
-      '<p class="muted">'+(opzet.service?'Verzenddienst gekoppeld.':'Verzenddienst nog niet gekoppeld (RESEND_API_KEY).')+' '+
-      (opzet.graph?'Microsoft 365 gekoppeld.':'Microsoft 365 nog niet gekoppeld.')+' '+
-      (opzet.secrets?'Wachtwoorden worden versleuteld opgeslagen.':'Voor een eigen mailserver ontbreekt nog MAIL_ENCRYPTION_KEY.')+'</p>'+
-      (lijst.length?'<div class="scroll"><table><thead><tr><th>Afzender</th><th>Route</th><th>Bedrijven</th><th>Gebruikers</th><th>Test</th><th></th></tr></thead><tbody>'+rijen+'</tbody></table></div>':'<p>Er is nog geen afzender ingesteld. Offertes gaan dan via het Microsoft 365-adres bij de bedrijfsinstellingen.</p>')+
-      formulier+'</section>';
+    const form=(bewerkt||nieuw)?'<dialog data-sender-dialog><h3>'+ (nieuw?'Afzender toevoegen':'Afzender wijzigen')+'</h3>'+this.senderForm(bewerkt,bedrijven,gebruikers)+'</dialog>':'';
+    const list=lijst.length?'<div class="scroll"><table><thead><tr><th>Afzender</th><th>Route</th><th>Bedrijven</th><th>Gebruikers</th><th>Test</th><th></th></tr></thead><tbody>'+rijen+'</tbody></table></div>':'<div class="os-empty"><strong>Nog geen afzender ingesteld</strong><p>Offertes gaan dan via het Microsoft 365-adres bij de bedrijfsinstellingen. Wachtwoorden worden versleuteld opgeslagen.</p></div>';
+    return list+form;
   }
   senderForm(sender,bedrijven,gebruikers){
     const s=sender||{route:'service',port:587,security:'starttls',companies:[],users:[],defaultFor:[],name:'',email:'',replyTo:'',host:'',username:'',hasSecret:false};
@@ -476,12 +637,12 @@ class SteelWorkspace extends HTMLElement{
   settings(co){
     const g=co.config,u=this.data.users.filter(u=>u.role!=='hoofdbeheerder'),person=u.find(x=>x.id===this.pickedUser)||u[0];
     const cs=this.data.companies;
-    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+'<p>E-mailteksten, huisstijl en automatische herinneringen beheer je onder <a href="#offer-settings">Beheer → Offertes</a>.</p>'+'<label>Redenen offerte niet gekregen (één per regel)<textarea name="lossReasons" rows="4">'+escape(g.lossReasons.join('\n'))+'</textarea></label><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
+    return '<details><summary>Afzender, Calculator en urenmelding</summary><form>'+btn('catalog','Calculator-bedrijven ophalen')+'<label>Gekoppeld Calculator-bedrijf<select name="nativeId"><option value="">Kies een bedrijf</option>'+(this.catalog|| (g.nativeId?[{id:g.nativeId,name:'Bedrijf '+g.nativeId}]:[])).map(x=>option(x.id,x.name,g.nativeId)).join('')+'</select></label><div class="grid">'+field('Microsoft 365-afzender','sender',g.sender,'email','')+field('Mensuren per werkdag','hoursPerDay',g.hoursPerDay,'number','step="any" required')+field('Meldgrens (%)','threshold',g.threshold,'number')+'</div><p>'+(!this.data.mailReady?'Microsoft 365 moet nog worden gekoppeld.':'Microsoft 365 is geconfigureerd.')+'</p>'+'<p>E-mailteksten, huisstijl en automatische herinneringen beheer je onder <a href="#offer-settings">Beheer → Offertes</a>.</p>'+'<p>De redenen voor niet gekregen offertes beheer je bij <a href="#offer-settings">Offerte-instellingen</a>.</p><h4>Handelingen per rol</h4>'+roles.map(r=>'<fieldset><legend>'+r+'</legend>'+checks(r,perms.map(k=>[k,k]),g.roles[r]||[])+'</fieldset>').join('')+btn('settings','Bedrijfsinstellingen opslaan')+'</form></details>'+
     (person?'<details><summary>Werkrollen in het eigen bedrijf</summary><form><label>Gebruiker<select name="chooseUser">'+u.map(x=>option(x.id,x.name+' · '+(cs.find(c=>c.id===x.company)?.name||''),person.id)).join('')+'</select></label>'+hidden('user',person.id)+'<fieldset><legend>Werkrollen in het eigen bedrijf</legend>'+checks('roles',roles.map(r=>[r,r]),person.roles||[person.role])+'</fieldset><p class="muted">Voor welke bedrijven iemand mag calculeren stel je in bij Beheer → Gebruikers.</p>'+btn('access','Gebruiker opslaan')+'</form></details>':'');
   }
   onSenderClick(event){
     const knop=event.target.closest('[data-edit-sender]');
-    if(knop){this.editSender=knop.dataset.editSender;this.senderRoute='';this.draw();return true;}
+    if(knop){if(this.offerEditor)this.offerEditor.senderDraft=null;this.editSender=knop.dataset.editSender;this.senderRoute='';this.draw();return true;}
     return false;
   }
   async submit(form,button){
@@ -502,6 +663,7 @@ class SteelWorkspace extends HTMLElement{
       p.port=p.port?Number(p.port):null;delete p.company;
       if(action==='sender.delete'&&!confirm('Deze afzender verwijderen?'))return;
     }
+    if(this.offerEditor&&['sender.save','sender.delete'].includes(action)){this.offerEditor.stageSender(p);return;}
     if(action==='send'||action==='remind')p.to=String(p.to||'').split(/[,;\s]+/).filter(Boolean);
     for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=Number(p[k]);
     if(action==='retry'&&p.status==='onzeker'){if(!confirm('Gecontroleerd in Verzonden items dat deze mail niet is verstuurd?'))return;p.checked=true;}
