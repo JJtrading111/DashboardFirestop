@@ -44,3 +44,5 @@ export function mountBugAdmin(root,api){
  async function load(){try{const data=await api('/api/bug-reports');reports=data.reports;redraw();showSettings(data.settings);error.textContent='';}catch(e){error.textContent=e.message;}}
  query.addEventListener('input',redraw);filter.addEventListener('change',redraw);void load();
 }
+
+globalThis.MSGroupBugs={syncBugReporter,mountBugAdmin};
