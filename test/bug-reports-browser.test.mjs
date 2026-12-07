@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
+import {createApp} from '../server.mjs';
+let chromium;
+try{({chromium}=await import('../scraper/node_modules/playwright/index.mjs'));}catch{}
+const executable=chromium?.executablePath();
+test('a seller captures and submits a screenshot; only chief can view it and change status',{skip:!chromium||!existsSync(executable)||!existsSync(new URL('../public/html2canvas.mjs',import.meta.url))?'Install browser and capture dependency':false},async t=>{
+ const app=createApp({dataDir:':memory:',publicOrigin:'',publicOriginAliases:'',secureCookies:false,adminEmail:'bug-owner@example.test',adminName:'Bugbeheerder',adminPassword:'Bug-report-test-password-2026!',bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:''});
+ t.after(()=>app.close());
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox']});t.after(()=>browser.close());
+ const owner=await browser.newContext({viewport:{width:1100,height:750}}),seller=await browser.newContext({viewport:{width:1100,height:750}});
+ const login=await owner.request.post(origin+'/api/auth/login',{data:{email:'bug-owner@example.test',password:'Bug-report-test-password-2026!'}});
+ assert.equal(login.status(),200,await login.text());const identity=await login.json();
+ const invite=await owner.request.post(origin+'/api/action',{headers:{'X-CSRF-Token':identity.csrfToken},data:{type:'invitation.create',companyId:'c-noord',payload:{name:'Bugmelder',email:'bug-seller@example.test',companyId:'c-noord',role:'verkoper'}}});
+ assert.equal(invite.status(),200,await invite.text());
+ const activated=await seller.request.post(origin+'/api/auth/activate',{data:{token:(await invite.json()).result.token,name:'Bugmelder',password:'Bug-report-test-password-2026!'}});
+ assert.equal(activated.status(),200,await activated.text());
+ const actor=await activated.json();
+ const denied=await seller.request.get(origin+'/api/bug-reports');assert.equal(denied.status(),403);
+ const invalid=await seller.request.post(origin+'/api/bug-reports',{data:{description:'No CSRF',priority:'normaal'}});assert.equal(invalid.status(),403);
+ const page=await seller.newPage();await page.goto(origin+'/#leads');await page.locator('#bug-report-button').waitFor();
+ await page.locator('#bug-report-button').click();await page.locator('#bug-report-dialog').waitFor();
+ await page.locator('#bug-report-dialog img').waitFor({state:'visible',timeout:20000});
+ assert.ok((await page.locator('#bug-report-dialog img').getAttribute('src')).startsWith('data:image/png;base64,'));
+ await page.locator('#bug-report-dialog textarea').fill('De testknop werkt niet.');
+ await page.getByRole('button',{name:'Bugmelding verzenden'}).click();await page.getByText('Bugmelding verzonden').waitFor();
+ const list=await owner.request.get(origin+'/api/bug-reports');assert.equal(list.status(),200);
+ const report=(await list.json()).reports[0];assert.equal(report.userName,'Bugmelder');assert.equal(report.hasImage,true);assert.equal(report.description,'De testknop werkt niet.');
+ assert.equal((await seller.request.get(origin+'/api/bug-reports/'+report.id+'/image')).status(),403);
+ const image=await owner.request.get(origin+'/api/bug-reports/'+report.id+'/image');assert.equal(image.status(),200);assert.equal(image.headers()['content-type'],'image/png');
+ const adminPage=await owner.newPage();await adminPage.goto(origin+'/#bug-reports');await adminPage.getByRole('heading',{name:'Bugmeldingen',exact:true}).waitFor();await adminPage.getByRole('button',{name:'De testknop werkt niet.'}).click();await adminPage.locator('.bug-detail img').waitFor();
+ const change=await owner.request.post(origin+'/api/bug-reports/'+report.id,{headers:{'X-CSRF-Token':identity.csrfToken},data:{status:'opgelost',priority:'normaal'}});
+ assert.equal(change.status(),200);assert.equal((await (await owner.request.get(origin+'/api/bug-reports')).json()).reports[0].status,'opgelost');
+ assert.equal(actor.user.role,'verkoper');
+});
