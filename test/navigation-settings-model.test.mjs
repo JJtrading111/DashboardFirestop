@@ -35,10 +35,10 @@ test('legacy account defaults and coarse access blocks remain compatible',()=>{
  for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(blocked,area),false,area);
 });
 
-test('every known route can be explicitly granted to any role without changing that role or company',()=>{
+test('every known route except private bug administration can be explicitly granted without changing role or company',()=>{
  for(const role of ['verkoper','bedrijfsbeheerder','hoofdbeheerder']){
   const person=user(role,{urenRole:'worker',sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,customers:false,'dv-products':false,uren:false},menuAccess:Object.fromEntries(routes.map(route=>[route,true]))});
-  for(const route of routes)assert.equal(hasRouteAccess(person,route),true,role+' '+route);
+  for(const route of routes)assert.equal(hasRouteAccess(person,route),route!=='bug-reports'||role==='hoofdbeheerder',role+' '+route);
   for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(person,area),true,role+' '+area);
   assert.equal(person.role,role);assert.equal(person.companyId,'c-noord');
  }
