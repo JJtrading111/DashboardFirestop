@@ -265,7 +265,15 @@ class SteelWorkspace extends HTMLElement{
     void this.load();
   }
   disconnectedCallback(){
-    if(this.view==='offer-settings'||!this.editing||!this.isConnected&&this.busy)return;
+    if(this.view==='offer-settings'){
+      const editor=this.offerEditor;
+      if(editor)queueMicrotask(()=>{
+        const next=document.querySelector('steel-workspace[view="offer-settings"]');
+        if(next&&next!==this&&cacheKey(next)===this.key)next.previousSettings=this;
+      });
+      return;
+    }
+    if(!this.editing||!this.isConnected&&this.busy)return;
     const active=this.shadowRoot.activeElement;
     draft={key:this.key,values:[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')].map(e=>[e.name,e.value,e.checked]),open:[...this.shadowRoot.querySelectorAll('details')].map(e=>e.open),focus:active?.name,cid:this.cid,user:this.pickedUser,reminderCompany:this.reminderCompany,projectFilters:this.projectFilters,at:Date.now()};
   }
@@ -319,6 +327,17 @@ class SteelWorkspace extends HTMLElement{
     }
     if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
     if(view==='offer-settings'&&d.firstFollowup){
+      this.closest('main')?.classList.add('main-full-width');
+      const previous=this.previousSettings;this.previousSettings=null;
+      if(previous?.offerEditor&&previous.data.mailCompanies.map(c=>c.id).join('|')===d.mailCompanies.map(c=>c.id).join('|')&&Boolean(previous.data.senders)===Boolean(d.senders)){
+        const editor=previous.offerEditor;
+        this.shadowRoot.querySelector('#body').replaceWith(editor.root);
+        editor.host=this;this.offerEditor=editor;
+        this.editSender=previous.editSender;this.senderRoute=previous.senderRoute;
+        const dialog=editor.root.querySelector('[data-sender-dialog]');
+        if(dialog){dialog.close();dialog.showModal();}
+        return;
+      }
       this.offerEditor??=new OfferSettingsEditor(this);
       this.offerEditor.draw();return;
     }
