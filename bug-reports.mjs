@@ -3,6 +3,7 @@ export const statuses=['nieuw','in-behandeling','controle-nodig','opgelost','ges
 export const priorities=['laag','normaal','urgent'];
 export function createBugReports({db,fail}) {
  db.exec("CREATE TABLE IF NOT EXISTS bug_reports(id TEXT PRIMARY KEY, created_at TEXT NOT NULL, user_id TEXT NOT NULL, user_name TEXT NOT NULL, company_id TEXT, route TEXT NOT NULL, description TEXT NOT NULL, priority TEXT NOT NULL, status TEXT NOT NULL, image BLOB, log TEXT NOT NULL, agent_summary TEXT NOT NULL DEFAULT ''); CREATE TABLE IF NOT EXISTS bug_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, run_time TEXT NOT NULL DEFAULT '00:00', max_reports INTEGER NOT NULL DEFAULT 10, last_run TEXT); INSERT OR IGNORE INTO bug_settings(id) VALUES(1);");
+ db.exec("CREATE TABLE IF NOT EXISTS bug_repair_results(report_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, base_sha TEXT NOT NULL, patch TEXT NOT NULL, passed INTEGER NOT NULL, note TEXT NOT NULL); CREATE TABLE IF NOT EXISTS bug_repair_runs(day TEXT PRIMARY KEY);");
  const now=()=>new Date().toISOString();
  const entry=(actor,message)=>({at:now(),actor,message});
  function get(id){const row=db.prepare('SELECT * FROM bug_reports WHERE id=?').get(id);if(!row)fail(404,'Bugmelding niet gevonden.');return row;}
@@ -63,5 +64,21 @@ export function createBugReports({db,fail}) {
    return {processed};
   }finally{busy=false;}
  }
- return {add,list,update,get,settings,saveSettings,analyze};
+ function repairQueue(){
+  const s=settings();if(!s.enabled)return {reports:[]};
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
+  const day=parts.year+'-'+parts.month+'-'+parts.day;if(parts.hour+':'+parts.minute<s.runTime)return {reports:[]};
+  if(db.prepare('INSERT OR IGNORE INTO bug_repair_runs(day) VALUES(?)').run(day).changes===0)return {reports:[]};
+  const reports=db.prepare("SELECT id,route,description FROM bug_reports WHERE status IN ('nieuw','controle-nodig') AND id NOT IN (SELECT report_id FROM bug_repair_results) ORDER BY CASE priority WHEN 'urgent' THEN 0 ELSE 1 END,created_at LIMIT ?").all(s.maxReports);
+  return {reports:reports.map(r=>({...r,description:r.description.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,'[e-mail]').replace(/\b(?:https?:\/\/|www\.)\S+/gi,'[link]').replace(/\b(?:\d[\s()+-]*){8,}\b/g,'[nummer]')}))};
+ }
+ function repairResult(p){
+  if(typeof p.id!=='string'||!/^[a-f0-9-]{36}$/.test(p.id)||typeof p.baseSha!=='string'||!/^[a-f0-9]{40}$/.test(p.baseSha)||typeof p.patch!=='string'||p.patch.length>100000||typeof p.passed!=='boolean'||typeof p.note!=='string'||p.note.length>1000)fail(400,'Ongeldig reparatieresultaat.');
+  const row=get(p.id);if(!['nieuw','controle-nodig','in-behandeling'].includes(row.status))return {ok:true};
+  db.prepare('INSERT OR REPLACE INTO bug_repair_results(report_id,created_at,base_sha,patch,passed,note) VALUES(?,?,?,?,?,?)').run(p.id,now(),p.baseSha,p.patch,Number(p.passed),p.note);
+  const log=JSON.parse(row.log);log.push(entry('AI-agent',p.passed?'Codevoorstel gemaakt en tests geslaagd; goedkeuring vereist.':'Reparatie niet bevestigd; handmatige controle vereist.'));
+  db.prepare("UPDATE bug_reports SET status='controle-nodig',log=? WHERE id=?").run(JSON.stringify(log.slice(-200)),p.id);return {ok:true};
+ }
+ function repairDetail(id){get(id);return db.prepare('SELECT created_at,base_sha,patch,passed,note FROM bug_repair_results WHERE report_id=?').get(id)||null;}
+ return {add,list,update,get,settings,saveSettings,analyze,repairQueue,repairResult,repairDetail};
 }

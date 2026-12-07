@@ -865,6 +865,14 @@ export function createApp(options={}){
     const auth=authorizedImport(req,sourceId);rate(`import-source:${sourceId}`,60,60000);
     try{const p=await body(req,1024*1024);return json(res,200,importBatch(auth,p));}catch(error){try{importFailure(sourceId,error);}catch{console.error('Import status could not be recorded.');}throw error;}
    }
+   if(url.pathname.startsWith('/api/bug-repair-agent/')){
+    const secret=process.env.BUG_REPAIR_TOKEN||'',provided=String(req.headers.authorization||''),a=Buffer.from(provided),b=Buffer.from('Bearer '+secret);
+    if(secret.length<32||a.length!==b.length||!timingSafeEqual(a,b))fail(403,'Niet toegestaan.');
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    if(url.pathname==='/api/bug-repair-agent/queue')return json(res,200,bugs.repairQueue());
+    if(url.pathname==='/api/bug-repair-agent/result')return json(res,200,bugs.repairResult(await body(req,400000)));
+    fail(404,'Deze functie bestaat niet.');
+   }
    if(url.pathname==='/api/bug-reports'||url.pathname.startsWith('/api/bug-reports/')){
     const session=authorized(req),actor=session.user;
     if(url.pathname==='/api/bug-reports'&&req.method==='POST'){csrf(req,session);rate('bug-create:'+actor.id,10,60000);return json(res,201,bugs.add(actor,await body(req,3000000)));}
@@ -872,6 +880,8 @@ export function createApp(options={}){
     rate('bug-admin:'+actor.id,120,60000);
     if(url.pathname==='/api/bug-reports'&&req.method==='GET')return json(res,200,{reports:bugs.list(),settings:bugs.settings()});
     if(url.pathname==='/api/bug-reports/settings'&&req.method==='POST'){csrf(req,session);return json(res,200,bugs.saveSettings(await body(req)));}
+    const repairMatch=/^\/api\/bug-reports\/([a-f0-9-]{36})\/repair$/.exec(url.pathname);
+    if(repairMatch&&req.method==='GET')return json(res,200,{repair:bugs.repairDetail(repairMatch[1])});
     const match=/^\/api\/bug-reports\/([a-f0-9-]{36})(\/image)?$/.exec(url.pathname);
     if(match&&match[2]&&req.method==='GET'){const row=bugs.get(match[1]);if(!row.image)fail(404,'Geen snapshot.');headers(res,true);res.writeHead(200,{'Content-Type':'image/png','Content-Length':row.image.length});res.end(Buffer.from(row.image));return;}
     if(match&&!match[2]&&req.method==='POST'){csrf(req,session);return json(res,200,bugs.update(match[1],actor,await body(req)));}
