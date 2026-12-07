@@ -111,6 +111,24 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal((await f.snapshot()).users.find(u=>u.id===f.colleague.user.id).menuAccess,undefined);
  });
 
+ await t.test('offerte-instellingen behouden focus, selectie en afzenderdialoog bij de 30-secondenverversing',async t=>{
+  const {page,navigate,tick,requests}=await fixture(t);
+  await navigate('offer-settings');
+  const panel=page.locator('steel-workspace[view="offer-settings"]');
+  const subject=panel.locator('[data-text="subject"]');
+  await subject.fill('Voorstel met projectnaam');
+  await subject.evaluate(el=>{el.setSelectionRange(3,8);window.offerSubject=el;});
+  const reads=requests.filter(r=>r.path==='/api/state').length;
+  await tick();
+  assert(requests.filter(r=>r.path==='/api/state').length>reads);
+  assert.deepEqual(await subject.evaluate(el=>[el===window.offerSubject,el.getRootNode().activeElement===el,el.selectionStart,el.selectionEnd,el.value]),[true,true,3,8,'Voorstel met projectnaam']);
+  await panel.getByRole('button',{name:'Afzender toevoegen',exact:true}).click();
+  const dialog=panel.locator('dialog[open]');
+  await dialog.locator('[name="name"]').fill('Nieuwe afzender');
+  await tick();
+  assert.equal(await dialog.locator('[name="name"]').inputValue(),'Nieuwe afzender');
+  assert.equal(await dialog.locator('[name="name"]').evaluate(el=>el.getRootNode().activeElement===el),true);
+ });
  await t.test('de calculator opent vanzelf in het dashboard en behoudt het project tijdens het verversen',async t=>{
   const f=await fixture(t),cid='c-noord';
   const state=(await f.dispatch('/api/steel/state',{headers:f.owner.headers})).json();
