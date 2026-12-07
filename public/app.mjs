@@ -66,107 +66,121 @@ async function mountPreparation(root,viewer,start,notice=''){
     };
   }catch(error){status.textContent=error.message;}
 }
-async function preparationForm(root, viewer, companies, start, back, previews={}) {
-  const requestId=crypto.randomUUID();
-  const key='calculation-preparation:'+viewer;
+function preparationForm(root,viewer,companies,start,back,previews={}) {
+  const key='calculation-preparation:'+viewer, requestId=crypto.randomUUID();
   let draft={};
   try { draft=JSON.parse(sessionStorage.getItem(key))||{}; } catch {}
-  root.innerHTML=`<div class="offers-header"><h1>Nieuw traject</h1><button class="button secondary" type="button" data-back>Terug naar overzicht</button></div>
-    <form class="panel panel-body form-grid">
-      <label class="field" data-company>Bedrijf<select name="company" required></select></label>
-      <label class="field">Soort<select name="kind" required><option value="">Kies ST of DV</option><option>ST</option><option>DV</option></select></label>
-      <fieldset class="preparation-type"><legend>Projecttype</legend>
-        <label><input type="radio" name="projectType" value="aanbesteding" required checked> Aanbesteding</label>
-        <label><input type="radio" name="projectType" value="opdracht"> Opdracht</label>
-      </fieldset>
-      <label class="field">Projectnaam<input name="name" required minlength="2" maxlength="254"></label>
-      <div class="field">
-        <label for="applicant-search">Aanvrager</label>
-        <input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled>
-        <select id="applicant-list" name="customerId" aria-label="Kies een bedrijf uit het klantenbestand" required><option value="">Kies een bedrijf</option></select>
-        <small data-search-status role="status"></small>
+  const choice=(name,title,items)=>`<fieldset class="nt-group"><legend>${title}</legend><input type="hidden" name="${name}"><div class="nt-options">${items.map(([value,label,badge,description])=>`<button type="button" class="nt-choice" data-group="${name}" data-value="${esc(value)}" aria-pressed="false"><span class="nt-badge" data-badge="${esc(value)}">${badge}</span><span><strong>${esc(label)}</strong>${description?`<small>${description}</small>`:''}</span><span class="nt-radio" aria-hidden="true"></span></button>`).join('')}</div></fieldset>`;
+  const logo=id=>{
+    const src=companyLogoSource(state.companies.find(c=>c.id===id));
+    return src?`<img src="${esc(src)}" alt="">`:'';
+  };
+  const kinds={ST:'Staalbekleding',DV:'Doorvoeringen'};
+  const types={aanbesteding:'Aanbesteding',opdracht:'Opdracht'};
+  root.innerHTML=`<div class="nt-page"><header class="offers-header"><div><h1>Nieuw traject</h1><p>Leg het project vast en start daarna de calculatie.</p></div><button type="button" class="button secondary" data-back>← Terug naar overzicht</button></header>
+    <form class="nt-layout">
+      <div class="nt-card nt-fields">
+        <section>${choice('company','Bedrijf',companies.map(c=>[c.id,c.name,logo(c.id)]))}</section>
+        <section class="nt-pair">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
+        <section><h2>Project</h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
+          <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div></section>
+        <section><h2>Datums</h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
       </div>
-      <label class="field">Verwacht offertenummer<output data-number></output></label>
-      <label class="field">Datum binnenkomst<input type="date" name="received" required></label>
-      <label class="field">Indieningsdatum<input type="date" name="deadline" required></label>
-      <p role="status">Klanten laden…</p>
-      <button type="button" class="button secondary" hidden>Opnieuw laden</button>
-      <div class="preparation-actions"><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button>
-      <button class="button secondary" type="submit" value="start" disabled>Calculatie starten</button></div>
-    </form>`;
-  const form=root.querySelector('form'), fields=form.elements;
-  root.querySelector('[data-back]').onclick=back;
-  for(const c of companies)fields.company.add(new Option(c.name,c.id));
-  fields.company.value=companies.find(c=>c.id===(draft.company||ui.companyId))?.id||companies[0].id;
-  form.querySelector('[data-company]').hidden=companies.length===1;
-  const buttons=[...form.querySelectorAll('[type=submit]')];
-  const status=form.querySelector('p[role=status]'), retry=form.querySelector('[type=button]');
-  const search=form.querySelector('#applicant-search'), select=fields.customerId;
-  const searchStatus=form.querySelector('[data-search-status]');
-  let applicants=[];
-  const normalize=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
-  function filterApplicants(selectedId){
-    const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);
-    const matches=applicants.filter(c=>terms.every(term=>c.searchText.includes(term)));
-    select.replaceChildren(new Option(matches.length?'Kies een bedrijf':'Geen bedrijven gevonden',''));
-    for(const c of matches)select.add(new Option(c.label,c.id));
-    select.value=matches.some(c=>c.id===selectedId)?selectedId:'';
-    select.size=terms.length&&matches.length?Math.min(6,matches.length+1):1;
-    searchStatus.textContent=terms.length?(matches.length===0?'Geen bedrijven gevonden.':matches.length===1?'1 bedrijf gevonden.':matches.length+' bedrijven gevonden.'):'';
-  }
-  search.oninput=()=>filterApplicants(select.value);
-  search.onkeydown=event=>{
-    if(event.key==='Enter'||event.key==='ArrowDown'){event.preventDefault();select.focus();}
-  };
-  if(draft.projectType==='opdracht')fields.namedItem('projectType').value='opdracht';
-  for(const name of ['kind','name','received','deadline'])fields.namedItem(name).value=draft[name]||'';
-  if(!draft.received)fields.received.value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      <aside class="nt-card nt-summary" aria-label="Samenvatting"><h2>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small><dl></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
+    </form></div>`;
+  const find=s=>root.querySelector(s), form=find('form'), fields=form.elements;
+  const project=fields.namedItem('name'), search=find('#applicant-search'), results=find('#applicant-list'), buttons=[...form.querySelectorAll('[type=submit]')];
+  const message=find('[data-message]'), selected=find('[data-selected]'), retry=find('[data-retry]');
+  let applicants=[], busy=false;
+  const dateFormat=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  const printDay=v=>v?dateFormat.format(new Date(v+'T12:00:00Z')).replaceAll('.',''):'';
+  const normalize=v=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
+  fields.company.value=[draft.company,ui.companyId].find(id=>companies.some(c=>c.id===id))||companies[0]?.id||'';
+  fields.kind.value=Object.hasOwn(kinds,draft.kind)?draft.kind:'';
+  fields.projectType.value=draft.projectType==='opdracht'?'opdracht':'aanbesteding';
+  project.value=draft.name||'';
+  fields.received.value=draft.received||new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date());
+  fields.deadline.value=draft.deadline||'';
+  fields.customerId.value=draft.customerId||'';
   const values=()=>Object.fromEntries(new FormData(form));
-  const validate=()=>{
-    form.querySelector('[data-number]').textContent=previews[fields.company.value]?.[fields.kind.value]||'Kies een bedrijf en soort';
-    fields.deadline.min=fields.received.value;
-    fields.namedItem('name').setCustomValidity(fields.namedItem('name').value.trim().length<2?'Vul minstens twee tekens in.':'');
+  function refresh(){
+    const v=values(), customer=applicants.find(c=>c.id===v.customerId), company=companies.find(c=>c.id===v.company);
+    for(const b of form.querySelectorAll('[data-group]'))b.setAttribute('aria-pressed',String(v[b.dataset.group]===b.dataset.value));
+    const number=previews[v.company]?.[v.kind];
+    find('[data-number]').textContent=number||'—';
+    find('[data-number]').classList.toggle('nt-empty',!number);
+    find('[data-number-help]').textContent=number?'Wordt definitief bij het opslaan.':'Kies een bedrijf en een soort.';
+    const days=(fields.deadline.valueAsNumber-fields.received.valueAsNumber)/86400000;
+    const help=find('#nt-deadline');
+    help.textContent=!v.deadline?'De uiterste dag waarop de offerte binnen moet zijn.':!v.received?'Vul de datum van binnenkomst in.':days<0?'Let op: deze datum ligt vóór de datum van binnenkomst.':days===0?'Dezelfde dag als binnenkomst.':`${days} ${days===1?'dag':'dagen'} na binnenkomst.`;
+    help.classList.toggle('nt-error',days<0);
+    fields.deadline.min=v.received;
+    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
+    find('dl').innerHTML=rows.map(([label,value,empty],i)=>`<div><dt>${label}</dt><dd class="${value?'':'nt-empty'}">${i===0&&value?logo(v.company):''}${esc(value||empty)}</dd></div>`).join('');
+    const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum'].filter(Boolean);
+    const problem=missing.length?'Nog nodig: '+new Intl.ListFormat('nl').format(missing)+'.':v.name.trim().length<2?'Vul minstens twee tekens in bij projectnaam.':days<0?'Controleer de indieningsdatum.':'';
+    const ready=find('[data-ready]');
+    ready.textContent=problem||'Alles is ingevuld.';
+    ready.classList.toggle('nt-ready',!problem);
+    for(const b of buttons)b.disabled=busy||!!problem;
+  }
+  function changed(){
+    refresh();
+    try { sessionStorage.setItem(key,JSON.stringify(values())); } catch {}
+  }
+  function showMatches(){
+    const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);
+    const matches=terms.length?applicants.filter(c=>terms.every(t=>c.searchText.includes(t))):[];
+    results.innerHTML=matches.map(c=>`<button type="button" data-applicant="${esc(c.id)}"><strong>${esc(c.name)}</strong><span>${esc(c.city)}</span></button>`).join('');
+    find('[data-search-status]').textContent=!terms.length?'Typ een paar letters om in het klantenbestand te zoeken.':!matches.length?'Geen aanvrager gevonden met deze zoekterm.':`${matches.length} ${matches.length===1?'resultaat':'resultaten'}. Klik om te kiezen.`;
+  }
+  function showApplicant(id){
+    const c=applicants.find(item=>item.id===id);
+    fields.customerId.value=c?.id||'';
+    selected.hidden=!c;
+    find('[data-lookup]').hidden=!!c;
+    selected.querySelector('span').innerHTML=c?`<strong>${esc(c.name)}</strong><small>${esc(c.city)}</small>`:'';
+    search.value='';
+    showMatches();
+  }
+  find('[data-back]').onclick=()=>back();
+  form.onclick=e=>{
+    const b=e.target.closest('[data-group]');
+    if(b){fields.namedItem(b.dataset.group).value=b.dataset.value;changed();}
   };
-  validate();
-  form.oninput=()=>{
-    validate();
-    try { sessionStorage.setItem(key,JSON.stringify({...values(),customerId:search.disabled?(draft.customerId||''):select.value})); } catch {}
+  results.onclick=e=>{
+    const b=e.target.closest('[data-applicant]');
+    if(b){showApplicant(b.dataset.applicant);changed();find('[data-change]').focus();}
   };
-  form.onsubmit=async event=>{
-    event.preventDefault();
-    event.stopPropagation();
-    if(!form.reportValidity()||!fields.customerId.value)return;
-    const data=values();
-    data.name=data.name.trim();
-    const open=event.submitter?.value==='start';
-    if(buttons[0].disabled)return;
-    buttons.forEach(b=>b.disabled=true);
+  find('[data-change]').onclick=()=>{showApplicant('');changed();search.focus();};
+  search.oninput=showMatches;
+  search.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();results.querySelector('button')?.focus();}};
+  form.oninput=e=>{if(e.target!==search)changed();};
+  form.onsubmit=async e=>{
+    e.preventDefault();e.stopPropagation();
+    if(busy||buttons[0].disabled||!form.reportValidity())return;
+    const data=values(), open=e.submitter?.value==='start';
+    data.name=data.name.trim();busy=true;refresh();
     try {
       const {id,offerNumber}=await preparationAction('preparationSave',{...data,id:requestId});
-      try { sessionStorage.removeItem(key); } catch {}
       if(!form.isConnected)return;
-      if(open){
-        const prepared=await preparationAction('preparationOpen',{id});
-        if(form.isConnected)start(prepared);
-      }else back('Traject opgeslagen met offertenummer '+offerNumber+'.');
-    }catch(error){status.textContent=error.message;buttons.forEach(b=>b.disabled=false);}
+      const prepared=open?await preparationAction('preparationOpen',{id}):null;
+      try {sessionStorage.removeItem(key);} catch {}
+      if(form.isConnected){if(open)start(prepared);else back('Traject opgeslagen met offertenummer '+offerNumber+'.');}
+    } catch(error){message.textContent=error.message;busy=false;refresh();}
   };
   async function load(){
     retry.hidden=true;
-    try {
-      const customers=await api('/api/steel/action',{method:'POST',body:{action:'calculationApplicants'}});
-      applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=>{
-        const label=c.city?c.name+' · '+c.city:c.name;
-        return {id:c.id,label,searchText:normalize(label)};
-      });
-      filterApplicants(draft.customerId||'');
+    try{
+      const customers=await preparationAction('calculationApplicants');
+      applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=>({...c,searchText:normalize(c.name+' '+(c.city||''))}));
       search.disabled=!customers.length;
-      status.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
-      buttons.forEach(b=>b.disabled=!customers.length);
-    } catch(error){status.textContent=error.message;retry.hidden=false;}
+      message.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
+      showApplicant(fields.customerId.value);refresh();
+    } catch(error){message.textContent=error.message;retry.hidden=false;}
   }
   retry.onclick=load;
-  await load();
+  refresh();showMatches();return load();
 }
 
 let preparedCalculation=null;
