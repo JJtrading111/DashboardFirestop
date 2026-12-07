@@ -300,7 +300,8 @@ async function refreshState(companyId=ui.companyId,{renderPage=true,force=false,
  if(recoveredCompany){ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;ui.adminReturn=null;resetFilters();if(ui.adminCompany===companyId)ui.adminCompany='all';}
  if(closeUnavailableLead())return result;
  if(ui.modal&&['callback','call-outcome','project-photo','select-party-contact','delete-lead'].includes(ui.modal.type)&&ui.modal.id&&!workspaceLeadAvailable(ui.modal.id)){ui.modal=null;render();return result;}
- const editing=navigationEditing()||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
+ // Offer settings owns its draft, focus and dialogs throughout background synchronization.
+ const editing=ui.route==='offer-settings'||navigationEditing()||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
  if(recoveredCompany||renderPage&&!(preserveEditing&&editing))render();else{if(ui.route==='deleted-leads')renderDeletedLeadResults();if(preserveEditing&&ui.modal?.type==='source-scraper')renderOverlay();renderToasts();}
  return result;
 }
