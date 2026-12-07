@@ -41,10 +41,15 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={})
       if(scheduledProjects && actor.role==='admin' && (route==='api/planning'||route.startsWith('api/planning/'))){
         const rows=scheduledProjects();
         sqlite.prepare(`INSERT INTO projecten(id,name,street,number,zip,city,lat,lng,from_day,to_day)
-          SELECT value->>'$.id',value->>'$.name','','','','','','',value->>'$.start_date',value->>'$.end_date'
+          SELECT value->>'$.id',value->>'$.name',coalesce(value->>'$.street',''),coalesce(value->>'$.number',''),coalesce(value->>'$.zip',''),coalesce(value->>'$.city',''),coalesce(value->>'$.lat',''),coalesce(value->>'$.lng',''),value->>'$.start_date',value->>'$.end_date'
           FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name,from_day=excluded.from_day,to_day=excluded.to_day
-          WHERE projecten.name<>excluded.name OR projecten.from_day<>excluded.from_day OR projecten.to_day IS NOT excluded.to_day`).run(JSON.stringify(rows));
+          name=excluded.name,from_day=excluded.from_day,to_day=excluded.to_day,
+          street=CASE WHEN excluded.street<>'' THEN excluded.street ELSE projecten.street END,
+          number=CASE WHEN excluded.street<>'' THEN excluded.number ELSE projecten.number END,
+          zip=CASE WHEN excluded.street<>'' THEN excluded.zip ELSE projecten.zip END,
+          city=CASE WHEN excluded.street<>'' THEN excluded.city ELSE projecten.city END,
+          lat=CASE WHEN excluded.street<>'' THEN excluded.lat ELSE projecten.lat END,
+          lng=CASE WHEN excluded.street<>'' THEN excluded.lng ELSE projecten.lng END`).run(JSON.stringify(rows));
       }
       const headers=new Headers();
       for(const name of ['origin','content-type','content-length']) {

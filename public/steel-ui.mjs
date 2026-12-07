@@ -348,6 +348,7 @@ class SteelWorkspace extends HTMLElement{
       if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
+      if(e.target.closest('.project-plan-dialog')&&['street','number','zip','city'].includes(e.target.name)){e.target.form.elements.lat.value='';e.target.form.elements.lng.value='';}
       if(e.target.name==='projectQuery'){this.projectFilters.query=e.target.value;this.filterProjects();return;}
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
@@ -695,18 +696,19 @@ class SteelWorkspace extends HTMLElement{
     return '<tr><td><strong class="offers-truncate" title="'+escape(j.name)+'">'+escape(j.name)+'</strong></td><td><span class="company-dot" style="background:'+(colors[co.name.toLowerCase()]||'#56606E')+'"></span>'+escape(co.name)+
       '</td><td><span class="offers-truncate" title="'+escape(j.winner||j.customer||'')+'">'+escape(j.winner||j.customer||'—')+'</span></td><td>'+this.projectHours(j.used,j.minutes)+'</td><td>'+ (j.acceptedCents!=null?money(j.acceptedCents):'—')+
       '</td><td><span class="project-state '+(j.planned?'planned':'pending')+'">'+(j.planned?'Ingepland':'Aan te maken')+'</span></td><td>'+
-      (co.allowed.includes('plannen')?'<button type="button" class="project-plan-button" data-project-plan="'+escape(j.id)+'"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg> Inplannen</button>':'')+'</td></tr>';
+      (co.allowed.includes('plannen')?'<button type="button" class="project-plan-button" data-project-plan="'+escape(j.id)+'"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg> Werkadres</button>':'')+'</td></tr>';
   }
   openProjectPlan(id){
     const j=this.projectRows.find(j=>String(j.id)===id),co=j&&this.projectCompanies.get(j.company);
     if(!co?.allowed.includes('plannen'))return;
-    const workers=this.data.workers.filter(w=>w.company===co.id),dialog=this.shadowRoot.querySelector('.project-plan-dialog');
-    dialog.innerHTML='<header><h2 id="project-plan-title">Medewerker inplannen</h2><button type="button" class="offers-dismiss" data-project-cancel aria-label="Sluiten">×</button></header>'+
+    const dialog=this.shadowRoot.querySelector('.project-plan-dialog');
+    dialog.innerHTML='<header><h2 id="project-plan-title">Project voorbereiden</h2><button type="button" class="offers-dismiss" data-project-cancel aria-label="Sluiten">×</button></header>'+
       '<p>'+escape(j.name)+' · '+escape(co.name)+' · '+escape(j.winner||j.customer||'—')+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+
-      '<div class="project-form-row"><label>Medewerker<select name="worker" aria-label="Medewerker" required>'+option('','Kies een medewerker')+workers.map(w=>option(w.id,w.name)).join('')+'</select></label>'+field('Werkdag','day','','date')+'</div>'+
-      '<fieldset><legend>Werkadres</legend><div class="project-form-row street">'+field('Straat','street')+field('Huisnummer','number')+'</div><div class="project-form-row postcode">'+field('Postcode','zip')+field('Plaats','city')+'</div>'+
-      '<div class="project-form-row">'+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div></fieldset>'+
-      '<p data-offers-message role="alert"></p><div class="project-form-actions"><button type="button" data-project-cancel>Annuleren</button><button class="offers-primary" name="action" value="plan">Inplannen</button></div></form>';
+      '<div class="project-form-row">'+field('Startdatum','startDate',j.projectStart||'','date')+field('Verwachte einddatum','endDate',j.projectEnd||'','date')+'</div>'+
+      '<fieldset><legend>Werkadres</legend><div class="project-form-row street">'+field('Straat','street',j.street||'')+field('Huisnummer','number',j.number||'')+'</div><div class="project-form-row postcode">'+field('Postcode','zip',j.zip||'')+field('Plaats','city',j.city||'')+'</div>'+
+      '<p>De locatie wordt op basis van het adres opgezocht. Medewerkers plan je daarna in via Uren → Planning.</p>'+
+      '<details><summary>Coördinaten handmatig invullen</summary><div class="project-form-row">'+field('Breedtegraad','lat',j.lat??'','number','step="any" min="-90" max="90"')+field('Lengtegraad','lng',j.lng??'','number','step="any" min="-180" max="180"')+'</div></details></fieldset>'+
+      '<p data-offers-message role="alert"></p><div class="project-form-actions"><button type="button" data-project-cancel>Annuleren</button><button class="offers-primary" name="action" value="prepareProject">Opslaan voor Uren</button></div></form>';
     dialog.showModal();
   }
   /**
@@ -785,7 +787,7 @@ class SteelWorkspace extends HTMLElement{
     }
     if(this.offerEditor&&['sender.save','sender.delete'].includes(action)){this.offerEditor.stageSender(p);return;}
     if(action==='send'||action==='remind')p.to=String(p.to||'').split(/[,;\s]+/).filter(Boolean);
-    for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=Number(p[k]);
+    for(const k of ['version','calc','lat','lng'])if(k in p)p[k]=p[k]===''?null:Number(p[k]);
     if(action==='retry'&&p.status==='onzeker'){if(!confirm('Gecontroleerd in Verzonden items dat deze mail niet is verstuurd?'))return;p.checked=true;}
     if(['award','lost','send','remind'].includes(action)&&!confirm({award:'Akkoord definitief vastleggen?',lost:'Deze inschrijver afsluiten?',send:'Deze offerte afzonderlijk naar de gekozen inschrijvers versturen?',remind:'Deze inschrijver een herinnering sturen?'}[action]))return;
     if(action==='createCalc')p.embedded=true;
@@ -805,7 +807,7 @@ class SteelWorkspace extends HTMLElement{
         Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
       }
       if(action.startsWith('sender.')){this.editSender='';this.senderRoute='';}
-      if(action==='plan')form.closest('dialog')?.close();
+      if(action==='plan'||action==='prepareProject')form.closest('dialog')?.close();
       this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':action==='sender.test'?'Testmail verstuurd naar '+result.to+'.':'Opgeslagen.');
     }catch(e){this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
   }

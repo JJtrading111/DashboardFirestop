@@ -119,6 +119,17 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   }
   await u.act('c-noord','scheduleProject',{...range,endDate:'2027-01-12'});
   assert.deepEqual((await board('/uren')).missingLocations.filter(p=>p.id===job.id).map(p=>p.to_day),['2027-01-12']);
+  await u.act('c-noord','prepareProject',{...range,street:'Werkstraat',number:'14',zip:'1234AB',city:'Dokkum',lat:53,lng:6});
+  const prepared=(await u.state()).jobs.find(j=>j.id===job.id);
+  assert.equal(prepared.street,'Werkstraat');
+  for(const prefix of ['/uren','/uren/bedrijf/c-noord']){
+    const planning=await board(prefix);
+    const location=planning.projects.find(p=>p.id===job.id);
+    assert.ok(location);
+    assert.deepEqual([location.street,location.number,location.zip,location.city,location.lat,location.lng],['Werkstraat','14','1234AB','Dokkum',53,6]);
+    assert.equal(planning.shifts.length,0);
+    assert.ok(!planning.missingLocations.some(p=>p.id===job.id));
+  }
   const upsells=(await read()).jobs.filter(j=>j.upsellProject===job.id);
   assert.equal(upsells.length,1);
   const [dv]=upsells;

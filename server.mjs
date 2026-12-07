@@ -695,7 +695,7 @@ export function createApp(options={}){
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  function scheduledProjects(company=null){
-  return db.prepare(`SELECT j.id,j.name,d.start_date,d.end_date FROM steel_project_dates d
+  return db.prepare(`SELECT j.id,j.name,d.start_date,d.end_date,site.street,site.number,site.zip,site.city,site.lat,site.lng FROM steel_project_dates d LEFT JOIN steel_project_sites site ON site.job=d.job
     JOIN steel_jobs j ON j.id=d.job WHERE j.planned IS NOT NULL AND (? IS NULL OR j.company=?)`).all(company,company);
  }
  function drawingAccess(company=null){return {source:job=>steel.sentOffers.drawingSource(job,company),read:source=>steel.sentOffers.workDrawing(source)};}
