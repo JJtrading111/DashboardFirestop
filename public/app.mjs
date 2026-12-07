@@ -634,11 +634,6 @@ async function connectSourceScraper(form,data){
  const id=data.id,modal=ui.modal,payload={username:String(data.username||'').trim(),password:String(data.password||'')};if(modal?.type==='source-scraper')modal.scraperError='';delete data.password;const password=form.querySelector('[name="password"]');if(password)password.value='';
  try{if(!payload.username||!payload.password)throw Error('Vul je gebruikersnaam en het wachtwoord van Bouwberichten in.');await scraperAction('source.scraper.configure',id,payload);toast('Bronlogin beveiligd opgeslagen. De proef met 5 projecten is ingepland.');}catch(error){if(state&&ui.modal===modal){modal.scraperError=error.message||'Verbinden is niet gelukt. Probeer het opnieuw.';renderOverlay();}throw error;}finally{payload.password='';}
 }
-let scraperRefreshPending=false;
-async function refreshScraperModal(){
- if(scraperRefreshPending||!session?.authenticated||pendingMutations||document.hidden||ui.modal?.type!=='source-scraper')return;const modal=ui.modal;scraperRefreshPending=true;
- try{await refreshState(ui.companyId,{renderPage:false});if(ui.modal===modal)renderOverlay();}catch(error){if(state)toast(error.message,'amber');}finally{scraperRefreshPending=false;}
-}
 
 const logbookStatuses={failed:['Mislukt','red'],running:['Bezig met ophalen','blue'],queued:['Ingepland','amber'],finished:['Geslaagd','green'],cancelled:['Geannuleerd','gray']};
 function logbookDiagnosticHTML(error){
@@ -1906,6 +1901,4 @@ function csv(name,rows){const cell=v=>{let value=String(v??'');if(/^[=+\-@\t\r]/
 function exportLeads(){csv(`bouwberichten-${ui.route==='calls'?'bellijst':'leads'}.csv`,[['Project','Organisatie','Plaats','Start bouw','Oplevering','Bron','Contact','Telefoon','E-mail','Status','Prioriteit','Verkoper','Toezegging','Klaar voor calculatie','Nu belbaar'],...filteredLeads().map(l=>{const w=work(l);return[l.title,l.organization,l.city,l.projectDetails?.scheduleStart||'',l.projectDetails?.scheduleEnd||'',leadSourceIds(l).map(sourceName).join(' · '),l.contact,l.phone,l.email,statusName(w.status),priorityNames[w.priority],userName(w.ownerId),w.commitment?'Ja':'Nee',w.calculation?'Ja':'Nee',eligible(l).allowed?'Ja':'Nee'];})]);}
 function exportReport(){const cid=isChief()?(ui.reportCompany==='current'?company().id:ui.reportCompany):company().id;const rows=reportRows(state,{companyId:cid,sellerId:ui.reportSeller,source:ui.reportSource,from:ui.reportFrom,to:ui.reportTo});csv('bouwberichten-conversierapport.csv',[['Bedrijf','Verkoper','Bron','Toegewezen leads','Gebeld','Toezeggingen','Calculaties','Conversie (%)'],...rows.map(r=>[r.companyName,r.sellerName,reportSourceLabel(r),r.total,r.contacted,r.commitments,r.calculations,Math.round(r.conversion)])]);}
 initialize();
-setInterval(refreshScraperModal,10000);
 setInterval(tickControlekamer,1000);
-setInterval(async()=>{if(loggingOut||adminNavigationBusy||!session?.authenticated||pendingMutations||document.hidden||isControlekamer())return;try{const editing=!!(ui.route==='bug-reports'||document.getElementById?.('bug-report-dialog')||navigationEditing()||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea'));await refreshState(ui.companyId,{renderPage:!editing,preserveEditing:true});if(ui.route==='logbook'&&canOpenRoute('logbook')&&!sourceLogbook.loading&&!sourceLogbook.busyJobId)await refreshSourceLogbook({quiet:true});}catch(error){if(state)toast(error.message,'amber');}},30000);
