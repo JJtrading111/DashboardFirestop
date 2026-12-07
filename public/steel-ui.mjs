@@ -1,6 +1,6 @@
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
-import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults,offerLink} from './offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
 
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
@@ -454,14 +454,12 @@ class SteelWorkspace extends HTMLElement{
     if(this.offerView.companyId&&!permitted.has(this.offerView.companyId))this.offerView.companyId='';
     this.offerJobs=this.data.jobs.filter(job=>permitted.has(job.company));
     const archive=this.offerView.archive;
-    const done=this.offerJobs.filter(job=>(job.won||job.closed)&&!job.lossReason&&(!this.offerView.companyId||job.company===this.offerView.companyId));
     this.offerRows=this.offerJobs.filter(job=>archive?!!job.lossReason:!job.won&&!job.closed).map(offerRow);
     this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
     const pending=(this.offerView.companyId?[]:this.data.pendingOffers||[]).map(x=>'<article><h3>'+escape(x.name)+'</h3><p>'+escape(x.companyName||'Onbekend calculatorbedrijf')+' · Offerte verzonden</p><p>Koppel dit Calculator-bedrijf onder <a href="#settings">Beheer → Instellingen → Staaltraject</a> om de opvolging toe te wijzen.</p></article>').join('');
     root.querySelector('#body').innerHTML=offersShell(this.offerView,!archive&&this.offerCompanies.length>0,this.offerRows,companies)
       +(this.data.offerSyncDelayed?'<p class="offers-status" role="status">Ophalen uit de Calculator is vertraagd. De opgeslagen offertes staan in het overzicht.</p>':'')
       +(pending&&!archive?'<details class="offers-extra"><summary>Nog te koppelen offertes</summary>'+pending+'</details>':'')
-      +(done.length&&!archive?'<details class="offers-extra"><summary>Afgeronde offertes ('+done.length+')</summary><ul>'+done.map(job=>'<li>'+offerLink(offerRow(job))+' · '+escape(job.name)+'</li>').join('')+'</ul></details>':'')
       +'<dialog class="offers-dialog" aria-labelledby="offer-dialog-title"></dialog>';
     this.drawOfferResults();
     root.querySelector('.offers-scroll').scrollLeft=scroll;
