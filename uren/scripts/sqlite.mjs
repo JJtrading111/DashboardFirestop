@@ -28,10 +28,11 @@ export function sqliteDB(path=':memory:'){
         };
       }};
     },
-    batch(statements){
+    batch(statements,guard){
       sqlite.exec('BEGIN IMMEDIATE');
       try{
-        const results=statements.map(stmt=>stmt.run());
+        const write=()=>statements.map(stmt=>stmt.run());
+        const results=guard?guard(write):write();
         sqlite.exec('COMMIT');
         return results;
       }catch(error){sqlite.exec('ROLLBACK');throw error;}

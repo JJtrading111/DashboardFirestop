@@ -6,8 +6,8 @@ function planningWeek(date){
   return monday(date);
 }
 
-const effectiveShifts = "SELECT d.id,d.user_id,d.project_id,d.day,d.starts,d.ends,d.removed,'draft' AS status FROM planning_concepten d UNION ALL SELECT p.id,p.user_id,p.project_id,p.day,p.starts,p.ends,0 AS removed,'published' AS status FROM planning_diensten p WHERE NOT EXISTS (SELECT 1 FROM planning_concepten d WHERE d.id=p.id)";
-const publishedShifts = "SELECT id,user_id,project_id,day,starts,ends,0 AS removed,'published' AS status FROM planning_diensten";
+export const effectiveShifts = "SELECT d.id,d.user_id,d.project_id,d.day,d.starts,d.ends,d.removed,'draft' AS status FROM planning_concepten d UNION ALL SELECT p.id,p.user_id,p.project_id,p.day,p.starts,p.ends,0 AS removed,'published' AS status FROM planning_diensten p WHERE NOT EXISTS (SELECT 1 FROM planning_concepten d WHERE d.id=p.id)";
+export const publishedShifts = "SELECT id,user_id,project_id,day,starts,ends,0 AS removed,'published' AS status FROM planning_diensten";
 const shiftOrder=' ORDER BY s.day,coalesce(s.starts,\'\'),u.name,p.name,s.id';
 export const defaultMovePushDays=7;
 const shiftColumns='s.*,u.name AS worker_name,p.name AS project_name,p.street,p.number,p.zip,p.city';

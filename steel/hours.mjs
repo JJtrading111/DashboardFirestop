@@ -2,17 +2,19 @@ import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {urenHandler} from '../uren/dashboard.mjs';
+import {guardPlanningWrite} from '../uren/db/planning-budget.mjs';
 import {syncAccounts} from '../uren/accounts.mjs';
 
-export function steelHourStores(dataDir,scheduledProjects,drawingAccess){
+export function steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany){
   const stores=new Map();
   function get(cid){
     if(stores.has(cid))return stores.get(cid);
     const dir=dataDir===':memory:'?dataDir:path.join(dataDir,'staal-uren',createHash('sha256').update(cid).digest('hex'));
     if(dir!==':memory:')mkdirSync(dir,{recursive:true});
-    const service=urenHandler(dir,{steel:true,drawings:drawingAccess?.(cid),scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
+    const planningBudget=budgetForCompany?.(cid);
+    const service=urenHandler(dir,{steel:true,planningBudget,drawings:drawingAccess?.(cid),scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
     const users=rows=>rows.map(u=>({...u,urenAgency:null})).filter(u=>u.urenRole!=='agency');
-    const api={serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
+    const api={plannedMinutes:service.plannedMinutes,serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
       hasWork:uid=>!!sql.prepare('SELECT 1 FROM planning_diensten WHERE user_id=? LIMIT 1').get(uid),
       used:jid=>sql.prepare(`SELECT coalesce(sum(coalesce((SELECT c.minutes FROM correcties c WHERE c.registration_id=r.id AND c.status='approved' ORDER BY c.decided DESC,c.id DESC LIMIT 1),r.work_minutes)),0) AS n
         FROM registraties r WHERE r.project_id=? AND r.stop_server IS NOT NULL AND r.demo=0`).get(jid).n,
@@ -27,9 +29,10 @@ export function steelHourStores(dataDir,scheduledProjects,drawingAccess){
           const shift='staal-'+createHash('sha256').update(JSON.stringify([job.id,member.id,date])).digest('hex').slice(0,32);
           const conflict=sql.prepare('SELECT id FROM planning_diensten WHERE user_id=? AND day=? AND id<>?').get(member.id,date,shift);
           if(conflict)fail(409,'De medewerker is op deze dag al ingepland.');
-          sql.prepare('INSERT OR IGNORE INTO planning_diensten(id,user_id,project_id,day,published_at) VALUES(?,?,?,?,?)').run(shift,member.id,job.id,date,Date.now());
+          const write=()=>sql.prepare('INSERT OR IGNORE INTO planning_diensten(id,user_id,project_id,day,published_at) VALUES(?,?,?,?,?)').run(shift,member.id,job.id,date,Date.now());
+          if(planningBudget)guardPlanningWrite(sql,planningBudget,write);else write();
           sql.exec('COMMIT');
-        }catch(e){sql.exec('ROLLBACK');throw e;}
+        }catch(e){sql.exec('ROLLBACK');if(e.status===409)fail(409,e.message);throw e;}
       },close:service.close};
     stores.set(cid,api);return api;
   }

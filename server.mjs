@@ -2,6 +2,7 @@ import http from 'node:http';
 import {createBugReports} from './bug-reports.mjs';
 import {steelWorkflow} from './steel/workflow.mjs';
 import {createSenderStore} from './steel/senders.mjs';
+import {urenHandler} from './uren/dashboard.mjs';
 import {steelHourStores} from './steel/hours.mjs';
 import {createCustomerStore} from './customer-store.mjs';
 import {createDvProducts} from './dv-products.mjs';
@@ -700,7 +701,20 @@ export function createApp(options={}){
  function drawingAccess(company=null){return {source:job=>steel.sentOffers.drawingSource(job,company),read:source=>steel.sentOffers.workDrawing(source)};}
  const bugs=createBugReports({db,fail});
  const bugTimer=setInterval(()=>bugs.analyze().catch(()=>console.error('AI-buganalyse mislukt.')),60000);bugTimer.unref();
- const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess);
+ function historicalHours(){
+  return serveUren??=urenHandler(dataDir,{scheduledProjects,drawings:drawingAccess(),planningBudget:budgetForCompany(null)});
+ }
+ function budgetForCompany(company){
+  return project=>{
+   const job=db.prepare(`SELECT j.name,j.company,v.minutes FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
+     WHERE j.id=? AND (? IS NULL OR j.company=?)`).get(project,company,company);
+   if(!job)return null;
+   const cfg=steel.settings(job.company);
+   return {name:job.name,budget:job.minutes,hoursPerDay:cfg.hoursPerDay,percent:cfg.planningPercent,
+    otherMinutes:(kind,dayMinutes)=>(company?historicalHours():steelHours.get(job.company)).plannedMinutes(project,kind,dayMinutes)};
+  };
+ }
+ const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
@@ -735,8 +749,8 @@ export function createApp(options={}){
    if(!hasRouteAccess(session.user,'uren')||!isAccessOwner(session.user)&&!session.user.urenRole)fail(403,'Je hebt geen toegang tot Uren.');
    if(req.method!=='GET'&&req.method!=='HEAD')checkOrigin(req);
    if(url.pathname==='/uren'){res.writeHead(308,{Location:'/uren/'+url.search});res.end();return;}
-   const {urenHandler}=await import('./uren/dashboard.mjs');
-   serveUren??=urenHandler(dataDir,{scheduledProjects,drawings:drawingAccess()});
+
+   historicalHours();
    const origin=canonicalOrigin?.host===req.headers.host?canonicalOrigin.origin:`${secureCookies?'https':'http'}://${req.headers.host}`;
    if(url.pathname==='/uren/'&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8');res.end(readFileSync(path.join(ROOT,'public/index.html')));return;

@@ -134,6 +134,27 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
     assert.equal(planning.shifts.length,0);
     assert.ok(!planning.missingLocations.some(p=>p.id===job.id));
   }
+  const workers=[];
+  for(const name of ['PlannerEen','PlannerTwee']){
+    const invite=await u.cmd('c-noord','invitation.create',{name,email:name+'@example.test',companyId:'c-noord',role:'verkoper'});
+    const person=await browser(app).request('/api/auth/activate',{token:invite.token,name,password});
+    await u.request('/uren/api/directory',{id:person.user.id,role:'worker'});
+    workers.push(person.user.id);
+  }
+  const company='/uren/bedrijf/c-noord/api/planning',group='/uren/api/planning';
+  const first={project:job.id,week:'2027-01-04',days:['2027-01-04'],workers:[workers[0]]};
+  assert.equal(cfg.planningPercent,150);
+  await u.request(company+'/save',first);
+  await u.request(company+'/publish',{week:first.week});
+  const next={...first,week:'2027-01-11',days:['2027-01-11'],workers:[workers[1]],starts:'08:00',ends:'12:00'};
+  await u.request(group+'/save',next);
+  assert.match((await u.request(company+'/save',{...first,days:['2027-01-05'],starts:'08:00',ends:'08:01'},409)).message,/maximaal 12 uur/);
+  assert.match((await u.request(company+'/copy',{week:first.week,target:next.week},409)).message,/maximaal 12 uur/);
+  const [shift]=(await u.request(group+'?week='+next.week)).shifts;
+  await u.request(group+'/save',{...next,id:shift.id,ends:'12:01'},409);
+  await u.act('c-noord','settings',{...cfg,nativeId:17,planningPercent:200});
+  await u.request(group+'/save',{...next,id:shift.id,ends:''});
+  await u.request(group+'/publish',{week:next.week});
   const upsells=(await read()).jobs.filter(j=>j.upsellProject===job.id);
   assert.equal(upsells.length,1);
   const [dv]=upsells;

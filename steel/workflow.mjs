@@ -12,7 +12,7 @@ import {isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
 export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
 export const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
 const standard={verkoper:['aanvragen','gunnen'],calculator:['calculeren','verzenden'],projectleider:['plannen','melding'],bedrijfsbeheerder:tasks};
-const defaultSettings={lossReasons:["Prijs te hoog","Gegund aan een andere partij","Project gaat niet door","Planning niet haalbaar"],nativeId:null,sender:'',threshold:80,hoursPerDay:8,reminderWeeks:10,autoReminder:false,subject:'Offerte staalbekleding – {project}',message:'Geachte relatie,\n\nBijgaand ontvangt u onze offerte voor {project}.\n\nMet vriendelijke groet,\n{bedrijf}',reminder:'Geachte relatie,\n\nHeeft u nog vragen over onze offerte voor {project}? Wij horen graag van u.\n\nMet vriendelijke groet,\n{bedrijf}',roles:standard};
+const defaultSettings={lossReasons:["Prijs te hoog","Gegund aan een andere partij","Project gaat niet door","Planning niet haalbaar"],nativeId:null,sender:'',threshold:80,hoursPerDay:8,planningPercent:150,reminderWeeks:10,autoReminder:false,subject:'Offerte staalbekleding – {project}',message:'Geachte relatie,\n\nBijgaand ontvangt u onze offerte voor {project}.\n\nMet vriendelijke groet,\n{bedrijf}',reminder:'Geachte relatie,\n\nHeeft u nog vragen over onze offerte voor {project}? Wij horen graag van u.\n\nMet vriendelijke groet,\n{bedrijf}',roles:standard};
 const calculator='https://firestop-calculatie-production.up.railway.app';
 const email=v=>typeof v==='string'&&v.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v);
 const chief=u=>u?.role==='hoofdbeheerder';
@@ -670,14 +670,15 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(p.action==='settings'){
       if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');
       const previous=settings(cid);
-      p={subject:previous.subject,message:previous.message,reminder:previous.reminder,reminderWeeks:previous.reminderWeeks,autoReminder:previous.autoReminder,...p};
+      p={planningPercent:previous.planningPercent,subject:previous.subject,message:previous.message,reminder:previous.reminder,reminderWeeks:previous.reminderWeeks,autoReminder:previous.autoReminder,...p};
+      if(!Number.isSafeInteger(p.planningPercent)||p.planningPercent<1)fail(400,'Vul een positief geheel planningspercentage in.');
       if(p.sender&&!email(p.sender)||!number(p.threshold,1,100)||!number(p.hoursPerDay,0.1,100)||!Number.isInteger(p.reminderWeeks)||!number(p.reminderWeeks,1,104)||p.nativeId!=null&&(!Number.isSafeInteger(p.nativeId)||p.nativeId<1))fail(400,'Controleer afzender, Calculator-bedrijf en grenzen.');
       const roles={};for(const r of steelRoles){const perms=p.roles?.[r];if(!Array.isArray(perms)||perms.some(t=>!tasks.includes(t)))fail(400,'Ongeldige rolrechten.');roles[r]=[...new Set(perms)];}
       if(p.nativeId&&one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',p.nativeId,cid))fail(409,'Dit Calculator-bedrijf is al gekoppeld.');
       const rawReasons=Array.isArray(p.lossReasons)?p.lossReasons.map(reason=>text(reason,120)).join('\n'):p.lossReasons;
       if(rawReasons!==undefined&&(typeof rawReasons!=='string'||rawReasons.length>4000))fail(400,'Controleer de lijst met redenen.');
       const lossReasons=rawReasons===undefined?settings(cid).lossReasons:[...new Set(rawReasons.split('\n').map(x=>x.trim()).filter(x=>x&&x!=='Andere reden').map(x=>text(x,120)))];
-      const cfg={lossReasons,sender:String(p.sender||'').trim().toLowerCase(),nativeId:p.nativeId,threshold:p.threshold,hoursPerDay:p.hoursPerDay,reminderWeeks:p.reminderWeeks,autoReminder:p.autoReminder===true,subject:text(p.subject,180),message:text(p.message,4000),reminder:text(p.reminder,4000),roles};
+      const cfg={lossReasons,sender:String(p.sender||'').trim().toLowerCase(),nativeId:p.nativeId,threshold:p.threshold,hoursPerDay:p.hoursPerDay,planningPercent:p.planningPercent,reminderWeeks:p.reminderWeeks,autoReminder:p.autoReminder===true,subject:text(p.subject,180),message:text(p.message,4000),reminder:text(p.reminder,4000),roles};
       const selectedOrRemoved=cfg.nativeId||settings(cid).nativeId;
       run('INSERT INTO steel_settings VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,cfg.nativeId,JSON.stringify(cfg));
       if(selectedOrRemoved)run('UPDATE steel_profile_recovery SET company=NULL WHERE company=?',cid);

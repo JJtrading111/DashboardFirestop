@@ -2,6 +2,7 @@ import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {syncAccounts,hoursSession} from './accounts.mjs';
+import {guardPlanningWrite,plannedMinutes} from './db/planning-budget.mjs';
 import {handleApi} from './db/api.mjs';
 import {sqliteDB} from './scripts/sqlite.mjs';
 import {memoryBucket} from './scripts/documents-bucket.mjs';
@@ -28,7 +29,7 @@ function documentBucket(directory) {
   };
 }
 
-export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={}) {
+export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings,planningBudget}={}) {
   const {db,sqlite}=sqliteDB(dataDir===':memory:' ? dataDir : path.join(dataDir,'uren-dashboard.sqlite'));
   const bucket=dataDir===':memory:' ? memoryBucket() : documentBucket(path.join(dataDir,'uren-documenten'));
   async function serve(req,res,url,origin,session,users) {
@@ -58,7 +59,9 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={})
       const request=new Request(new URL('/'+route+url.search,origin),{
         method:req.method,headers,...(req.method==='POST'?{body:req,duplex:'half'}:{})
       });
-      const response=await handleApi(request,{DB:db,BUCKET:bucket,DRAWINGS:drawings,DASHBOARD_USER:actor,APP_URL:origin+'/uren'});
+      const changePlanning=planningBudget&&req.method==='POST'&&['api/planning/save','api/planning/copy','api/planning/cancel','api/planning/publish'].includes(route);
+      const guardedDb=changePlanning?{...db,batch:statements=>db.batch(statements,write=>guardPlanningWrite(sqlite,planningBudget,write))}:db;
+      const response=await handleApi(request,{DB:guardedDb,BUCKET:bucket,DRAWINGS:drawings,DASHBOARD_USER:actor,APP_URL:origin+'/uren'});
       for(const [name,value] of response.headers) res.setHeader(name,name==='set-cookie'?value.replace('Path=/;', 'Path=/uren/;'):value);
       res.writeHead(response.status);
       res.end(Buffer.from(await response.arrayBuffer()));
@@ -72,5 +75,5 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={})
     res.setHeader('Content-Type',types[file.split('.').pop()]);
     res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
   };
-  return {serve,steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
+  return {serve,plannedMinutes:(project,kind,dayMinutes)=>plannedMinutes(sqlite,project,kind,dayMinutes),steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
 }
