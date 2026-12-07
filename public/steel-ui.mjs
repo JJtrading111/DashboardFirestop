@@ -704,7 +704,7 @@ class SteelWorkspace extends HTMLElement{
     const dialog=this.shadowRoot.querySelector('.project-plan-dialog');
     dialog.innerHTML='<header><h2 id="project-plan-title">Project voorbereiden</h2><button type="button" class="offers-dismiss" data-project-cancel aria-label="Sluiten">×</button></header>'+
       '<p>'+escape(j.name)+' · '+escape(co.name)+' · '+escape(j.winner||j.customer||'—')+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+
-      '<div class="project-form-row">'+field('Startdatum','startDate',j.projectStart||'','date')+field('Verwachte einddatum','endDate',j.projectEnd||'','date')+'</div>'+
+
       '<fieldset><legend>Werkadres</legend><div class="project-form-row street">'+field('Straat','street',j.street||'')+field('Huisnummer','number',j.number||'')+'</div><div class="project-form-row postcode">'+field('Postcode','zip',j.zip||'')+field('Plaats','city',j.city||'')+'</div>'+
       '<p>De locatie wordt op basis van het adres opgezocht. Medewerkers plan je daarna in via Uren → Planning.</p>'+
       '<details><summary>Coördinaten handmatig invullen</summary><div class="project-form-row">'+field('Breedtegraad','lat',j.lat??'','number','step="any" min="-90" max="90"')+field('Lengtegraad','lng',j.lng??'','number','step="any" min="-180" max="180"')+'</div></details></fieldset>'+

@@ -853,11 +853,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(p.action==='scheduleProject'||p.action==='prepareProject'){
       need(u,cid,'plannen');
       if(!j.won)fail(409,'Leg eerst een akkoord vast.');
+      if(p.action==='scheduleProject'){
       for(const date of [p.startDate,p.endDate]){
         if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
           new Date(date).toISOString().slice(0,10)!==date)fail(400,'Vul twee geldige datums in.');
       }
       if(p.endDate<p.startDate)fail(400,'De verwachte einddatum moet op of na de startdatum liggen.');
+      }
       let site=null;
       if(p.action==='prepareProject'){
         const [street,number,zip,city]=['street','number','zip','city'].map(key=>text(p[key],180));
@@ -877,11 +879,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           run('INSERT INTO steel_project_sites VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET street=excluded.street,number=excluded.number,zip=excluded.zip,city=excluded.city,lat=excluded.lat,lng=excluded.lng',j.id,...site);
           event(j.id,u,'Werkadres vastgelegd voor Uren');
         }
+        if(p.action==='scheduleProject'){
         const changed=run(`INSERT INTO steel_project_dates(job,start_date,end_date) VALUES(?,?,?)
           ON CONFLICT(job) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date
           WHERE start_date<>excluded.start_date OR end_date<>excluded.end_date`,j.id,p.startDate,p.endDate);
         run('UPDATE steel_jobs SET planned=coalesce(planned,?) WHERE id=?',ts(),j.id);
         if(changed.changes)event(j.id,u,'Project ingepland van '+p.startDate+' t/m '+p.endDate);
+        }
       });
       return {ok:true};
     }

@@ -101,6 +101,10 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const result=(await read()).jobs.filter(j=>j.sentCalc===7);
   assert.equal(result.length,1);assert.equal(result[0].acceptedCents,120010);
   assert.ok(result[0].won);assert.equal(result[0].sentAmountCents,123450);
+  await u.act('c-noord','prepareProject',{job:job.id,street:'Werkstraat',number:'14',zip:'1234AB',city:'Dokkum',lat:53,lng:6});
+  const withoutDates=await u.request('/uren/api/planning?week=2027-01-04');
+  assert.ok(withoutDates.projects.some(p=>p.id===job.id&&p.to_day===null));
+  assert.equal(withoutDates.shifts.length,0);
   const range={job:job.id,startDate:'2027-01-01',endDate:'2027-01-15'};
   await u.act('c-noord','scheduleProject',{...range,endDate:'2026-12-31'},400);
   await u.act('c-noord','scheduleProject',{...range,startDate:'2027-02-30'},400);
@@ -112,14 +116,14 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const board=prefix=>u.request(prefix+'/api/planning?week=2027-01-04');
   for(const prefix of ['/uren','/uren/bedrijf/c-noord']){
     const planning=await board(prefix);
-    const matching=planning.missingLocations.filter(p=>p.id===job.id);
+    const matching=planning.projects.filter(p=>p.id===job.id);
     assert.equal(matching.length,1);
     assert.deepEqual([matching[0].name,matching[0].from_day,matching[0].to_day],[job.name,range.startDate,range.endDate]);
     assert.equal(planning.shifts.length,0);
   }
   await u.act('c-noord','scheduleProject',{...range,endDate:'2027-01-12'});
-  assert.deepEqual((await board('/uren')).missingLocations.filter(p=>p.id===job.id).map(p=>p.to_day),['2027-01-12']);
-  await u.act('c-noord','prepareProject',{...range,street:'Werkstraat',number:'14',zip:'1234AB',city:'Dokkum',lat:53,lng:6});
+  assert.deepEqual((await board('/uren')).projects.filter(p=>p.id===job.id).map(p=>p.to_day),['2027-01-12']);
+  await u.act('c-noord','prepareProject',{job:job.id,street:'Werkstraat',number:'14',zip:'1234AB',city:'Dokkum',lat:53,lng:6});
   const prepared=(await u.state()).jobs.find(j=>j.id===job.id);
   assert.equal(prepared.street,'Werkstraat');
   for(const prefix of ['/uren','/uren/bedrijf/c-noord']){

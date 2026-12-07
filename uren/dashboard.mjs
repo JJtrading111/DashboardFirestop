@@ -43,7 +43,7 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings}={})
         sqlite.prepare(`INSERT INTO projecten(id,name,street,number,zip,city,lat,lng,from_day,to_day)
           SELECT value->>'$.id',value->>'$.name',coalesce(value->>'$.street',''),coalesce(value->>'$.number',''),coalesce(value->>'$.zip',''),coalesce(value->>'$.city',''),coalesce(value->>'$.lat',''),coalesce(value->>'$.lng',''),value->>'$.start_date',value->>'$.end_date'
           FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name,from_day=excluded.from_day,to_day=excluded.to_day,
+          name=excluded.name,from_day=CASE WHEN excluded.to_day IS NULL THEN projecten.from_day ELSE excluded.from_day END,to_day=coalesce(excluded.to_day,projecten.to_day),
           street=CASE WHEN excluded.street<>'' THEN excluded.street ELSE projecten.street END,
           number=CASE WHEN excluded.street<>'' THEN excluded.number ELSE projecten.number END,
           zip=CASE WHEN excluded.street<>'' THEN excluded.zip ELSE projecten.zip END,
