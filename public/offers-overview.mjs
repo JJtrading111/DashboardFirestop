@@ -160,7 +160,7 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
       ${canCreate ? '<button type="button" class="offers-primary" data-offer-new><span aria-hidden="true">+</span> Nieuwe offerte</button>' : ''}
     </header>
     ${view.archive ? archiveSections('lost') : ''}
-    <div class="offers-stats" aria-label="Samenvatting"></div>
+    ${view.archive ? '<div class="offers-stats" aria-label="Samenvatting"></div>' : ''}
     <div class="offers-toolbar">
       <div class="offers-tabs" role="group" aria-label="Offertesoort"></div>
       <div class="offers-filters">
@@ -183,12 +183,12 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
 }
 
 export function renderOfferResults(root, rows, view, today = offerToday()) {
-  const {counts, filtered, total, due, overdue, high, highTotal} = offerSummary(rows, view, today);
+  const {counts, filtered, total} = offerSummary(rows, view, today);
   const visibleColumns = view.archive ? archiveColumns : columns;
-  root.querySelector('.offers-stats').innerHTML = view.archive ?
-    stat('Niet gekregen offertes', filtered.length, 'Binnen de gekozen filters') + stat('Offertebedrag', money(total), 'Binnen de gekozen filters') : stat('Totaal offertebedrag', money(total), countLabel(filtered.length) + ' in dit overzicht') +
-    stat('Contact binnen 7 dagen', due, overdue ? 'waarvan ' + overdue + ' te laat' : 'Niets te laat', overdue > 0) +
-    stat('Hoge prioriteit', high, money(highTotal) + ' aan offertebedrag');
+  if (view.archive) {
+    root.querySelector('.offers-stats').innerHTML = stat('Niet gekregen offertes', filtered.length, 'Binnen de gekozen filters') +
+      stat('Offertebedrag', money(total), 'Binnen de gekozen filters');
+  }
   root.querySelector('.offers-toolbar .offers-tabs').innerHTML = ['all','ST','DV'].map(type => `<button type="button" data-offer-tab="${type}" aria-pressed="${type === view.type}">${type === 'all' ? 'Alle' : type} <span>${counts[type]}</span></button>`).join('');
   root.querySelector('.offers-table-frame').dataset.density = view.density;
   root.querySelector('.offers-scroll thead').innerHTML = '<tr>' + visibleColumns.map(([key,label]) => {
