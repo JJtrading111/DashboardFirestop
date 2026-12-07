@@ -1717,6 +1717,7 @@ async function agendaPlace(cell,drag){
   if(drag)return sendPlanning('save',request);
   await api('planning/save',{...request,force:true,quick:true});
   await refreshPlanning();
+  root.querySelector('[data-agenda-day="'+day+'"][data-agenda-row="'+CSS.escape(row)+'"] .agenda-plus')?.focus({preventScroll:true});
 }
 
 function planningView(){
