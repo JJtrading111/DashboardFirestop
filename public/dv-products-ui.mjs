@@ -8,6 +8,14 @@ export function mountDvProducts(root, {api}) {
   let products = [], selected = null, loading = false, busy = false;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Producten DV</h1><p>Artikelbestand voor doorvoeringen.</p></div>
     <button class="button primary" type="button" data-product-new hidden>Nieuw artikel</button></div>
+    <section class="panel dv-rate">
+      <form data-rate-form hidden>
+        <label class="field"><span>Uurtarief excl. btw</span><input name="hourlyRate" inputmode="decimal" maxlength="13" autocomplete="off"></label>
+        <button class="button primary" type="submit">Uurtarief opslaan</button>
+      </form>
+      <p class="dv-rate-note">De Calculator vult dit tarief in bij de regel "Verwachte arbeid" van de werkwijze Doorvoeringen. Per calculatie is het daar nog aan te passen.</p>
+      <p class="customer-feedback" role="status" data-rate-status></p>
+    </section>
     <section class="panel customer-list">
       <div class="toolbar customer-toolbar"><input type="search" aria-label="Zoek een artikel" placeholder="Zoek op artikelnummer, artikelnaam, maatvoering of eenheid"></div>
       <p class="customer-status" role="status">Artikelen laden.</p>
@@ -15,7 +23,8 @@ export function mountDvProducts(root, {api}) {
     </section>
     <dialog class="customer-dialog product-dv-dialog" aria-labelledby="product-dialog-title"></dialog>`;
   const search = root.querySelector('input[type=search]'), table = root.querySelector('.customer-table');
-  const dialog = root.querySelector('dialog'), status = root.querySelector('[role=status]'), newButton = root.querySelector('[data-product-new]');
+  const dialog = root.querySelector('dialog'), status = root.querySelector('.customer-list [role=status]'), newButton = root.querySelector('[data-product-new]');
+  const rateForm = root.querySelector('[data-rate-form]'), rateStatus = root.querySelector('[data-rate-status]');
   function drawTable() {
     const query = search.value.trim().toLocaleLowerCase('nl-NL');
     const list = products.filter(product => !query || [product.articleNumber,product.name,product.dimensions ?? '',product.unit].some(
@@ -33,14 +42,20 @@ export function mountDvProducts(root, {api}) {
     if (loading || busy || dialog.open || !root.isConnected) return;
     loading = true;
     try {
-      ({products} = await api('/api/dv-products'));
+      const answer = await api('/api/dv-products');
+      ({products} = answer);
       if (!root.isConnected || dialog.open) return;
+      // Niet overschrijven terwijl iemand het tarief aan het typen is.
+      if (document.activeElement !== rateForm.elements.hourlyRate) {
+        rateForm.elements.hourlyRate.value = formPrice(answer.settings?.hourlyRateCents ?? null);
+      }
+      rateForm.hidden = false;
       newButton.hidden = false;
       drawTable();
     } catch (error) {
       if (root.isConnected) {
         status.textContent = error.message;
-        if (error.status===403) { products=[]; table.replaceChildren(); newButton.hidden=true; }
+        if (error.status===403) { products=[]; table.replaceChildren(); newButton.hidden=true; rateForm.hidden=true; }
       }
     } finally { loading = false; }
   }
@@ -99,10 +114,26 @@ export function mountDvProducts(root, {api}) {
     if(control.hasAttribute('data-product-close'))dialog.close();
     if(control.hasAttribute('data-product-delete')&&selected&&confirm(`${selected.articleNumber} uit Producten DV verwijderen?`))void mutate(control,null);
   });
+  async function saveRate(control, hourlyRate) {
+    busy = true;
+    control.disabled = true;
+    try {
+      const saved = await api('/api/dv-products/uurtarief',{method:'POST',body:{hourlyRate}});
+      if (!root.isConnected) return;
+      rateForm.elements.hourlyRate.value = formPrice(saved.hourlyRateCents);
+      rateStatus.textContent = 'Uurtarief opgeslagen.';
+      rateStatus.classList.remove('has-error');
+    } catch (error) {
+      if (!root.isConnected) return;
+      rateStatus.textContent = error.message;
+      rateStatus.classList.add('has-error');
+    } finally { busy = false; control.disabled = false; }
+  }
   root.addEventListener('submit',event=>{
     event.preventDefault();
     if(busy)return;
     const form=event.target,values=Object.fromEntries(new FormData(form));
+    if(form===rateForm){void saveRate(form.querySelector('[type=submit]'),values.hourlyRate);return;}
     void mutate(form.querySelector('[type=submit]'),{...values,id:selected?.id,version:selected?.version});
   });
   void refresh();

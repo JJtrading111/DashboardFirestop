@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createDvProducts} from '../dv-products.mjs';
+import {createDvProducts,DEFAULT_HOURLY_RATE_CENTS} from '../dv-products.mjs';
 
 test('producten DV bewaren de artikel-ID en prijzen in centen en verbergen verwijderde artikelen',()=>{
   const db=new DatabaseSync(':memory:');
@@ -23,5 +23,24 @@ test('producten DV bewaren de artikel-ID en prijzen in centen en verbergen verwi
     products.archive(updated.id,updated.version);
     assert.deepEqual(products.list(),[]);
     assert.notEqual(products.save(entry).id,saved.id);
+  }finally{db.close();}
+});
+
+test('het uurtarief staat standaard op 64,50 en blijft bewaard na aanpassen',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    const transaction=fn=>{db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const text=(value,label,max)=>typeof value==='string'&&value.trim()&&value.trim().length<=max?value.trim():fail(400,label);
+    const products=createDvProducts({db,transaction,fail,text});
+    assert.equal(products.settings().hourlyRateCents,DEFAULT_HOURLY_RATE_CENTS);
+    assert.equal(DEFAULT_HOURLY_RATE_CENTS,6450);
+    assert.equal(products.saveSettings({hourlyRate:'71,25'}).hourlyRateCents,7125);
+    assert.equal(products.settings().hourlyRateCents,7125);
+    assert.equal(products.saveSettings({hourlyRate:'0'}).hourlyRateCents,0);
+    assert.throws(()=>products.saveSettings({hourlyRate:''}),{status:400});
+    assert.throws(()=>products.saveSettings({hourlyRate:'65,123'}),{status:400});
+    // Een tweede opstart leest het tarief terug uit dezelfde database.
+    assert.equal(createDvProducts({db,transaction,fail,text}).settings().hourlyRateCents,0);
   }finally{db.close();}
 });

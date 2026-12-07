@@ -78,3 +78,9 @@
   .customer-field-grid { grid-template-columns:minmax(0,1fr); }
   .customer-dialog { padding:14px; }
 }
+
+/* Uurtarief bij Producten DV: het veld en de knop op een rij. */
+.dv-rate { display:grid; gap:10px; }
+.dv-rate form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin:0; }
+.dv-rate .field { max-width:220px; margin:0; }
+.dv-rate-note { margin:0; color:#55606f; font-size:.92rem; }

@@ -784,7 +784,7 @@ export function createApp(options={}){
     const input=await body(req,2048);
     const {actor,company}=steel.identity.calculatorWorkspace(input.lease,input.nativeId);
     if(!steel.allowed(actor,company.id,'calculeren'))fail(403,'Je mag voor dit bedrijf niet calculeren.');
-    return json(res,200,{products:dvProducts.list()});
+    return json(res,200,{products:dvProducts.list(),uurtariefCents:dvProducts.settings().hourlyRateCents});
    }
    if(url.pathname==='/api/steel/offer-mail'&&req.method==='POST'){
     // De Calculator laat offertes versturen vanaf het ingestelde afzenderadres.
@@ -838,11 +838,19 @@ export function createApp(options={}){
     if(result.duplicate)return json(res,409,{...result,error:contacts?'Er bestaat al een contactpersoon met deze naam.':'Er staat al een klant op dit adres.'});
     return json(res,200,result);
    }
+   if(url.pathname==='/api/dv-products/uurtarief'&&req.method==='POST'){
+    // Het uurtarief bij de artikelen; de Calculator vult het in bij arbeid.
+    const session=authorized(req);
+    requireSection(session.user,'dv-products');
+    csrf(req,session);
+    rate('dv-products:'+session.user.id,120,60000);
+    return json(res,200,dvProducts.saveSettings(await body(req,2048)));
+   }
    const productPath=/^\/api\/dv-products(?:\/([\da-f-]{36}))?$/.exec(url.pathname);
    if(productPath){
     const session=authorized(req),actor=session.user,id=productPath[1];
     requireSection(actor,'dv-products');
-    if(req.method==='GET'&&!id)return json(res,200,{products:dvProducts.list()});
+    if(req.method==='GET'&&!id)return json(res,200,{products:dvProducts.list(),settings:dvProducts.settings()});
     const save=req.method==='POST'&&!id,remove=req.method==='DELETE'&&id;
     if(!save&&!remove)fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);

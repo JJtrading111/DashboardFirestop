@@ -1,5 +1,8 @@
 import {randomUUID} from 'node:crypto';
 
+/** Het uurtarief dat de Calculator invult zolang er geen ander is ingesteld. */
+export const DEFAULT_HOURLY_RATE_CENTS = 6450;
+
 export function createDvProducts({db,transaction,fail,text}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS dv_products (
@@ -64,6 +67,24 @@ export function createDvProducts({db,transaction,fail,text}) {
       return {id};
     });
   }
+  // ── Instellingen bij de artikelen ─────────────────────────────────────────
+  // Het uurtarief hoort bij het artikelbestand: de Calculator vult het in bij
+  // de regel "Verwachte arbeid" van de werkwijze Doorvoeringen. Per calculatie
+  // mag de calculator het nog aanpassen; hier staat wat er standaard in komt.
+  db.exec('CREATE TABLE IF NOT EXISTS dv_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const readSetting = db.prepare('SELECT value FROM dv_settings WHERE key=?');
+  const writeSetting = db.prepare('INSERT INTO dv_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+  function settings() {
+    const stored = Number(readSetting.get('hourly_rate_cents')?.value);
+    return { hourlyRateCents: Number.isSafeInteger(stored) && stored >= 0 ? stored : DEFAULT_HOURLY_RATE_CENTS };
+  }
+  function saveSettings(input) {
+    const cents = readPrice(input.hourlyRate, 'Uurtarief');
+    if (cents == null) fail(400, 'Vul een uurtarief in.');
+    writeSetting.run('hourly_rate_cents', String(cents));
+    return settings();
+  }
+
   const catalogue = process.env.DV_CATALOGUE_2026;
   if (catalogue) transaction(() => {
     db.exec('CREATE TABLE IF NOT EXISTS dv_catalogue_imports (edition TEXT PRIMARY KEY)');
@@ -75,5 +96,5 @@ export function createDvProducts({db,transaction,fail,text}) {
     db.prepare('INSERT INTO dv_catalogue_imports VALUES(?)').run('2026');
     console.info('DV-prijslijst 2026 geïmporteerd:',rows.length,'artikelen');
   });
-  return {list:()=>active.all(),save,archive};
+  return {list:()=>active.all(),save,archive,settings,saveSettings};
 }
