@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {createBugReports} from './bug-reports.mjs';
 import {steelWorkflow} from './steel/workflow.mjs';
 import {createSenderStore} from './steel/senders.mjs';
 import {steelHourStores} from './steel/hours.mjs';
@@ -698,6 +699,8 @@ export function createApp(options={}){
     JOIN steel_jobs j ON j.id=d.job WHERE j.planned IS NOT NULL AND (? IS NULL OR j.company=?)`).all(company,company);
  }
  function drawingAccess(company=null){return {source:job=>steel.sentOffers.drawingSource(job,company),read:source=>steel.sentOffers.workDrawing(source)};}
+ const bugs=createBugReports({db,fail});
+ const bugTimer=setInterval(()=>bugs.analyze().catch(()=>console.error('AI-buganalyse mislukt.')),60000);bugTimer.unref();
  const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore});
@@ -705,7 +708,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
+  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
@@ -862,6 +865,28 @@ export function createApp(options={}){
     const auth=authorizedImport(req,sourceId);rate(`import-source:${sourceId}`,60,60000);
     try{const p=await body(req,1024*1024);return json(res,200,importBatch(auth,p));}catch(error){try{importFailure(sourceId,error);}catch{console.error('Import status could not be recorded.');}throw error;}
    }
+   if(url.pathname.startsWith('/api/bug-repair-agent/')){
+    const secret=process.env.BUG_REPAIR_TOKEN||'',provided=String(req.headers.authorization||''),a=Buffer.from(provided),b=Buffer.from('Bearer '+secret);
+    if(secret.length<32||a.length!==b.length||!timingSafeEqual(a,b))fail(403,'Niet toegestaan.');
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    if(url.pathname==='/api/bug-repair-agent/queue')return json(res,200,bugs.repairQueue());
+    if(url.pathname==='/api/bug-repair-agent/result')return json(res,200,bugs.repairResult(await body(req,400000)));
+    fail(404,'Deze functie bestaat niet.');
+   }
+   if(url.pathname==='/api/bug-reports'||url.pathname.startsWith('/api/bug-reports/')){
+    const session=authorized(req),actor=session.user;
+    if(url.pathname==='/api/bug-reports'&&req.method==='POST'){csrf(req,session);rate('bug-create:'+actor.id,10,60000);return json(res,201,bugs.add(actor,await body(req,3000000)));}
+    if(actor.role!=='hoofdbeheerder'||!hasRouteAccess(actor,'bug-reports'))fail(403,'Alleen beschikbaar voor hoofdbeheer.');
+    rate('bug-admin:'+actor.id,120,60000);
+    if(url.pathname==='/api/bug-reports'&&req.method==='GET')return json(res,200,{reports:bugs.list(),settings:bugs.settings()});
+    if(url.pathname==='/api/bug-reports/settings'&&req.method==='POST'){csrf(req,session);return json(res,200,bugs.saveSettings(await body(req)));}
+    const repairMatch=/^\/api\/bug-reports\/([a-f0-9-]{36})\/repair$/.exec(url.pathname);
+    if(repairMatch&&req.method==='GET')return json(res,200,{repair:bugs.repairDetail(repairMatch[1])});
+    const match=/^\/api\/bug-reports\/([a-f0-9-]{36})(\/image)?$/.exec(url.pathname);
+    if(match&&match[2]&&req.method==='GET'){const row=bugs.get(match[1]);if(!row.image)fail(404,'Geen snapshot.');headers(res,true);res.writeHead(200,{'Content-Type':'image/png','Content-Length':row.image.length});res.end(Buffer.from(row.image));return;}
+    if(match&&!match[2]&&req.method==='POST'){csrf(req,session);return json(res,200,bugs.update(match[1],actor,await body(req)));}
+    fail(404,'Deze functie bestaat niet.');
+   }
    if(req.method==='GET'&&url.pathname==='/api/session'){const session=cookieSession(req);return json(res,200,session?sessionBody(session):{authenticated:false});}
    const leadImageRoute=/^\/api\/lead-images\/(lead-[0-9a-f-]{36})$/.exec(url.pathname);
    if(leadImageRoute&&['GET','HEAD'].includes(req.method)){
@@ -899,7 +924,7 @@ export function createApp(options={}){
   if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:readFileSync(path.join(ROOT,'public',asset)));
  }catch(error){const status=error instanceof ApiError?error.status:500;if(status===500)console.error('Request failed:',error?.name||'Error');if(!res.headersSent)json(res,status,{error:status===500?'Er ging iets mis. Probeer het opnieuw.':error.message});else res.end();}};
  const server=http.createServer(handler);server.requestTimeout=30000;server.headersTimeout=15000;
- const close=()=>new Promise((resolve,reject)=>{clearInterval(steelTimer);clearInterval(offerTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
+ const close=()=>new Promise((resolve,reject)=>{clearInterval(bugTimer);clearInterval(steelTimer);clearInterval(offerTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});
  return{server,handler,close,maintenanceResult};
 }
 

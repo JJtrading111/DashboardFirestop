@@ -1,0 +1,50 @@
+name: Bug report checks
+on:
+  push:
+    branches: ['feature/bug-reports-*', 'main']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix uren --ignore-scripts
+      - run: npm install --no-save --ignore-scripts html2canvas@1.4.1
+      - run: cp node_modules/html2canvas/dist/html2canvas.min.js public/html2canvas.mjs
+      - run: node --check server.mjs && node --check public/app.mjs && node --check bug-reports.mjs && node --check public/bug-reports.mjs
+      - run: node --check scripts/bug-repair-agent.mjs
+      - run: node --test test/bug-reports.test.mjs
+      - run: npm test
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3892cc14e79a2641426c5516089335ec57decbe0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix uren --ignore-scripts
+      - run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix uren --ignore-scripts
+      - run: npm ci --prefix scraper
+      - run: npm install --no-save --ignore-scripts html2canvas@1.4.1
+      - run: cp node_modules/html2canvas/dist/html2canvas.min.js public/html2canvas.mjs
+      - run: cd scraper && npx playwright install --with-deps chromium
+      - run: node --test test/bug-reports-browser.test.mjs
