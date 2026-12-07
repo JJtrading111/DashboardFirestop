@@ -23,20 +23,40 @@ const followupStyles=`
 .followup{max-width:56rem}.followup ul{padding:0;list-style:none;margin:12px 0}.followup li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid #d5e0ed}.followup li:first-child{border-top:1px solid #d5e0ed}.followup li label{margin:0}.followup p{color:#475d6f;margin:4px 0 8px}.followup .term{display:flex;align-items:center;gap:8px}.followup input{box-sizing:border-box;width:5rem}.followup button{margin-top:8px}@media(max-width:400px){.followup li{align-items:flex-start;flex-direction:column;gap:4px}}
 `;
 const projectStyles=`
-.projects-page .offers-header { flex-wrap: wrap; }
-.projects-page .offers-header h1 { margin: 0; }
-.projects-page article { background: white; border: 1px solid var(--offer-border); border-radius: 10px; padding: 18px 20px; margin: 0 0 12px; }
-.projects-page article h3 { font: 700 20px/1.25 "Space Grotesk", Inter, sans-serif; overflow-wrap: anywhere; }
-.projects-page article[hidden] { display: none; }
-.projects-page .offers-tabs { flex-wrap: wrap; }
-.projects-page .offers-filters :is(label,input,select) { max-width: 100%; }
-.projects-page .offers-filters input[type=search] { width: 264px; }
-.projects-page article p { color: var(--offer-muted); }
-.projects-page details { margin-top: 14px; border-top: 1px solid var(--offer-border); }
-.projects-page summary { color: var(--offer-accent); padding-top: 12px; }
-.projects-page form :is(input,select) { min-height: 44px; border: 1px solid #cdd4df; border-radius: 8px; }
-.projects-page form .offers-primary { margin-top: 12px; }
-.projects-page summary:focus-visible { outline: 2px solid var(--offer-accent); outline-offset: 3px; }
+.projects-page .offers-header h1{margin-bottom:4px}
+.projects-page .offers-tabs{flex-wrap:wrap}
+.projects-page .offers-filters input{width:280px;max-width:100%}
+.projects-page .projects-table{min-width:1236px;table-layout:fixed}
+.projects-page .offers-scroll td{padding:14px 10px}
+.projects-page .offers-scroll td:nth-child(5),.projects-page .offers-scroll td:last-child{text-align:right;white-space:nowrap}
+.projects-page .offers-scroll th:nth-child(5) button{justify-content:flex-end}
+.company-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.project-progress{height:5px;border-radius:4px;background:#E1E5EB;margin-top:8px;overflow:hidden}
+.project-progress span{display:block;height:100%;background:#14181F;border-radius:4px}
+.project-hours{color:#56606E;font-variant-numeric:tabular-nums}
+.project-hours.over{color:#B42318;font-weight:700}
+.project-hours.over .project-progress span{background:#B42318}
+.project-state{display:inline-block;border-radius:6px;padding:4px 8px;font-size:12px;white-space:nowrap}
+.project-state.pending{background:#FFF1D6;color:#6B4400}
+.project-state.planned{background:#E4F3EC;color:#0E5C41}
+.project-plan-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:1px solid #E1E5EB;border-radius:8px;background:white;padding:8px 12px;color:#14181F}
+.project-footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#F7F8FA;padding:14px 18px;color:#56606E;font-size:13px}
+.project-footer strong{margin-left:16px;color:#14181F}
+.project-plan-dialog{width:calc(100% - 32px);max-width:560px;border:1px solid #E1E5EB;border-radius:14px;padding:24px;color:#14181F}
+.project-plan-dialog::backdrop{background:rgb(20 24 31 / 55%)}
+.project-plan-dialog h2{font-family:"Space Grotesk",Inter,sans-serif}
+.project-plan-dialog header{display:flex;justify-content:space-between;align-items:center}
+.project-plan-dialog>p{color:#56606E}
+.project-plan-dialog input,.project-plan-dialog select{height:44px;box-sizing:border-box;font:inherit;border:1px solid #CDD4DF;border-radius:8px}
+.project-form-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.project-form-row.street{grid-template-columns:minmax(0,1fr) 120px}
+.project-form-row.postcode{grid-template-columns:140px minmax(0,1fr)}
+.project-plan-dialog label{min-width:0;font-size:13px}
+.project-plan-dialog fieldset{margin-top:16px;border:1px solid #E1E5EB;border-radius:8px;padding:12px}
+.project-form-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+.project-form-actions button{min-height:44px;border-radius:8px;padding:8px 16px}
+.project-form-actions button[data-project-cancel]{border:1px solid #E1E5EB;background:white;color:#14181F}
+@media(max-width:600px){.project-form-row{grid-template-columns:minmax(0,1fr)}.project-plan-dialog{padding:18px}.projects-page .offers-filters{width:100%}.projects-page .offers-filters input{width:100%}}
 `;
 function cacheKey(el){return ['viewer','view','company','lead','scope'].map(k=>el.getAttribute(k)||'').join(':');}
 const dashboardSteelStyles=`
@@ -314,7 +334,7 @@ class SteelWorkspace extends HTMLElement{
     this.offerView=initialOfferView();
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
     const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
-    this.projectFilters={company:'',query:'',status:'all',sort:'name'};
+    this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
@@ -332,7 +352,7 @@ class SteelWorkspace extends HTMLElement{
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(this.onSenderClick(e))return;const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
     void this.load();
   }
   disconnectedCallback(){
@@ -620,52 +640,76 @@ class SteelWorkspace extends HTMLElement{
       return '<article><h3>'+escape(j.name)+'</h3>'+context+'<p>'+(j.won?'Opdracht gegund':j.sentCalc?(j.closed?'Offerte afgewezen':'Offerte verzonden · opvolgen'):j.version?'Offerte v'+j.version:'Calculatie aangevraagd')+(j.cents?' · '+money(j.cents)+' excl. btw · '+hours(j.minutes)+' begrote uren':'')+'</p>'+pdf+controls+'</article>';
     }).join('')||'<p class="muted">Er zijn nog geen offertedossiers.</p>';
   }
+
   drawProjects(companies){
-    const byId=new Map(companies.map(c=>[c.id,c]));
-    const filters=this.projectFilters;
-    if(!byId.has(filters.company))filters.company='';
-    this.projectRows=this.data.jobs.filter(j=>j.won&&byId.has(j.company));
+    this.projectCompanies=new Map(companies.map(c=>[c.id,c]));
+    const f=this.projectFilters;
+    if(!this.projectCompanies.has(f.company))f.company='';
+    this.projectRows=this.data.jobs.filter(j=>j.won&&this.projectCompanies.has(j.company));
     const tabs=[['all','Alle'],['pending','Aan te maken'],['planned','Ingepland']];
-    const body=this.shadowRoot.querySelector('#body');
-    body.innerHTML='<section class="offers-page projects-page"><header class="offers-header"><h1>Projecten</h1></header>'+
-      '<div class="offers-toolbar"><div class="offers-tabs" role="group" aria-label="Projectstatus">'+
+    this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page projects-page"><header class="offers-header"><div><h1>Projecten</h1><p>Alle projecten met opdrachtgever, uren, opdrachtbedrag en planning.</p></div></header>'+
+      '<div class="offers-stats" data-project-stats></div><div class="offers-toolbar"><div class="offers-tabs" role="group" aria-label="Projectstatus">'+
       tabs.map(([key,label])=>'<button type="button" data-project-status="'+key+'">'+label+' <span></span></button>').join('')+
-      '</div><div class="offers-filters"><label>Bedrijf<select aria-label="Bedrijf" name="projectCompany" data-project-filter="company">'+
-      option('','Alle bedrijven',filters.company)+companies.map(c=>option(c.id,c.name,filters.company)).join('')+'</select></label>'+
-      '<label><input type="search" name="projectQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+escape(filters.query)+'"></label>'+
-      '<label>Sorteren op<select name="projectSort" data-project-filter="sort">'+
-      option('name','Projectnaam A–Z',filters.sort)+option('amount','Hoogste opdrachtbedrag',filters.sort)+'</select></label></div></div>'+
-      '<div data-project-list>'+this.projectRows.map(job=>this.project(job,byId.get(job.company))).join('')+'</div>'+
-      '<p data-project-empty class="muted" role="status"></p></section>';
+      '</div><div class="offers-filters"><label><input type="search" name="projectQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+escape(f.query)+'"></label>'+
+      '<label>Bedrijf<select aria-label="Bedrijf" name="projectCompany" data-project-filter="company">'+option('','Alle bedrijven',f.company)+companies.map(c=>option(c.id,c.name,f.company)).join('')+'</select></label></div></div>'+
+      '<div class="offers-table-frame"><div class="offers-scroll" tabindex="0" role="region" aria-label="Projecten"><table class="projects-table"><colgroup><col><col style="width:130px"><col><col style="width:180px"><col style="width:140px"><col style="width:130px"><col style="width:140px"></colgroup><thead><tr>'+
+      [['name','Projectnaam'],['company','Bedrijf'],['customer','Opdrachtgever'],['hours','Uren'],['amount','Opdrachtbedrag'],['status','Status']].map(([key,label])=>'<th scope="col" data-project-heading="'+key+'"><button type="button" data-project-sort="'+key+'">'+label+' <span></span></button></th>').join('')+
+      '<th scope="col"><span class="sr-only">Actie</span></th></tr></thead><tbody data-project-list></tbody></table></div><footer class="project-footer"><span data-project-count></span><span>Totaal <strong data-project-total></strong></span></footer></div>'+
+      '<dialog class="offers-dialog project-plan-dialog" aria-labelledby="project-plan-title"></dialog></section>';
     this.filterProjects();
   }
+  projectHours(used=0,budget=0){
+    const over=used>budget,percent=budget>0?Math.min(100,used/budget*100):over?100:0;
+    return '<div class="project-hours'+(over?' over':'')+'">'+hours(used)+' van '+hours(budget)+' uur'+(over?' · '+hours(used-budget)+' over':'')+
+      '<div class="project-progress" aria-hidden="true"><span style="width:'+percent+'%"></span></div></div>';
+  }
   filterProjects(){
-    const root=this.shadowRoot, filters=this.projectFilters, query=filters.query.trim().toLocaleLowerCase('nl');
-    const list=root.querySelector('[data-project-list]');
-    const cards=new Map([...list.children].map(card=>[card.dataset.job,card]));
-    const companyNames=new Map(this.data.companies.map(c=>[c.id,c.name]));
-    const counts={all:0,pending:0,planned:0};
-    const rows=[...this.projectRows].sort((a,b)=>
-      (filters.sort==='amount'?(b.acceptedCents??-1)-(a.acceptedCents??-1):0)||a.name.localeCompare(b.name,'nl',{numeric:true}));
-    for(const [index,job] of rows.entries()){
-      const card=cards.get(String(job.id)), status=job.planned?'planned':'pending';
-      const match=(!filters.company||job.company===filters.company)&&
-        [job.name,job.winner,companyNames.get(job.company)].some(value=>String(value??'').toLocaleLowerCase('nl').includes(query));
-      if(match){counts.all++;counts[status]++;}
-      card.hidden=!match||(filters.status!=='all'&&filters.status!==status);
-      if(list.children[index]!==card)list.insertBefore(card,list.children[index]);
-    }
+    const root=this.shadowRoot,f=this.projectFilters,q=f.query.trim().toLocaleLowerCase('nl');
+    const company=j=>this.projectCompanies.get(j.company).name;
+    const customer=j=>j.winner||j.customer||'';
+    const scoped=this.projectRows.filter(j=>(!f.company||j.company===f.company)&&[j.name,customer(j),company(j)].some(v=>v.toLocaleLowerCase('nl').includes(q)));
+    const counts={all:scoped.length,pending:scoped.filter(j=>!j.planned).length,planned:scoped.filter(j=>j.planned).length};
+    const value=j=>({name:j.name,company:company(j),customer:customer(j),amount:j.acceptedCents??0,status:j.planned?'Ingepland':'Aan te maken',hours:j.minutes>0?(j.used||0)/j.minutes:j.used>0?Infinity:0})[f.sort];
+    const rows=scoped.filter(j=>f.status==='all'||(f.status==='planned'?!!j.planned:!j.planned)).sort((a,b)=>{
+      const x=value(a),y=value(b),n=typeof x==='number'?(x===y?0:x>y?1:-1):x.localeCompare(y,'nl',{numeric:true});
+      return n*(f.direction==='desc'?-1:1)||a.name.localeCompare(b.name,'nl',{numeric:true});
+    });
     for(const tab of root.querySelectorAll('[data-project-status]')){
-      const status=tab.dataset.projectStatus;
-      tab.setAttribute('aria-pressed',String(status===filters.status));
-      tab.querySelector('span').textContent=counts[status];
+      tab.setAttribute('aria-pressed',String(tab.dataset.projectStatus===f.status));
+      tab.querySelector('span').textContent=counts[tab.dataset.projectStatus];
     }
-    root.querySelector('[data-project-empty]').textContent=counts[filters.status]?'':'Geen projecten gevonden.';
+    for(const th of root.querySelectorAll('[data-project-heading]')){
+      const active=th.dataset.projectHeading===f.sort;
+      th.setAttribute('aria-sort',active?(f.direction==='desc'?'descending':'ascending'):'none');
+      th.querySelector('span').textContent=active?(f.direction==='desc'?'↓':'↑'):'';
+    }
+    root.querySelector('[data-project-list]').innerHTML=rows.map(j=>this.project(j,this.projectCompanies.get(j.company))).join('')||'<tr><td colspan="7" class="offers-empty">Geen projecten gevonden met deze filters.</td></tr>';
+    const total=rows.reduce((n,j)=>n+(j.acceptedCents||0),0),used=rows.reduce((n,j)=>n+(j.used||0),0),budget=rows.reduce((n,j)=>n+(j.minutes||0),0),pending=rows.filter(j=>!j.planned);
+    root.querySelector('[data-project-stats]').innerHTML='<div class="offers-stat"><span>Totaal opdrachtbedrag</span><strong>'+money(total)+'</strong><small>'+rows.length+' projecten in dit overzicht · excl. btw</small></div>'+
+      '<div class="offers-stat"><span>Uren gemaakt</span><strong>'+hours(used)+' <small>van '+hours(budget)+' uur</small></strong>'+'<div class="project-hours'+(used>budget?' over':'')+'"><div class="project-progress" aria-hidden="true"><span style="width:'+(budget>0?Math.min(100,used/budget*100):used>0?100:0)+'%"></span></div></div>'+'</div>'+
+      '<div class="offers-stat"><span>Nog aan te maken</span><strong>'+pending.length+'</strong><small>'+money(pending.reduce((n,j)=>n+(j.acceptedCents||0),0))+' aan opdrachtbedrag</small></div>';
+    const labels={name:'projectnaam',company:'bedrijf',customer:'opdrachtgever',hours:'uren',amount:'opdrachtbedrag',status:'status'};
+    root.querySelector('[data-project-count]').textContent=rows.length+' projecten · gesorteerd op '+labels[f.sort];
+    root.querySelector('[data-project-total]').textContent=money(total);
   }
   project(j,co){
-    const f=hidden('job',j.id)+hidden('company',j.company);
-    const workers=this.data.workers.filter(w=>w.company===co.id);
-    return '<article data-job="'+escape(j.id)+'"><h3>'+escape(j.name)+'</h3><p>'+escape(co.name)+' · Opdrachtgever '+escape(j.winner)+' · '+hours(j.used)+' van '+hours(j.minutes)+' uur'+(j.acceptedCents!=null?' · Opdrachtbedrag '+money(j.acceptedCents)+' excl. btw':'')+' · '+(j.planned?'Ingepland':'Aan te maken')+'</p>'+(co.allowed.includes('plannen')?'<details><summary>Medewerker inplannen</summary><form>'+f+'<label>Medewerker<select name="worker">'+workers.map(w=>option(w.id,w.name)).join('')+'</select></label><div class="grid">'+field('Werkdag','day','','date')+field('Straat','street')+field('Huisnummer','number')+field('Postcode','zip')+field('Plaats','city')+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div>'+'<button class="offers-primary" name="action" value="plan">Publiceer in Uren</button>'+'</form></details>':'')+'</article>';
+    const colors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
+    return '<tr><td><strong class="offers-truncate" title="'+escape(j.name)+'">'+escape(j.name)+'</strong></td><td><span class="company-dot" style="background:'+(colors[co.name.toLowerCase()]||'#56606E')+'"></span>'+escape(co.name)+
+      '</td><td><span class="offers-truncate" title="'+escape(j.winner||j.customer||'')+'">'+escape(j.winner||j.customer||'—')+'</span></td><td>'+this.projectHours(j.used,j.minutes)+'</td><td>'+ (j.acceptedCents!=null?money(j.acceptedCents):'—')+
+      '</td><td><span class="project-state '+(j.planned?'planned':'pending')+'">'+(j.planned?'Ingepland':'Aan te maken')+'</span></td><td>'+
+      (co.allowed.includes('plannen')?'<button type="button" class="project-plan-button" data-project-plan="'+escape(j.id)+'"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg> Inplannen</button>':'')+'</td></tr>';
+  }
+  openProjectPlan(id){
+    const j=this.projectRows.find(j=>String(j.id)===id),co=j&&this.projectCompanies.get(j.company);
+    if(!co?.allowed.includes('plannen'))return;
+    const workers=this.data.workers.filter(w=>w.company===co.id),dialog=this.shadowRoot.querySelector('.project-plan-dialog');
+    dialog.innerHTML='<header><h2 id="project-plan-title">Medewerker inplannen</h2><button type="button" class="offers-dismiss" data-project-cancel aria-label="Sluiten">×</button></header>'+
+      '<p>'+escape(j.name)+' · '+escape(co.name)+' · '+escape(j.winner||j.customer||'—')+'</p><form>'+hidden('job',j.id)+hidden('company',j.company)+
+      '<div class="project-form-row"><label>Medewerker<select name="worker" aria-label="Medewerker" required>'+option('','Kies een medewerker')+workers.map(w=>option(w.id,w.name)).join('')+'</select></label>'+field('Werkdag','day','','date')+'</div>'+
+      '<fieldset><legend>Werkadres</legend><div class="project-form-row street">'+field('Straat','street')+field('Huisnummer','number')+'</div><div class="project-form-row postcode">'+field('Postcode','zip')+field('Plaats','city')+'</div>'+
+      '<div class="project-form-row">'+field('Breedtegraad','lat','','number','required step="any"')+field('Lengtegraad','lng','','number','required step="any"')+'</div></fieldset>'+
+      '<p data-offers-message role="alert"></p><div class="project-form-actions"><button type="button" data-project-cancel>Annuleren</button><button class="offers-primary" name="action" value="plan">Inplannen</button></div></form>';
+    dialog.showModal();
   }
   /**
    * Afzenders voor e-mail: welk adres gaat de deur uit, via welke route, en
@@ -763,6 +807,7 @@ class SteelWorkspace extends HTMLElement{
         Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
       }
       if(action.startsWith('sender.')){this.editSender='';this.senderRoute='';}
+      if(action==='plan')form.closest('dialog')?.close();
       this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':action==='sender.test'?'Testmail verstuurd naar '+result.to+'.':'Opgeslagen.');
     }catch(e){this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
   }
