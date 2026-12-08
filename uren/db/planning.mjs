@@ -180,6 +180,10 @@ export async function publishPlanning(db,user,b){
   const publishing='EXISTS(SELECT 1 FROM auditlog WHERE id=?)';
   const results=await db.batch([
     p('INSERT INTO auditlog SELECT ?,?,?,?,NULL,?,? WHERE EXISTS(SELECT 1 FROM planning_concepten WHERE day BETWEEN ? AND ?) AND NOT EXISTS(SELECT 1 FROM planning_concepten d WHERE day BETWEEN ? AND ? AND removed=0 AND NOT '+valid+')',batchId,user.id,'Planningweek gepubliceerd',week,JSON.stringify({week}),now,week,end,week,end),
+    p(`INSERT INTO auditlog SELECT ?||':'||project_id,?,?,project_id,NULL,NULL,? FROM (
+      SELECT project_id FROM planning_concepten WHERE day BETWEEN ? AND ?
+      UNION SELECT l.project_id FROM planning_diensten l JOIN planning_concepten d ON d.id=l.id WHERE d.day BETWEEN ? AND ?
+    ) WHERE ${publishing}`,batchId,user.id,'Planningweek gepubliceerd',now,week,end,week,end,batchId),
     p(`WITH affected AS (
         SELECT d.user_id,d.day FROM planning_concepten d LEFT JOIN planning_diensten l ON l.id=d.id
           WHERE d.day BETWEEN ? AND ? AND d.removed=0
@@ -212,7 +216,7 @@ export async function publishPlanning(db,user,b){
   ]);
   if(!results[0].meta.changes&&await db.first('SELECT 1 FROM planning_concepten WHERE day BETWEEN ? AND ? LIMIT 1',week,end))
     fail(409,'Een of meer conceptdiensten bevatten een inactieve zzp’er of een inactief project. Pas ze aan voordat je publiceert.');
-  return {ok:true,count:results[4].meta.changes,batchId};
+  return {ok:true,count:results[5].meta.changes,batchId};
 }
 
 export async function clockPlanning(db,userId,day,project,reason){

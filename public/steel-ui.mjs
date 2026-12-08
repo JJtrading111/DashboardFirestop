@@ -338,7 +338,7 @@ class SteelWorkspace extends HTMLElement{
     const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
-    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
       const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
@@ -355,7 +355,10 @@ class SteelWorkspace extends HTMLElement{
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-tab]')){
+      this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;
+      this.renderProjectDetail();return;
+    }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
     void this.load();
   }
   disconnectedCallback(){
@@ -642,17 +645,30 @@ class SteelWorkspace extends HTMLElement{
     }).join('')||'<p class="muted">Er zijn nog geen offertedossiers.</p>';
   }
 
+  renderProjectDetail(){
+    const data=this.projectDetail;
+    this.shadowRoot.querySelector('#body').innerHTML=projectPage(data,this.data.companies.find(c=>c.id===data.job.company)?.name||'',this.projectTab||'Overzicht');
+  }
+  async saveProjectNote(form){
+    if(this.busy||!this.projectDetail)return;
+    const job=this.projectDetail.job,button=form.querySelector('button');
+    this.busy=true;button.disabled=true;
+    try{
+      this.projectDetail=await this.api('steel/action',{action:'projectNote',company:job.company,job:job.id,note:form.elements.note.value});
+      if(this.openProjectId===String(job.id))this.renderProjectDetail();
+    }catch(error){form.querySelector('[data-project-note-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
+  }
   async showProject(id){
     const job=this.projectRows.find(row=>String(row.id)===id);
     if(!job)return;
     const body=this.shadowRoot.querySelector('#body');
     body.innerHTML='<section class="offers-page"><p role="status">Project laden…</p></section>';
-    this.openProjectId=id;
+    this.openProjectId=id;this.projectTab='Overzicht';
     try{
       const data=await this.api('steel/action',{action:'projectDetail',company:job.company,job:id});
       if(!this.isConnected||this.openProjectId!==id)return;
       this.projectDetail=data;
-      body.innerHTML=projectPage(data,this.data.companies.find(c=>c.id===job.company)?.name||'');
+      this.renderProjectDetail();
     }catch(error){body.innerHTML='<section class="offers-page"><button type="button" class="project-back" data-project-back>Terug naar Projecten</button><p role="alert">'+escape(error.message)+'</p></section>';}
   }
   async changeProjectStatus(status){
@@ -662,7 +678,7 @@ class SteelWorkspace extends HTMLElement{
       const updated=await this.api('steel/action',{action:'projectStatus',job:data.job.id,company:data.job.company,status});
       this.projectDetail=updated;
       const row=this.projectRows.find(j=>j.id===data.job.id);if(row)row.projectStatus=status;
-      this.shadowRoot.querySelector('#body').innerHTML=projectPage(updated,this.data.companies.find(c=>c.id===data.job.company)?.name||'');
+      this.renderProjectDetail();
     }catch(error){this.msg(error.message);}finally{this.busy=false;}
   }
   drawProjects(companies){

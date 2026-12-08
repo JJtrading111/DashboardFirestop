@@ -24,6 +24,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
   CREATE TABLE IF NOT EXISTS steel_project_sites(job TEXT PRIMARY KEY,street TEXT NOT NULL,number TEXT NOT NULL,zip TEXT NOT NULL,city TEXT NOT NULL,lat REAL NOT NULL,lng REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS steel_project_notes(id TEXT PRIMARY KEY,job TEXT NOT NULL,actor TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_status(job TEXT PRIMARY KEY,status TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_dates(job TEXT PRIMARY KEY,start_date TEXT NOT NULL,end_date TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_versions(job TEXT NOT NULL,v INTEGER NOT NULL,created INTEGER NOT NULL,actor TEXT NOT NULL,calc INTEGER NOT NULL,cents INTEGER NOT NULL,minutes INTEGER NOT NULL,pdf BLOB NOT NULL, PRIMARY KEY(job,v));
@@ -737,9 +738,16 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
-    if(p.action==='projectDetail'||p.action==='projectStatus'){
+    if(['projectDetail','projectStatus','projectNote'].includes(p.action)){
       context(u,cid,'projects');
       if(!j.won)fail(404,'Project niet gevonden.');
+      if(p.action==='projectNote'){
+        const note=text(p.note,5000);
+        transaction(()=>{
+          run('INSERT INTO steel_project_notes VALUES(?,?,?,?,?)',randomUUID(),j.id,u.name,note,ts());
+          event(j.id,u,'Interne projectnotitie toegevoegd');
+        });
+      }
       if(p.action==='projectStatus'){
         need(u,cid,'plannen');
         if(!['In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
@@ -753,7 +761,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch{calculationError='De gekoppelde calculatie kon niet worden geladen.';}}
-      return {job,calculation,calculationError,hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...(job.note?[{body:job.note,label:'Offertetraject'}]:[]),...(job.contacts||[]).filter(row=>row.note).map(row=>({body:row.note,label:'Offertetraject · '+row.email}))],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');

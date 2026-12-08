@@ -94,7 +94,7 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   assert.equal(job.sentAmountCents,123450);
   assert.equal((await u.state()).upsellDays,14);
   await u.act('c-noord','firstFollowup',{aanbesteding:'',opdracht:'',upsellDays:'10'});
-  await u.act('c-noord','updateOffer',{job:job.id,customer:'Testklant',contactName:'Testpersoon',email:'test@example.test',phone:'0612345678'});
+  await u.act('c-noord','updateOffer',{job:job.id,customer:'Testklant',contactName:'Testpersoon',email:'test@example.test',phone:'0612345678',note:'Bestaande offertenotitie'});
   const input={job:job.id,calc:7,version:job.sentVersion,cents:120010};
   await u.act('c-noord','acceptSentOffer',{...input,cents:0},400);
   await u.act('c-noord','acceptSentOffer',input);
@@ -109,6 +109,12 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const detail=await u.act('c-noord','projectDetail',{job:job.id});
   assert.equal(detail.calculation.number,'26000001');
   assert.equal(detail.hours.minutes,0);
+  const noted=await u.act('c-noord','projectNote',{job:job.id,note:'Interne projectnotitie <test>'});
+  assert.equal(noted.notes[0].body,'Interne projectnotitie <test>');
+  assert.ok(noted.notes[0].actor);
+  assert.ok(noted.logbook.some(row=>row.event==='Interne projectnotitie toegevoegd'));
+  assert.ok(noted.offerNotes.some(row=>row.body));
+  await u.act('c-noord','projectNote',{job:job.id,note:'   '},400);
   await u.act('c-noord','projectStatus',{job:job.id,status:'In uitvoering'});
   assert.equal((await u.state()).jobs.find(j=>j.id===job.id).projectStatus,'In uitvoering');
   await u.act('c-noord','projectStatus',{job:job.id,status:'Afgerond'});

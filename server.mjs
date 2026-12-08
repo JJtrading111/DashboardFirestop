@@ -708,7 +708,7 @@ export function createApp(options={}){
   const sources=[historicalHours().metrics(job),steelHours.get(company).metrics(job)];
   const unique=key=>[...new Map(sources.flatMap(source=>source[key]).map(row=>[row.id,row])).values()];
   const shifts=unique('shifts').sort((a,b)=>a.day.localeCompare(b.day)),records=unique('records');
-  return {start:shifts[0]?.day??null,end:shifts.at(-1)?.day??null,minutes:records.reduce((n,r)=>n+(r.minutes||0),0),
+  return {records,shifts,logs:unique('logs'),start:shifts[0]?.day??null,end:shifts.at(-1)?.day??null,minutes:records.reduce((n,r)=>n+(r.minutes||0),0),
     laborCents:records.every(r=>r.rate!=null)?Math.round(records.reduce((n,r)=>n+r.minutes*r.rate/60,0)):null};
  }
  function budgetForCompany(company){
