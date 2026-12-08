@@ -24,6 +24,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
   CREATE TABLE IF NOT EXISTS steel_project_sites(job TEXT PRIMARY KEY,street TEXT NOT NULL,number TEXT NOT NULL,zip TEXT NOT NULL,city TEXT NOT NULL,lat REAL NOT NULL,lng REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS steel_project_info(job TEXT PRIMARY KEY,name TEXT NOT NULL,number TEXT NOT NULL,description TEXT NOT NULL,customer TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_notes(id TEXT PRIMARY KEY,job TEXT NOT NULL,actor TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_status(job TEXT PRIMARY KEY,status TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_dates(job TEXT PRIMARY KEY,start_date TEXT NOT NULL,end_date TEXT NOT NULL);
@@ -247,6 +248,26 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   const number=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
   function text(v,n){if(typeof v!=='string'||!v.trim()||v.trim().length>n)fail(400,'Controleer de ingevulde tekst.');return v.trim();}
+  function projectInfoVersion(job){
+    return createHash('sha256').update(JSON.stringify([
+      one('SELECT * FROM steel_project_info WHERE job=?',job)||null,
+      one('SELECT * FROM steel_project_sites WHERE job=?',job)||null,
+      one('SELECT * FROM steel_project_status WHERE job=?',job)||null
+    ])).digest('hex');
+  }
+  async function projectSite(p){
+    const address=['street','number','zip','city'].map(key=>text(p[key],180));
+    let lat=p.lat,lng=p.lng;
+    if(!Number.isFinite(lat)||!Number.isFinite(lng)){
+      const lookup=await geocode({role:'admin'},{query:address.join(' ')});
+      const normalized=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      const matches=lookup.results.filter(row=>normalized(row.zip)===normalized(address[2])&&normalized(row.number)===normalized(address[1]));
+      if(matches.length!==1)fail(400,'Het werkadres kon niet eenduidig worden gevonden. Controleer het adres of vul de coördinaten in.');
+      ({lat,lng}=matches[0]);
+    }
+    if(Math.abs(lat)>90||Math.abs(lng)>180)fail(400,'Vul geldige coördinaten in.');
+    return [...address,lat,lng];
+  }
   function offerDetails(p){
     const contactDate=p.contactDate||null, executionWeek=p.executionWeek||null;
     const priority=p.priority||null, requestType=p.requestType||null;
@@ -361,6 +382,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           FROM steel_offer_followup f WHERE job=?`,row.id)||{};
         jobs.push({...row,...followup,ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
+    }
+    for(const job of jobs){
+      if(!job.won)continue;
+      const info=one('SELECT * FROM steel_project_info WHERE job=?',job.id);
+      if(info)Object.assign(job,{name:info.name,customer:info.customer,projectNumber:info.number,projectDescription:info.description});
     }
     const reports=[];
     if(hasRouteAccess(u,'dashboard')&&hasRouteAccess(u,'reports')){
@@ -738,9 +764,44 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
-    if(['projectDetail','projectStatus','projectNote'].includes(p.action)){
+    if(['projectDetail','projectStatus','projectNote','projectInfoSave'].includes(p.action)){
       context(u,cid,'projects');
       if(!j.won)fail(404,'Project niet gevonden.');
+      if(p.action==='projectInfoSave'){
+        need(u,cid,'plannen');
+        if(p.version!==projectInfoVersion(j.id))fail(409,'De projectgegevens zijn ondertussen gewijzigd. Open Projectinfo opnieuw.');
+        const optional=(value,max)=>value==null||value===''?'':text(value,max);
+        const info={name:text(p.name,180),number:optional(p.number,80),description:optional(p.description,5000),customer:optional(p.customer,180)};
+        const currentStatus=one('SELECT status FROM steel_project_status WHERE job=?',j.id)?.status||(j.planned?'Ingepland':'Aan te maken');
+        if(p.status!==currentStatus&&!['In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
+        let site=null;
+        const oldSite=one('SELECT * FROM steel_project_sites WHERE job=?',j.id);
+        const hasAddress=['street','houseNumber','zip','city'].some(key=>typeof p[key]==='string'&&p[key].trim());
+        if(hasAddress){
+          const input={...p,number:p.houseNumber};
+          if(oldSite&&['street','zip','city'].every(key=>p[key]===oldSite[key])&&p.houseNumber===oldSite.number&&p.lat==null&&p.lng==null){
+            input.lat=oldSite.lat;input.lng=oldSite.lng;
+          }
+          site=await projectSite(input);
+        }else if(oldSite)fail(400,'Vul het volledige werkadres in.');
+        transaction(()=>{
+          if(p.version!==projectInfoVersion(j.id))fail(409,'De projectgegevens zijn ondertussen gewijzigd. Open Projectinfo opnieuw.');
+          const old=one('SELECT * FROM steel_project_info WHERE job=?',j.id);
+          const labels={name:'Projectnaam',number:'Projectnummer',description:'Omschrijving',customer:'Opdrachtgever'};
+          run('INSERT INTO steel_project_info VALUES(?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET name=excluded.name,number=excluded.number,description=excluded.description,customer=excluded.customer',j.id,info.name,info.number,info.description,info.customer);
+          for(const [key,label] of Object.entries(labels)){
+            if(old?.[key]!==info[key])event(j.id,u,label+' vastgelegd: '+(info[key]||'—'));
+          }
+          if(site&&JSON.stringify(site)!==JSON.stringify(oldSite?['street','number','zip','city','lat','lng'].map(key=>oldSite[key]):null)){
+            run('INSERT INTO steel_project_sites VALUES(?,?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET street=excluded.street,number=excluded.number,zip=excluded.zip,city=excluded.city,lat=excluded.lat,lng=excluded.lng',j.id,...site);
+            event(j.id,u,'Werkadres gewijzigd naar '+site.slice(0,4).join(' '));
+          }
+          if(p.status!==currentStatus){
+            run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',j.id,p.status);
+            event(j.id,u,'Projectstatus gewijzigd naar '+p.status);
+          }
+        });
+      }
       if(p.action==='projectNote'){
         const note=text(p.note,5000);
         transaction(()=>{
@@ -761,7 +822,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch{calculationError='De gekoppelde calculatie kon niet worden geladen.';}}
-      return {job,calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');
@@ -890,17 +951,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
       let site=null;
       if(p.action==='prepareProject'){
-        const [street,number,zip,city]=['street','number','zip','city'].map(key=>text(p[key],180));
-        let lat=p.lat,lng=p.lng;
-        if(!Number.isFinite(lat)||!Number.isFinite(lng)){
-          const lookup=await geocode({role:'admin'},{query:[street,number,zip,city].join(' ')});
-          const normalized=value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-          const matches=lookup.results.filter(row=>normalized(row.zip)===normalized(zip)&&normalized(row.number)===normalized(number));
-          if(matches.length!==1)fail(400,'Het werkadres kon niet eenduidig worden gevonden. Controleer het adres of vul de coördinaten in.');
-          ({lat,lng}=matches[0]);
-        }
-        if(Math.abs(lat)>90||Math.abs(lng)>180)fail(400,'Vul geldige coördinaten in.');
-        site=[street,number,zip,city,lat,lng];
+        site=await projectSite(p);
       }
       transaction(()=>{
         if(site){

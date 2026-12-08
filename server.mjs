@@ -696,7 +696,7 @@ export function createApp(options={}){
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  function scheduledProjects(company=null){
-  return db.prepare(`SELECT j.id,j.name,coalesce(d.start_date,date(j.created/1000,'unixepoch')) AS start_date,d.end_date,site.street,site.number,site.zip,site.city,site.lat,site.lng FROM steel_jobs j LEFT JOIN steel_project_dates d ON d.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.won IS NOT NULL AND (site.job IS NOT NULL OR d.job IS NOT NULL) AND (? IS NULL OR j.company=?)`).all(company,company);
+  return db.prepare(`SELECT j.id,coalesce(info.name,j.name) AS name,coalesce(d.start_date,date(j.created/1000,'unixepoch')) AS start_date,d.end_date,site.street,site.number,site.zip,site.city,site.lat,site.lng FROM steel_jobs j LEFT JOIN steel_project_info info ON info.job=j.id LEFT JOIN steel_project_dates d ON d.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.won IS NOT NULL AND (site.job IS NOT NULL OR d.job IS NOT NULL) AND (? IS NULL OR j.company=?)`).all(company,company);
  }
  function drawingAccess(company=null){return {source:job=>steel.sentOffers.drawingSource(job,company),read:source=>steel.sentOffers.workDrawing(source)};}
  const bugs=createBugReports({db,fail});

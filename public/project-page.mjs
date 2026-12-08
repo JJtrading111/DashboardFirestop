@@ -32,7 +32,7 @@ function budgetCard(title,budget,actual,forecast,unit){
     '</div>'+bar(actual,budget)+'<p class="pd-prognosis'+(delta>0?' amber':'')+'">'+prognosis+'</p></section>';
 }
 export function projectPage(data,company,tab='Overzicht'){
-  const j=data.job,c=data.calculation,f=projectFigures(data),number=c?.number??'—';
+  const j=data.job,c=data.calculation,f=projectFigures(data),number=(j.projectNumber??c?.number)||'—';
   const status=j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
   const color={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'}[company.toLowerCase()]||'#56606E';
   const address=[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||'—';
@@ -61,9 +61,11 @@ function projectTab(data,company,tab){
   const item=(label,value)=>'<div><dt>'+label+'</dt><dd>'+h(value??'—')+'</dd></div>';
   if(tab==='Projectinfo'){
     return '<section class="pd-card"><header><h2>Projectgegevens</h2></header><dl class="pd-info">'+
-      item('Projectnummer',data.calculation?.number)+item('Projectnaam',j.name)+item('Omschrijving',data.calculation?.description)+item('Bedrijf',company)+item('Opdrachtgever',j.customer||j.winner)+
+      item('Projectnummer',(j.projectNumber??data.calculation?.number)||null)+item('Projectnaam',j.name)+item('Omschrijving',(j.projectDescription??data.calculation?.description)||null)+item('Bedrijf',company)+item('Opdrachtgever',j.customer||j.winner)+
       item('Werkadres',[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||null)+item('Status',j.projectStatus||(j.planned?'Ingepland':'Aan te maken'))+
-      item('Startdatum werk',date(hours?.start))+'</dl></section>';
+      item('Startdatum werk',date(hours?.start))+'</dl>'+
+      (data.canHours?'<p><a href="/uren/?tab=planning&amp;project='+encodeURIComponent(j.id)+'">Startdatum wijzigen in Uren</a></p>':'')+
+      (data.canPlan?projectInfoForm(data):'')+'</section>';
   }
   if(tab==='Uren'){
     const rows=(hours?.records||[]).map(row=>'<tr><td>'+date(row.work_day)+'</td><td>'+h(row.worker||'—')+'</td><td>'+num(row.minutes/60)+' u</td><td>'+money(row.rate)+'</td><td>'+money(row.rate==null?null:Math.round(row.minutes*row.rate/60))+'</td></tr>').join('');
@@ -92,7 +94,25 @@ function projectTab(data,company,tab){
   }
   return '';
 }
+
+function projectInfoForm(data){
+  const j=data.job,status=j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
+  const field=(label,key,value='',type='text',extra='')=>'<label>'+label+'<input name="'+key+'" value="'+h(value??'')+'" type="'+type+'" '+extra+'></label>';
+  const statuses=[...new Set([status,'In uitvoering','Afgerond'])];
+  return '<details class="pd-info-editor"><summary>Gegevens wijzigen</summary><form data-project-info-form>'+
+    '<input type="hidden" name="version" value="'+h(data.infoVersion)+'"><div class="pd-info">'+
+    field('Projectnummer','number',j.projectNumber??data.calculation?.number,'text','maxlength="80"')+
+    field('Projectnaam','name',j.name,'text','required maxlength="180"')+
+    field('Opdrachtgever','customer',j.customer||j.winner||'','text','maxlength="180"')+
+    '<label>Status<select aria-label="Status" name="status">'+statuses.map(value=>'<option '+(value===status?'selected':'')+'>'+h(value)+'</option>').join('')+'</select></label></div>'+
+    '<label>Omschrijving<textarea aria-label="Omschrijving" name="description" rows="4" maxlength="5000">'+h(j.projectDescription??data.calculation?.description??'')+'</textarea></label>'+
+    '<fieldset><legend>Werkadres</legend><div class="pd-info">'+field('Straat','street',j.street,'text','maxlength="180"')+field('Huisnummer','houseNumber',j.number,'text','maxlength="180"')+
+    field('Postcode','zip',j.zip,'text','maxlength="180"')+field('Plaats','city',j.city,'text','maxlength="180"')+'</div>'+
+    '<details><summary>Coördinaten handmatig invullen</summary><div class="pd-info">'+field('Breedtegraad','lat',j.lat,'number','step="any" min="-90" max="90"')+field('Lengtegraad','lng',j.lng,'number','step="any" min="-180" max="180"')+'</div></details></fieldset>'+
+    '<p data-project-info-error role="alert"></p><div class="pd-info-actions"><button type="button" data-project-info-cancel>Annuleren</button><button type="submit" class="offers-primary">Projectgegevens opslaan</button></div></form></details>';
+}
 const styles=`
+.pd-info-editor{margin-top:24px;padding-top:16px;border-top:1px solid #E1E5EB}.pd-info-editor summary{cursor:pointer;min-height:44px;color:#1F4FD8;padding:12px 0;box-sizing:border-box}.pd-info-editor form{margin-top:12px}.pd-info-editor label{display:block;color:#56606E;font-size:13px;font-weight:600}.pd-info-editor input,.pd-info-editor select{box-sizing:border-box;display:block;width:100%;height:44px;margin:8px 0 16px;padding:8px 10px;border:1px solid #CDD4DF;border-radius:8px;background:white;color:#14181F;font:inherit}.pd-info-editor fieldset{margin-top:16px;border:1px solid #E1E5EB;border-radius:8px;padding:16px}.pd-info-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:16px}.pd-info-actions button{min-height:44px;border-radius:8px;padding:8px 16px}.pd-info-actions [data-project-info-cancel]{border:1px solid #E1E5EB;background:white;color:#14181F}
 .pd-info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:0}.pd-info dt{font-size:12px;color:#56606E;margin-bottom:8px}.pd-info dd{margin:0;overflow-wrap:anywhere}.pd-log{list-style:none;padding:0;margin:0}.pd-log li{display:flex;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid #E1E5EB}.pd-log p,.pd-log time{font-size:12px;color:#56606E}.pd-log time{white-space:nowrap}.pd-note{padding:18px 0;border-top:1px solid #E1E5EB}.pd-note p{white-space:pre-wrap;overflow-wrap:anywhere}.pd-note small{color:#56606E}.project-detail textarea{display:block;width:100%;margin:12px 0;box-sizing:border-box;padding:12px;border:1px solid #CDD4DF;border-radius:8px;font:inherit}.project-detail [data-project-note-form] label{font-weight:600}@media(max-width:600px){.pd-info{grid-template-columns:1fr}.pd-log li{flex-direction:column;gap:4px}}
 .project-detail{--pd-border:#E1E5EB}
 .project-open,.pd-breadcrumb button{border:0;background:transparent;color:#1F4FD8;padding:0;text-align:left;cursor:pointer;font:inherit;min-height:44px}
