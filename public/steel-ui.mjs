@@ -79,7 +79,7 @@ const neq=(a,b)=>JSON.stringify(a)!==JSON.stringify(b);
 const osButton=(key,title,extra='')=>'<button type="button" data-os="'+key+'" '+extra+'>'+title+'</button>';
 const osBadge=(on)=>'<span class="os-tag '+(on?'yes':'warn')+'">'+(on?'Gekoppeld':'Niet gekoppeld')+'</span>';
 function editableProfile(p){
-  return {subject:p.subject,message:p.message,reminderSubject:p.reminderSubject,reminder:p.reminder,
+  return {subject:p.subject,message:p.message,reminderSubject:p.reminderSubject,reminder:p.reminder,manualSubject:p.manualSubject,manualReminder:p.manualReminder,
     design:{...p.design},rules:{...p.rules},followups:Object.fromEntries(reminderKinds.map(k=>[k,{second:null,third:null,weeks:null,...p.followups?.[k]}]))};
 }
 function settingsSnapshot(data){
@@ -207,10 +207,10 @@ class OfferSettingsEditor{
     finally{bitmap?.close();this.pendingImages--;if(this.root.isConnected)this.draw();}
   }
   template(){
-    const p=this.profile,d=p.design,isOffer=this.tab==='message',subject=isOffer?'subject':'reminderSubject';
+    const p=this.profile,d=p.design,isOffer=this.tab==='message',subject=isOffer?'subject':this.tab==='manualReminder'?'manualSubject':'reminderSubject';
     return '<section id="template"><h3>2. E-mailsjabloon</h3><p>Links pas je aan, rechts zie je direct wat de klant ontvangt.</p><div class="os-split"><div><b>Opmaak</b><div class="os-layouts">'+Object.entries(layoutLabels).map(([k,v])=>osButton('layout','<i class="sample '+k+'"></i>'+v,'data-id="'+k+'" aria-pressed="'+(k===d.layout)+'"')).join('')+'</div>'+
       '<label>Huisstijlkleur <input data-design="color" type="color" value="'+escape(d.color)+'"><output data-color></output></label>'+
-      '<label>Koptekst<input required maxlength="150" data-design="heading" value="'+escape(d.heading)+'"></label><div class="os-tabs">'+[['message','Offerte'],['reminder','Herinnering']].map(([k,v])=>osButton('tab',v,'data-id="'+k+'" aria-pressed="'+(this.tab===k)+'"')).join('')+'</div>'+
+      '<label>Koptekst<input required maxlength="150" data-design="heading" value="'+escape(d.heading)+'"></label><div class="os-tabs">'+[['message','Offerte'],['reminder','Automatische herinnering'],['manualReminder','Handmatige herinnering']].map(([k,v])=>osButton('tab',v,'data-id="'+k+'" aria-pressed="'+(this.tab===k)+'"')).join('')+'</div>'+
       '<label>Onderwerp<input required maxlength="180" data-text="'+subject+'" value="'+escape(p[subject])+'"></label><label>Tekst<textarea required rows="7" maxlength="4000" data-text="'+this.tab+'">'+escape(p[this.tab])+'</textarea></label><div class="os-row">Invoegen in de tekst '+Object.entries(mailFields).map(([key,label])=>osButton('insert','{'+key+'}','data-id="{'+key+'}" title="'+escape(label)+'"')).join('')+'</div>'+
       '<label>Ondertekening<textarea rows="3" maxlength="1000" data-design="footer">'+escape(d.footer)+'</textarea><small>Naam, functie en telefoonnummer, onder elke e-mail</small></label></div><div class="os-preview" data-preview-mail></div></div>'+this.imageSection()+'</section>';
   }
@@ -248,7 +248,7 @@ class OfferSettingsEditor{
         thumb.hidden=!src;if(src){media[slot]=src;if(thumb.getAttribute('src')!==src)thumb.src=src;}else thumb.removeAttribute('src');
       }
       root.querySelector('[data-color]').textContent=d.color.toUpperCase();root.querySelector('.os-layouts').style.setProperty('--brand',d.color);
-      root.querySelector('[data-preview-mail]').innerHTML='<h4>Voorbeeld: '+(offer?'de offerte-e-mail':'de herinnering')+'</h4><p><b>Van</b> '+escape(c.name)+' · '+escape(this.currentSender().address||'afzender nog niet ingesteld')+'</p><p><b>Onderwerp</b> '+escape(sample(p[offer?'subject':'reminderSubject']))+'</p><div class="os-letter">'+offerMailHtml(d,sample(p[this.tab]),project,c.name,details,media,p[this.tab])+'</div><small>Het voorbeeld gebruikt fictieve offerte- en contactgegevens.</small>';
+      root.querySelector('[data-preview-mail]').innerHTML='<h4>Voorbeeld: '+(offer?'de offerte-e-mail':'de herinnering')+'</h4><p><b>Van</b> '+escape(c.name)+' · '+escape(this.currentSender().address||'afzender nog niet ingesteld')+'</p><p><b>Onderwerp</b> '+escape(sample(p[offer?'subject':this.tab==='manualReminder'?'manualSubject':'reminderSubject']))+'</p><div class="os-letter">'+offerMailHtml(d,sample(p[this.tab]),project,c.name,details,media,p[this.tab])+'</div><small>Het voorbeeld gebruikt fictieve offerte- en contactgegevens.</small>';
       items.push(['sender','1. Afzender',this.currentSender().address||'Niet gekoppeld',this.currentSender().ready?'ok':'warn'],['template','2. E-mailsjabloon',layoutLabels[d.layout],'ok'],['reminders','3. Herinneringen',enabled?enabled+' van 4 soorten aan':'Uit',enabled?'ok':'off'],['series','Offertenummering','Volgend nummer '+this.config.series.next,'ok']);
     }
     root.querySelector('[data-os-nav]').innerHTML=items.map(([id,name,status,icon],i)=>(i===0?'<h4>Opvolging door ons</h4>':i===2?'<h4>E-mail naar de klant · '+escape(this.companyInfo.name)+'</h4>':'')+osButton('jump','<i class="os-icon '+icon+'">'+({ok:'✓',warn:'!',off:'–'}[icon])+'</i><span>'+name+'<small>'+escape(status)+'</small></span>','data-to="'+id+'"')).join('');
@@ -278,7 +278,7 @@ class OfferSettingsEditor{
     if(k==='insert'){
       let el=this.insertTarget;
       const image=['{logo}','{handtekening}'].includes(id);
-      if(!el?.isConnected||image&&['subject','reminderSubject'].includes(el.dataset.text))el=this.root.querySelector('[data-text="'+this.tab+'"]');
+      if(!el?.isConnected||image&&['subject','reminderSubject','manualSubject'].includes(el.dataset.text))el=this.root.querySelector('[data-text="'+this.tab+'"]');
       const at=this.insertTarget===el?el.selectionStart:el.value.length,end=this.insertTarget===el?el.selectionEnd:at;
       el.setRangeText(id,at,end,'end');this.input({target:el});el.focus();return;
     }
