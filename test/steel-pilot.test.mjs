@@ -79,6 +79,7 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
     steelCalculator:({purpose,exchange,code})=>{
       const ticket=exchange(code,purpose);
       if(purpose==='sent-list')return [row];
+      if(purpose==='project-summary')return {number:'26000001',laborCents:52000,materialCents:20000,otherCents:5000};
       if(purpose==='sent-snapshot')return {projectId:7,cents:123450,days:1,pdf:Buffer.from('%PDF-test').toString('base64')};
       assert.equal(purpose,'accept-sent');assert.equal(ticket.nativeId,17);assert.equal(ticket.projectId,7);
       Object.assign(row,{acceptedCents:ticket.acceptedCents,acceptedAt:'2026-12-04T12:00:00Z',acceptedBy:ticket.actor});
@@ -105,6 +106,14 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const withoutDates=await u.request('/uren/api/planning?week=2027-01-04');
   assert.ok(withoutDates.projects.some(p=>p.id===job.id&&p.to_day===null));
   assert.equal(withoutDates.shifts.length,0);
+  const detail=await u.act('c-noord','projectDetail',{job:job.id});
+  assert.equal(detail.calculation.number,'26000001');
+  assert.equal(detail.hours.minutes,0);
+  await u.act('c-noord','projectStatus',{job:job.id,status:'In uitvoering'});
+  assert.equal((await u.state()).jobs.find(j=>j.id===job.id).projectStatus,'In uitvoering');
+  await u.act('c-noord','projectStatus',{job:job.id,status:'Afgerond'});
+  assert.equal((await u.state()).jobs.find(j=>j.id===job.id).projectStatus,'Afgerond');
+  await u.act('c-noord','projectStatus',{job:job.id,status:'onjuist'},400);
   const range={job:job.id,startDate:'2027-01-01',endDate:'2027-01-15'};
   await u.act('c-noord','scheduleProject',{...range,endDate:'2026-12-31'},400);
   await u.act('c-noord','scheduleProject',{...range,startDate:'2027-02-30'},400);
@@ -257,6 +266,7 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   await seller.act(A,'award',{job,to:recipients[1]});
   assert.equal((await admin.state()).reports.find(r=>r.company===A).won,1);
   await worker.request('/uren/api/dashboard',undefined,403);
+  await foreign.act(A,'projectDetail',{job},403);
   await admin.act(A,'remind',{job,version:1,to:[recipients[0]]},409);
   const start=Date.parse(new Date(Date.now()-86400000).toISOString().slice(0,10)+'T08:00:00Z'),day=new Date(start).toISOString().slice(0,10);
   const p={job,worker:worker.id,day,street:'Teststraat',number:'1',zip:'1234AB',city:'Dokkum',lat:53,lng:6};
@@ -277,6 +287,10 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   assert.equal((await admin.state()).jobs.find(j=>j.id===job).alert,false);
   await worker.request(prefix+'worker/clock',{kind:'stop',id:randomUUID(),registration:startId,device:start+120*60000,queued:true,lat:53,lng:6,accuracy:10});
   const report=(await admin.state()).jobs.find(j=>j.id===job);assert.equal(report.used,120);assert.equal(report.alert,true);
+  const projectDetail=await admin.act(A,'projectDetail',{job});
+  assert.equal(projectDetail.hours.minutes,120);
+  assert.equal(projectDetail.hours.laborCents,null);
+  assert.equal(projectDetail.hours.start,day);
   assert.equal((await seller.state()).jobs.find(j=>j.id===job).alert,false);
   await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs.find(j=>j.id===job).handled);
   await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[]});

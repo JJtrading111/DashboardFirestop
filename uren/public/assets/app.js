@@ -889,6 +889,18 @@ async function startApp(){
       try{user=(await api('auth/redeem',{token})).user;}catch(error){toast(error.message,true);}
     }
     await useSession(user);
+    if(user?.role==='admin'&&query.get('tab')==='planning'){
+      state.tab='planning';
+      state.planWeek=requestedWeek||state.planWeek;
+      await refreshPlanning();
+      render();
+      const project=query.get('project');
+      if(project){
+        state.requestedProject=state.plan?.projects?.some(row=>row.id===project)?project:null;
+        if(state.requestedProject)planningEdit();
+        else toast('Vul eerst het werkadres van dit project in bij Projecten.',true);
+      }
+    }
     if(user?.role==='worker'&&query.get('tab')==='planning')state.workerTab='planning';
     if(user?.role==='admin'&&query.get('tab')==='notices'){state.tab='notices';render();}
   }catch(error){
@@ -1780,7 +1792,7 @@ function planningEdit(id){
   const workerPicker='<fieldset class="plan-fields"><legend>Zzp’ers</legend><div class="plan-worker-options">'+(personOptions.length?personOptions.map(([value,name])=>planCheck('workers',value,name)).join(''):'<p class="muted">Geen actieve zzp’ers</p>')+'</div></fieldset>';
   const dayPicker='<fieldset class="plan-fields"><legend>Dagen</legend><div class="plan-options">'+days.map(([value,label])=>planCheck('days',value,label,value===planningBoardDay(week))).join('')+'</div></fieldset>';
   modal('Diensten inplannen',form('plan-save',workerPicker+
-    select('Project','project',[['','Kies een project'],...projectOptions],'')+dayPicker+
+    select('Project','project',[['','Kies een project'],...projectOptions],state.requestedProject||'')+dayPicker+
     pair(fld('Begintijd (optioneel)','starts','','type="time"'),fld('Eindtijd (optioneel)','ends','','type="time"'))+
     '<div class="actions">'+submit('Opslaan als concept')+'</div>'));
 }

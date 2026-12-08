@@ -1,3 +1,4 @@
+import {projectMetrics} from './project-metrics.mjs';
 import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
@@ -75,5 +76,5 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings,plan
     res.setHeader('Content-Type',types[file.split('.').pop()]);
     res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
   };
-  return {serve,plannedMinutes:(project,kind,dayMinutes)=>plannedMinutes(sqlite,project,kind,dayMinutes),steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
+  return {metrics:job=>projectMetrics(sqlite,job),serve,plannedMinutes:(project,kind,dayMinutes)=>plannedMinutes(sqlite,project,kind,dayMinutes),steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
 }

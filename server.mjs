@@ -704,6 +704,13 @@ export function createApp(options={}){
  function historicalHours(){
   return serveUren??=urenHandler(dataDir,{scheduledProjects,drawings:drawingAccess(),planningBudget:budgetForCompany(null)});
  }
+ function projectHours(company,job){
+  const sources=[historicalHours().metrics(job),steelHours.get(company).metrics(job)];
+  const unique=key=>[...new Map(sources.flatMap(source=>source[key]).map(row=>[row.id,row])).values()];
+  const shifts=unique('shifts').sort((a,b)=>a.day.localeCompare(b.day)),records=unique('records');
+  return {start:shifts[0]?.day??null,end:shifts.at(-1)?.day??null,minutes:records.reduce((n,r)=>n+(r.minutes||0),0),
+    laborCents:records.every(r=>r.rate!=null)?Math.round(records.reduce((n,r)=>n+r.minutes*r.rate/60,0)):null};
+ }
  function budgetForCompany(company){
   return project=>{
    const job=db.prepare(`SELECT j.name,j.company,v.minutes FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
@@ -716,12 +723,12 @@ export function createApp(options={}){
  }
  const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
- const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore});
+ const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore,projectHours});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
+  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}

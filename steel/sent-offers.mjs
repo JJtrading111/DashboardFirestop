@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
-const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','accept-sent','archive-lost']);
+const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','project-summary','accept-sent','archive-lost']);
 
 export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations,numbers}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
@@ -199,5 +199,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {drawingSource,workDrawing,rememberVariant,synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {summary:source=>fetchFromCalculator('project-summary',source.calc,source.native_id,source.recorded?{variantId:source.variant}:null),drawingSource,workDrawing,rememberVariant,synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }

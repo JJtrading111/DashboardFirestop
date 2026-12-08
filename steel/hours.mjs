@@ -14,7 +14,7 @@ export function steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetFo
     const planningBudget=budgetForCompany?.(cid);
     const service=urenHandler(dir,{steel:true,planningBudget,drawings:drawingAccess?.(cid),scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
     const users=rows=>rows.map(u=>({...u,urenAgency:null})).filter(u=>u.urenRole!=='agency');
-    const api={plannedMinutes:service.plannedMinutes,serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
+    const api={metrics:service.metrics,plannedMinutes:service.plannedMinutes,serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
       hasWork:uid=>!!sql.prepare('SELECT 1 FROM planning_diensten WHERE user_id=? LIMIT 1').get(uid),
       used:jid=>sql.prepare(`SELECT coalesce(sum(coalesce((SELECT c.minutes FROM correcties c WHERE c.registration_id=r.id AND c.status='approved' ORDER BY c.decided DESC,c.id DESC LIMIT 1),r.work_minutes)),0) AS n
         FROM registraties r WHERE r.project_id=? AND r.stop_server IS NOT NULL AND r.demo=0`).get(jid).n,

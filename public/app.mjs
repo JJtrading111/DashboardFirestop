@@ -190,7 +190,7 @@ function syncHoursFrame(){
   hoursFrame.className='hours-frame';
   hoursFrame.title='Urenregistratie';
   hoursFrame.allow='geolocation';
-  hoursFrame.src=isChief()?hoursSource:'/uren/bedrijf/'+encodeURIComponent(currentUser().companyId)+'/index.html';
+  hoursFrame.src=isChief()?hoursSource:'/uren/bedrijf/'+encodeURIComponent(currentUser().companyId)+'/index.html'+hoursSource.slice('/uren/index.html'.length);
   hoursSource='/uren/index.html';
   document.body.appendChild(hoursFrame);
  }

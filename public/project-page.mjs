@@ -1,0 +1,121 @@
+
+const h=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const money=(value,whole=false)=>value==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR',minimumFractionDigits:whole?0:2,maximumFractionDigits:whole?0:2}).format(value/100);
+const num=value=>value==null?'—':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format(value);
+const sum=values=>values.some(v=>v==null)?null:values.reduce((a,b)=>a+b,0);
+const minus=(a,b)=>a==null||b==null?null:a-b;
+const percent=(actual,budget)=>actual==null||budget==null||budget===0?null:actual/budget*100;
+const date=value=>value?new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'—';
+export function projectFigures(data){
+  const c=data.calculation,j=data.job,hrs=data.hours;
+  const budgetHours=j.minutes==null?null:j.minutes/60,actualHours=hrs?.minutes==null?null:hrs.minutes/60;
+  const components=[
+    {name:'Uren',budget:c?.laborCents??null,actual:hrs?.laborCents??null,forecast:c?.laborCents??null,budgetUnits:budgetHours,actualUnits:actualHours},
+    {name:'Materiaal',budget:c?.materialCents??null,actual:null,forecast:c?.materialCents??null},
+    {name:'Meerwerk',budget:null,actual:null,forecast:null},
+    {name:'Overige kosten',budget:c?.otherCents??null,actual:null,forecast:c?.otherCents??null}
+  ];
+  const totalBudget=sum(components.map(r=>r.budget)),actualCost=sum(components.map(r=>r.actual)),forecastCost=sum(components.map(r=>r.forecast));
+  const projectTotal=null,result=minus(projectTotal,forecastCost);
+  return {budgetHours,actualHours,components,totalBudget,actualCost,forecastCost,projectTotal,result,margin:percent(result,projectTotal)};
+}
+function bar(actual,budget){
+  const value=percent(actual,budget),width=value==null?0:Math.max(0,Math.min(100,value));
+  return '<div class="pd-bar'+(value>100?' over':'')+'" aria-hidden="true"><span style="width:'+width+'%"></span></div>';
+}
+function budgetCard(title,budget,actual,forecast,unit){
+  const format=value=>unit==='u'?(value==null?'—':num(value)+' u'):money(value,true);
+  const pct=percent(actual,budget),delta=minus(forecast,budget);
+  const prognosis=forecast==null||delta==null?'Prognose —':'Prognose '+format(forecast)+', '+(delta===0?'gelijk aan budget':format(Math.abs(delta))+(delta>0?' boven budget':' onder budget'));
+  return '<section class="pd-card"><header><h2>'+title+'</h2><span class="pd-percent">'+(pct==null?'—':Math.round(pct)+'%')+'</span></header><div class="pd-three">'+
+    [['Budget',budget],['Gerealiseerd',actual],['Restant',minus(budget,actual)]].map(([label,v])=>'<div><small>'+label+'</small><strong>'+format(v)+'</strong></div>').join('')+
+    '</div>'+bar(actual,budget)+'<p class="pd-prognosis'+(delta>0?' amber':'')+'">'+prognosis+'</p></section>';
+}
+export function projectPage(data,company){
+  const j=data.job,c=data.calculation,f=projectFigures(data),number=c?.number??'—';
+  const status=j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
+  const color={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'}[company.toLowerCase()]||'#56606E';
+  const address=[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||'—';
+  const planning='/uren/?tab=planning&project='+encodeURIComponent(j.id);
+  const table=f.components.map(r=>{
+    const pct=percent(r.actual,r.budget);
+    return '<tr><th scope="row">'+r.name+'</th><td>'+money(r.budget)+(r.name==='Uren'?'<small>'+num(f.budgetHours)+' u</small>':'')+'</td><td>'+money(r.actual)+(r.name==='Uren'?'<small>'+num(f.actualHours)+' u</small>':'')+'</td><td>'+money(minus(r.budget,r.actual))+(r.name==='Uren'?'<small>'+num(minus(f.budgetHours,f.actualHours))+' u</small>':'')+'</td><td><div class="pd-consumption">'+bar(r.actual,r.budget)+'<span>'+(pct==null?'—':Math.round(pct)+'%')+'</span></div></td></tr>';
+  }).join('');
+  return '<style>'+styles+'</style><section class="offers-page project-detail"><nav class="pd-breadcrumb" aria-label="Kruimelpad"><button type="button" data-project-back>Projecten</button> › Project '+h(number)+'</nav>'+
+    '<header class="pd-heading"><div><div class="pd-eyebrow">Project '+h(number)+' <span class="pd-status">'+h(status)+'</span></div><h1>'+h(j.name)+'</h1></div><div class="pd-actions">'+
+    (data.canHours?'<a class="offers-primary" href="'+h(planning)+'">Inplannen</a>':'')+
+    (data.canPlan?'<details class="pd-action-menu"><summary>Acties</summary><div><button type="button" data-project-status-change="In uitvoering">In uitvoering zetten</button><button type="button" data-project-status-change="Afgerond">Afronden</button></div></details>':'')+'</div></header>'+
+    '<div class="pd-meta"><span><i style="background:'+color+'"></i>'+h(company)+'</span><span>♙ '+h(j.customer||j.winner||'—')+'</span><span>⌖ '+h(address)+'</span><span>Uitvoerder —</span><span>Start '+date(data.hours?.start)+'</span></div>'+
+    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Uren','Materiaal','Notities','Logboek'].map((tab,i)=>'<button type="button" '+(i===0?'aria-current="page"':'disabled')+'>'+tab+'</button>').join('')+'</nav>'+
+    (data.calculationError?'<p role="status">'+h(data.calculationError)+'</p>':'')+
+    '<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>—</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
+    '<div class="pd-invoicing"><div><span>Gefactureerd · —<strong>—</strong></span><span>Openstaand<strong>—</strong></span></div>'+bar(null,null)+'</div></section>'+
+    '<div class="pd-grid-three">'+budgetCard('Uren',f.budgetHours,f.actualHours,f.budgetHours,'u')+budgetCard('Materiaal',c?.materialCents??null,null,c?.materialCents??null,'eur')+
+    '<section class="pd-card pd-result"><h2>Projectresultaat (prognose)</h2><div class="pd-result-values"><strong>'+money(f.result)+'</strong><span>'+ (f.margin==null?'—':f.margin.toFixed(1).replace('.',',')+'%')+'</span></div><p>Verwachte kosten <b>'+money(f.forecastCost)+'</b></p><p>Ten opzichte van begroot <b>—</b></p><small>Prognose op basis van de gekoppelde calculatie. Ontbrekende kosten blijven onbekend.</small></section></div>'+
+    '<div class="pd-grid-two"><section class="pd-card pd-costs"><header><div><h2>Kostenoverzicht</h2><p>realisatie tegenover budget</p></div></header><div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Budget</th><th>Realisatie</th><th>Restant</th><th>Verbruikt</th></tr></thead><tbody>'+table+'</tbody><tfoot><tr><th>Totaal kosten</th><td>'+money(f.totalBudget)+'</td><td>'+money(f.actualCost)+'</td><td>'+money(minus(f.totalBudget,f.actualCost))+'</td><td>—</td></tr></tfoot></table></div></section>'+
+    '<section class="pd-card"><header><div><h2>Voortgang tegenover budget</h2><p>kosten, opgeteld per week</p></div><small>Realisatie · Budget</small></header><div class="pd-chart-empty">—<p>Weekgegevens voor geplande en gerealiseerde kosten zijn nog niet beschikbaar.</p></div></section></div></section>';
+}
+const styles=`
+.project-detail{--pd-border:#E1E5EB}
+.project-open,.pd-breadcrumb button{border:0;background:transparent;color:#1F4FD8;padding:0;text-align:left;cursor:pointer;font:inherit;min-height:44px}
+.project-detail h1,.project-detail h2,.project-detail strong{font-family:"Space Grotesk",Inter,sans-serif}
+.pd-breadcrumb{color:#56606E;margin-bottom:16px}
+.pd-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+.pd-heading h1{font-size:34px;margin:10px 0 16px}
+.pd-eyebrow{display:flex;gap:12px;align-items:center}
+.pd-status{background:#E6EEFC;color:#163A9E;padding:5px 10px;border-radius:6px;font-size:12px}
+.pd-actions{display:flex;align-items:center;gap:10px}
+.pd-actions a{text-decoration:none}
+.pd-meta{display:flex;flex-wrap:wrap;gap:12px 24px;color:#56606E;margin-bottom:24px}
+.pd-meta i{width:8px;height:8px;display:inline-block;border-radius:50%;margin-right:8px}
+.pd-tabs{display:flex;gap:4px;padding:4px;background:#E4E8EE;border-radius:9px;overflow:auto;margin-bottom:24px}
+.pd-tabs button{min-height:44px;border:0;border-radius:6px;padding:8px 16px;white-space:nowrap;background:transparent;color:#56606E;font:inherit}
+.pd-tabs [aria-current]{background:#14181F;color:white;font-weight:650}
+.pd-tabs button:disabled{opacity:.7}
+.pd-card{background:white;border:1px solid #E1E5EB;border-radius:12px;padding:22px;min-width:0}
+.pd-card h2{font-size:17px;margin:0}
+.pd-card header{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:22px}
+.pd-card header p,.pd-prognosis{color:#56606E;font-size:12px;margin:6px 0 0}
+.pd-financial{display:grid;grid-template-columns:1.5fr 1fr;gap:32px;margin-bottom:18px}
+.pd-equation{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.pd-equation small{display:block;color:#56606E;margin-bottom:10px}
+.pd-equation strong{font-size:22px}
+.pd-equation>span{color:#929BA9}
+.pd-equation .pd-project-total strong{font-size:36px}
+.pd-invoicing>div:first-child{display:flex;justify-content:space-between;gap:12px;color:#56606E}
+.pd-invoicing strong{display:block;color:#14181F;margin-top:8px;font-size:20px}
+.pd-grid-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:18px}
+.pd-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pd-three small{display:block;font-size:12px;color:#56606E;margin-bottom:8px}
+.pd-three strong{font-size:21px}
+.pd-percent{background:#EEF1F5;border-radius:6px;padding:4px 8px;color:#56606E}
+.pd-bar{height:7px;background:#EEF1F5;border-radius:4px;overflow:hidden;margin:18px 0 12px}
+.pd-bar span{height:100%;display:block;background:#14181F}
+.pd-bar.over span{background:#B42318}
+.pd-prognosis.amber{color:#6B4400;font-weight:700}
+.pd-result{background:#14181F;color:white;border-color:#14181F}
+.pd-result-values{display:flex;justify-content:space-between;align-items:center;margin:26px 0}
+.pd-result-values strong{font-size:36px}
+.pd-result-values span{font-size:24px}
+.pd-result p{display:flex;justify-content:space-between;color:#C5CBD4;border-top:1px solid #343C47;padding-top:12px}
+.pd-result small{color:#C5CBD4;font-size:12px}
+.pd-grid-two{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+.pd-table-scroll{overflow:auto}
+.pd-costs table{min-width:580px;width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.pd-costs th,.pd-costs td{padding:12px 8px;text-align:right;border-bottom:1px solid #E1E5EB}
+.pd-costs th:first-child{text-align:left}
+.pd-costs th:last-child,.pd-costs td:last-child{text-align:left}
+.pd-costs thead th{font-size:12px;color:#56606E}
+.pd-costs td small{display:block;color:#56606E;font-size:11px;margin-top:4px}
+.pd-consumption{display:flex;gap:8px;align-items:center}
+.pd-consumption .pd-bar{width:65px;margin:0}
+.pd-chart-empty{min-height:250px;display:flex;flex-direction:column;justify-content:center;text-align:center;color:#56606E}
+.pd-chart-empty p{max-width:320px;margin:16px auto;font-size:13px}
+.pd-action-menu{position:relative}
+.pd-action-menu summary{border:1px solid #E1E5EB;border-radius:8px;padding:12px;min-height:44px;cursor:pointer;background:white}
+.pd-action-menu>div{position:absolute;right:0;top:100%;z-index:5;min-width:200px;background:white;border:1px solid #E1E5EB;border-radius:8px;padding:8px;box-shadow:0 12px 24px #14181f20}
+.pd-action-menu button{display:block;min-height:44px;width:100%;border:0;background:white;text-align:left;padding:8px;font:inherit}
+.pd-action-menu button:hover{background:#F2F4F7}
+@media(max-width:1100px){.pd-financial,.pd-grid-two{grid-template-columns:1fr}.pd-grid-three{grid-template-columns:1fr}}
+@media(max-width:600px){.pd-card{padding:16px}.pd-heading h1{font-size:28px}.pd-equation{gap:12px}.pd-equation strong{font-size:18px}.pd-equation .pd-project-total strong{font-size:28px}.pd-three strong{font-size:18px}}
+`;
