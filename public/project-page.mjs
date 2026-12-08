@@ -46,7 +46,7 @@ export function projectPage(data,company,tab='Overzicht'){
     (data.canHours?'<a class="offers-primary" href="'+h(planning)+'">Inplannen</a>':'')+
     (data.canPlan?'<details class="pd-action-menu"><summary>Acties</summary><div><button type="button" data-project-status-change="In uitvoering">In uitvoering zetten</button><button type="button" data-project-status-change="Afgerond">Afronden</button></div></details>':'')+'</div></header>'+
     '<div class="pd-meta"><span><i style="background:'+color+'"></i>'+h(company)+'</span><span>♙ '+h(j.customer||j.winner||'—')+'</span><span>⌖ '+h(address)+'</span><span>Uitvoerder —</span><span>Start '+date(data.hours?.start)+'</span></div>'+
-    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Uren','Materiaal','Notities','Logboek'].map(name=>'<button type="button" '+(name===tab?'aria-current="page" ':'')+(['Overzicht','Projectinfo','Uren','Logboek','Notities','Materiaal'].includes(name)?'data-project-tab="'+name+'"':'disabled')+'>'+name+'</button>').join('')+'</nav>'+
+    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Uren','Materiaal','Notities','Logboek'].map(name=>'<button type="button" '+(name===tab?'aria-current="page" ':'')+(['Overzicht','Projectinfo','Uren','Logboek','Notities','Materiaal'].includes(name)?'aria-label="'+name+'" data-project-tab="'+name+'"':'disabled')+'>'+name+(name==='Notities'&&((data.notes?.length||0)+(data.offerNotes?.length||0))?'<span class="pd-tab-count">'+((data.notes?.length||0)+(data.offerNotes?.length||0))+'</span>':'')+'</button>').join('')+'</nav>'+
     (data.calculationError?'<p role="status">'+h(data.calculationError)+'</p>':'')+
     (tab==='Overzicht'?'<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>—</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
     '<div class="pd-invoicing"><div><span>Gefactureerd · —<strong>—</strong></span><span>Openstaand<strong>—</strong></span></div>'+bar(null,null)+'</div></section>'+
@@ -109,6 +109,7 @@ const styles=`
 .pd-tabs{display:flex;gap:4px;padding:4px;background:#E4E8EE;border-radius:9px;overflow:auto;margin-bottom:24px}
 .pd-tabs button{min-height:44px;border:0;border-radius:6px;padding:8px 16px;white-space:nowrap;background:transparent;color:#56606E;font:inherit}
 .pd-tabs [aria-current]{background:#14181F;color:white;font-weight:650}
+.pd-tab-count{display:inline-block;min-width:18px;border-radius:12px;padding:1px 5px;margin-left:6px;background:#D9DEE6;color:#56606E;font-size:11px}
 .pd-tabs button:disabled{opacity:.7}
 .pd-card{background:white;border:1px solid #E1E5EB;border-radius:12px;padding:22px;min-width:0}
 .pd-card h2{font-size:17px;margin:0}
