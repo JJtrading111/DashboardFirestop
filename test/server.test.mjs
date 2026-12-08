@@ -148,7 +148,7 @@ test('account activation, invitations, company boundaries and persistent shared 
   const owner = env.client(), anonymous = env.client();
   let seller, deltaAdmin, deltaSeller, sellerId, deltaAdminId, originalInvite;
 
-  await t.test('only public assets and health are accessible before sign-in', async () => {
+  await t.test('serves public assets, a version identifier and health before sign-in', async () => {
     assert.equal(accepted(await anonymous.request('/health')).ok, true);
     const session = accepted(await anonymous.request('/api/session'));
     assert.equal(session.authenticated, false);
@@ -157,6 +157,9 @@ test('account activation, invitations, company boundaries and persistent shared 
     const index = await anonymous.request('/');
     assert.equal(index.status, 200);
     assert.match(index.text, /<title>MSGroup System<\/title>/);
+    const version=accepted(await anonymous.request('/api/version')).version;
+    assert.match(version,/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
+    assert.ok(index.text.includes('name="dashboard-version" content="'+version+'"'));
     for (const route of ['/server.mjs', '/.env', '/.git/config', '/data/app.sqlite', '/%2e%2e%2fserver.mjs']) {
       const result = await anonymous.request(route);
       assert.equal(result.status, 404, `${route} must not expose private files or a misleading success`);

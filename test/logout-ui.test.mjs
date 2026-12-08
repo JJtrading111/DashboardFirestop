@@ -39,7 +39,7 @@ test('logout ends the browser session and returns a user to the home page', {ski
   const page=await browser.newPage({viewport:{width:1440,height:1000}});t.after(()=>page.close());
   await page.context().addCookies([{name:'bouw_session',value:cookie.slice('bouw_session='.length),url:origin+'/',httpOnly:true,sameSite:'Lax',...remember?{expires:Math.floor(Date.now()/1000)+30*86400}:{}}]);
   await page.addInitScript(()=>{window.__logoutIntervals=[];window.setInterval=(callback,ms,...args)=>{window.__logoutIntervals.push({callback:()=>callback(...args),ms});return window.__logoutIntervals.length;};});
-  const requests=[],errors=[];let nextLogout=null,nextAction=null,nextRead=null;
+  const requests=[],errors=[];let nextLogout=null,nextAction=null,nextRead=null,serverVersion=null;
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async intercepted=>{
    const request=intercepted.request(),url=new URL(request.url());if(url.origin!==origin)return intercepted.abort();
@@ -52,10 +52,14 @@ test('logout ends the browser session and returns a user to the home page', {ski
    const response=gate?.mode==='reject'?{status:503,headers:{'content-type':'application/json'},bytes:Buffer.from(JSON.stringify({error:'Uitloggen is tijdelijk niet mogelijk. Probeer het opnieuw.'}))}:
     await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes});
    if(gate){gate.started();await gate.released;}
-   try{await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});}catch(error){if(!request.failure())throw error;}finally{gate?.finished();}
+   let body=response.bytes;
+   if(serverVersion&&url.pathname==='/api/version')body=JSON.stringify({version:serverVersion});
+   else if(serverVersion&&url.pathname==='/')body=body.toString().replace(/(name="dashboard-version" content=")[a-f0-9]+"/,'$1'+serverVersion+'"');
+   try{await intercepted.fulfill({status:response.status,headers:response.headers,body});}catch(error){if(!request.failure())throw error;}finally{gate?.finished();}
   });
   await page.goto(origin+'/#callbacks');await page.locator('.profile-button').waitFor({state:'visible'});
   return{page,lead,cookie,sellerHeaders,ownerHeaders,dispatch,requests,errors,
+   setVersion(version){serverVersion=version;},
    async account(){await page.locator('.profile-button[data-action="account"]').click();await page.locator('.modal [data-action="logout"]').waitFor({state:'visible'});},
    async session(){const r=await dispatch('/api/session',{headers:sellerHeaders});assert.equal(r.status,200);return r.json();},
    hold(kind='logout',mode='hold'){let start,release,finished,timer;
@@ -67,6 +71,56 @@ test('logout ends the browser session and returns a user to the home page', {ski
  }
  const logoutButton=f=>f.page.locator('.modal [data-action="logout"]');
  async function home(f){await f.page.waitForURL(url=>url.origin===origin&&url.pathname==='/'&&!url.search&&!url.hash);await f.page.locator('#login-form').waitFor({state:'visible'});assert.equal(await f.page.locator('.app-shell,.modal,.workbook-drawer').count(),0);}
+
+ await t.test('an available update can be dismissed while editing and applied after saving',async t=>{
+  const f=await fixture(t),{page}=f;
+  const refreshCheck=()=>page.evaluate(async()=>{
+   const timer=window.__logoutIntervals.find(interval=>interval.ms===60000);
+   await timer.callback();
+  });
+  const dialog=page.getByRole('dialog',{name:'Nieuwe versie beschikbaar'});
+  await refreshCheck();
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal((await f.dispatch('/api/version')).headers['cache-control'],'no-store');
+  await page.goto(origin+'/#leads');
+  await page.locator('[data-action="open-lead"][data-id="'+f.lead.id+'"]').first().click();
+  const note=page.locator('#note-form textarea[name="text"]');
+  const draft='Een notitie die ik wil opslaan voor het verversen.';
+  await note.fill(draft);
+  f.setVersion('a'.repeat(40));
+  await refreshCheck();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await note.inputValue(),draft);
+
+  f.setVersion('b'.repeat(40));
+  await refreshCheck();
+  await dialog.waitFor();
+  await dialog.getByRole('button',{name:'Later'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await note.inputValue(),draft);
+  const badge=page.getByRole('button',{name:'Update beschikbaar'});
+  await badge.waitFor();
+  await refreshCheck();
+  assert.equal(await dialog.isVisible(),false);
+
+  await page.locator('[data-action="save-close-lead"]').click();
+  await page.locator('.workbook-drawer').waitFor({state:'hidden'});
+  await badge.click();
+  await dialog.waitFor();
+  const reload=page.waitForNavigation({waitUntil:'domcontentloaded'});
+  await dialog.getByRole('button',{name:'Nu verversen'}).click();
+  await reload;
+  await page.locator('.profile-button').waitFor();
+  assert.equal(await page.locator('meta[name="dashboard-version"]').getAttribute('content'),'b'.repeat(40));
+  assert.equal(new URL(page.url()).hash,'#leads');
+  await refreshCheck();
+  assert.equal(await dialog.isVisible(),false);
+  await page.locator('[data-action="open-lead"][data-id="'+f.lead.id+'"]').first().click();
+  await page.getByText(draft,{exact:true}).waitFor();
+  assert.deepEqual(f.errors,[]);
+ });
 
  for(const remember of [false,true])await t.test((remember?'remembered':'ordinary')+' user logs out, clears the cookie and arrives at the home page',async t=>{
   const f=await fixture(t,{remember});assert.equal((await f.session()).authenticated,true);

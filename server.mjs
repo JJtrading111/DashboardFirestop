@@ -728,7 +728,17 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs'].map(file=>['/'+file,file])]);
+  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+ const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
+ const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
+  const hash=createHash('sha256');
+  for(const file of ['server.mjs',...[...new Set(assets.values())].sort().map(asset=>path.join('public',asset))]){
+   const filename=path.join(ROOT,file);
+   if(existsSync(filename))hash.update(file).update('\0').update(readFileSync(filename)).update('\0');
+  }
+  return hash.digest('hex');
+ })();
+ const dashboardHTML=readFileSync(path.join(ROOT,'public/index.html'),'utf8').replace('content="__DASHBOARD_VERSION__"','content="'+dashboardVersion+'"');
  const contentTypes={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8'};
  function headers(res,isApi=false){res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(self)');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' https://firestop-calculatie-production.up.railway.app; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://firestop-calculatie-production.up.railway.app");res.setHeader('Cache-Control',isApi?'no-store':'no-cache');if(secureCookies)res.setHeader('Strict-Transport-Security','max-age=31536000');}
  function json(res,status,data){headers(res,true);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
@@ -760,7 +770,7 @@ export function createApp(options={}){
    historicalHours();
    const origin=canonicalOrigin?.host===req.headers.host?canonicalOrigin.origin:`${secureCookies?'https':'http'}://${req.headers.host}`;
    if(url.pathname==='/uren/'&&req.method==='GET'){
-    res.setHeader('Content-Type','text/html; charset=utf-8');res.end(readFileSync(path.join(ROOT,'public/index.html')));return;
+    res.setHeader('Content-Type','text/html; charset=utf-8');res.end(dashboardHTML);return;
    }
    const directory=readState();
    if(url.pathname==='/uren/api/directory'){
@@ -795,6 +805,7 @@ export function createApp(options={}){
   // Compare the actual host only: HTTPS terminates at Railway before this server.
   if(canonicalOrigin&&['GET','HEAD'].includes(req.method)&&assets.has(url.pathname)&&req.headers.host?.toLowerCase()!==canonicalOrigin.host&&!aliasHosts.has(req.headers.host?.toLowerCase())){headers(res);res.writeHead(308,{Location:canonicalOrigin.origin+url.pathname+url.search});res.end();return;}
   if(req.method==='GET'&&url.pathname==='/health')return json(res,200,{ok:true});
+  if(req.method==='GET'&&url.pathname==='/api/version')return json(res,200,{version:dashboardVersion});
   if(url.pathname.startsWith('/api/')){
    headers(res,true);const ip=req.socket.remoteAddress||'unknown';
    if(url.pathname==='/api/steel/identity'&&req.method==='POST'){const input=await body(req,2048);const identity=steel.sentOffers.handles(input.purpose)?steel.sentOffers:steel.identity;return json(res,200,identity.exchange(input.code,input.purpose));}
@@ -957,7 +968,7 @@ export function createApp(options={}){
    if(url.pathname==='/api/action'){const session=authorized(req);csrf(req,session);rate(`action:${session.user.id}`,300,60000);const p=await body(req,384*1024);if(typeof p.type!=='string'||typeof p.companyId!=='string'||!p.payload||typeof p.payload!=='object'||Array.isArray(p.payload))fail(400,'Dit verzoek bevat ongeldige gegevens.');if(p.type.startsWith('invitation.'))rate(`invite:${session.user.id}`,40);return json(res,200,action(session.user,p.type,p.companyId,p.payload,publicOrigin||`${secureCookies?'https':'http'}://${req.headers.host}`));}
    fail(404,'Deze functie bestaat niet.');
   }
-  if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:readFileSync(path.join(ROOT,'public',asset)));
+  if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:asset==='index.html'?dashboardHTML:readFileSync(path.join(ROOT,'public',asset)));
  }catch(error){const status=error instanceof ApiError?error.status:500;if(status===500)console.error('Request failed:',error?.name||'Error');if(!res.headersSent)json(res,status,{error:status===500?'Er ging iets mis. Probeer het opnieuw.':error.message});else res.end();}};
  const server=http.createServer(handler);server.requestTimeout=30000;server.headersTimeout=15000;
  const close=()=>new Promise((resolve,reject)=>{clearInterval(bugTimer);clearInterval(steelTimer);clearInterval(offerTimer);steelHours.close();serveUren?.close();if(server.listening){server.close(error=>{db.close();error?reject(error):resolve();});server.closeIdleConnections();}else{db.close();resolve();}});

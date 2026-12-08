@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101f32">
+  <meta name="dashboard-version" content="__DASHBOARD_VERSION__">
   <meta name="description" content="MSGroup System voor leads, calculaties, offertes, projecten en urenregistratie per bedrijf.">
   <title>MSGroup System</title>
   <link rel="stylesheet" href="/styles.css">
@@ -17,6 +18,14 @@
   <div id="app"></div>
   <div id="overlay-root"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite" aria-relevant="additions"></div>
+  <dialog id="dashboard-update" class="dashboard-update" aria-labelledby="dashboard-update-title" aria-describedby="dashboard-update-message">
+    <h2 id="dashboard-update-title">Nieuwe versie beschikbaar</h2>
+    <p id="dashboard-update-message">Ververs het dashboard om de nieuwe versie te openen. Ben je nog bezig? Kies Later en sla eerst je werk op.</p>
+    <div class="dashboard-update-actions">
+      <button type="button" class="button secondary" data-update-later autofocus>Later</button>
+      <button type="button" class="button primary" data-update-reload>Nu verversen</button>
+    </div>
+  </dialog>
   <script type="module" src="/steel-ui.mjs"></script>
   <script type="module" src="/bug-reports.mjs"></script>
   <script type="module" src="/app.mjs"></script>
