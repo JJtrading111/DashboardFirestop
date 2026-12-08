@@ -761,7 +761,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch{calculationError='De gekoppelde calculatie kon niet worden geladen.';}}
-      return {job,calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...(job.note?[{body:job.note,label:'Offertetraject'}]:[]),...(job.contacts||[]).filter(row=>row.note).map(row=>({body:row.note,label:'Offertetraject · '+row.email}))],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');
