@@ -659,8 +659,7 @@ class SteelWorkspace extends HTMLElement{
     try{
       const data=await this.api('steel/action',{...fields,action:'projectInfoSave',company:job.company,job:job.id});
       const row=this.projectRows.find(row=>row.id===job.id);if(row)Object.assign(row,data.job);
-      this.projectDetail=data;
-      if(this.openProjectId===String(job.id))this.renderProjectDetail();
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-project-info-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
   async saveProjectNote(form){
@@ -668,8 +667,8 @@ class SteelWorkspace extends HTMLElement{
     const job=this.projectDetail.job,button=form.querySelector('button');
     this.busy=true;button.disabled=true;
     try{
-      this.projectDetail=await this.api('steel/action',{action:'projectNote',company:job.company,job:job.id,note:form.elements.note.value});
-      if(this.openProjectId===String(job.id))this.renderProjectDetail();
+      const data=await this.api('steel/action',{action:'projectNote',company:job.company,job:job.id,note:form.elements.note.value});
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-project-note-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
   async showProject(id){
