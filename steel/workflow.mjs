@@ -24,6 +24,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
   CREATE TABLE IF NOT EXISTS steel_project_sites(job TEXT PRIMARY KEY,street TEXT NOT NULL,number TEXT NOT NULL,zip TEXT NOT NULL,city TEXT NOT NULL,lat REAL NOT NULL,lng REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS steel_project_extras(id TEXT PRIMARY KEY,job TEXT NOT NULL,kind TEXT NOT NULL,description TEXT NOT NULL,cost INTEGER NOT NULL,sale INTEGER NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1,voided INTEGER);
+  CREATE TABLE IF NOT EXISTS steel_project_files(id TEXT PRIMARY KEY,job TEXT NOT NULL,name TEXT NOT NULL,pdf BLOB NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_invoices(id TEXT PRIMARY KEY,job TEXT NOT NULL,number TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,note TEXT NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1,voided INTEGER);
   CREATE UNIQUE INDEX IF NOT EXISTS steel_project_invoice_number ON steel_project_invoices(job,lower(number));
   CREATE TABLE IF NOT EXISTS steel_project_info(job TEXT PRIMARY KEY,name TEXT NOT NULL,number TEXT NOT NULL,description TEXT NOT NULL,customer TEXT NOT NULL);
@@ -779,10 +781,73 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
-    if(['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState'].includes(p.action)){
+    if(['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState','projectExtraSave','projectExtraState','projectFileSave'].includes(p.action)){
       if(p.action==='projectDetail'&&hasCompanyScope(u)){if(!hasRouteAccess(u,'projects')||!withinCompanyScope(u,cid))fail(403,'Geen toegang tot dit project.');}
       else context(u,cid,'projects');
       if(!j.won)fail(404,'Project niet gevonden.');
+
+      if(['projectExtraSave','projectExtraState'].includes(p.action)){
+        need(u,cid,'plannen');
+        if(typeof p.extraId!=='string'||!/^[-a-f0-9]{36}$/i.test(p.extraId))fail(400,'Open de meerwerkregel opnieuw.');
+        transaction(()=>{
+          const previous=one('SELECT * FROM steel_project_extras WHERE id=?',p.extraId);
+          if(previous&&previous.job!==j.id)fail(404,'Meerwerkregel niet gevonden.');
+          if(p.action==='projectExtraState'){
+            if(!previous)fail(404,'Meerwerkregel niet gevonden.');
+            if(p.revision!==previous.revision)fail(409,'De meerwerkregel is ondertussen gewijzigd. Open Meerwerk opnieuw.');
+            if(typeof p.voided!=='boolean')fail(400,'Kies een geldige status.');
+            if(!!previous.voided!==p.voided){
+              run('UPDATE steel_project_extras SET voided=?,revision=revision+1,updated=? WHERE id=?',p.voided?ts():null,ts(),previous.id);
+              event(j.id,u,'Meerwerkregel '+previous.description+(p.voided?' vervallen verklaard':' hersteld'));
+            }
+          }else{
+            if(!['Materiaal','Uren','Parkeerkosten','Overige kosten'].includes(p.kind))fail(400,'Kies een geldig onderdeel.');
+            const description=text(p.description,1000);
+            const amount=value=>{
+              let v=typeof value==='string'?value.trim():'';
+              const dutch=/^-?(?:\d{1,9}|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(v);
+              if(!dutch&&!/^-?\d{1,9}(?:\.\d{1,2})?$/.test(v))fail(400,'Vul geldige kosten en een geldig klantbedrag in.');
+              if(dutch)v=v.replace(/\./g,'').replace(',','.');
+              const n=Math.round(Number(v)*100);
+              if(!Number.isSafeInteger(n)||Math.abs(n)>100000000000)fail(400,'Het bedrag is te groot.');
+              return n;
+            };
+            const cost=amount(p.cost),sale=amount(p.sale);
+            const unchanged=previous&&previous.kind===p.kind&&previous.description===description&&previous.cost===cost&&previous.sale===sale;
+            if(previous){
+              if(p.revision===0&&unchanged)return;
+              if(p.revision!==previous.revision)fail(409,'De meerwerkregel is ondertussen gewijzigd. Open Meerwerk opnieuw.');
+              if(previous.voided)fail(409,'Herstel de meerwerkregel voordat je deze wijzigt.');
+              if(!unchanged){
+                run('UPDATE steel_project_extras SET kind=?,description=?,cost=?,sale=?,updated=?,revision=revision+1 WHERE id=?',p.kind,description,cost,sale,ts(),previous.id);
+                event(j.id,u,'Meerwerkregel gewijzigd · '+description+' · kosten '+(cost/100).toFixed(2)+' · klantbedrag '+(sale/100).toFixed(2));
+              }
+            }else{
+              if(p.revision!==0)fail(409,'Open de meerwerkregel opnieuw.');
+              run('INSERT INTO steel_project_extras(id,job,kind,description,cost,sale,actor,created,updated) VALUES(?,?,?,?,?,?,?,?,?)',p.extraId,j.id,p.kind,description,cost,sale,u.name,ts(),ts());
+              event(j.id,u,'Meerwerkregel toegevoegd · '+description+' · kosten '+(cost/100).toFixed(2)+' · klantbedrag '+(sale/100).toFixed(2));
+            }
+          }
+        });
+      }
+      if(p.action==='projectFileSave'){
+        need(u,cid,'plannen');
+        if(typeof p.fileId!=='string'||!/^[-a-f0-9]{36}$/i.test(p.fileId))fail(400,'Open de PDF-upload opnieuw.');
+        const name=text(p.name,180);
+        if(typeof p.pdf!=='string'||p.pdf.length>3500000||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.pdf))fail(400,'Kies een PDF van maximaal 2,6 MB.');
+        const pdf=Buffer.from(p.pdf,'base64');
+        if(pdf.length>2600000||!pdf.subarray(0,5).equals(Buffer.from('%PDF-')))fail(400,'Kies een geldige PDF van maximaal 2,6 MB.');
+        transaction(()=>{
+          const previous=one('SELECT * FROM steel_project_files WHERE id=?',p.fileId);
+          if(previous){
+            if(previous.job!==j.id)fail(404,'Bijlage niet gevonden.');
+            if(previous.name!==name||!Buffer.from(previous.pdf).equals(pdf))fail(409,'Deze bijlage bestaat al. Open de upload opnieuw.');
+          }else{
+            run('INSERT INTO steel_project_files VALUES(?,?,?,?,?,?)',p.fileId,j.id,name,pdf,u.name,ts());
+            event(j.id,u,'Meerwerk-PDF toegevoegd · '+name);
+          }
+        });
+      }
       if(p.action==='projectInvoiceSave'||p.action==='projectInvoiceState'){
         need(u,cid,'plannen');
         if(typeof p.invoiceId!=='string'||!/^[-a-f0-9]{36}$/i.test(p.invoiceId))fail(400,'Open de factuurregistratie opnieuw.');
@@ -883,7 +948,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch(error){calculationError=error.status?error.message:'De Calculator is tijdelijk niet bereikbaar. Probeer opnieuw te laden.';console.warn('Projectcalculatie niet geladen',{job:j.id,calc:source.calc,status:error.status||502});}}
-      return {job,invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,extras:query('SELECT * FROM steel_project_extras WHERE job=? ORDER BY created,id',j.id),projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');
@@ -1071,5 +1136,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const doc=one('SELECT pdf FROM steel_versions WHERE job=? AND v=?',id,v);
     if(!doc)fail(404,'Offerte niet gevonden.');return Buffer.from(doc.pdf);
   }
-  return {state,act,identity,attachment,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor};
+  function projectFile(u,job,id){
+    const j=one('SELECT * FROM steel_jobs WHERE id=?',job);
+    if(!j||!j.won)fail(404,'Bijlage niet gevonden.');
+    if(hasCompanyScope(u)){if(!hasRouteAccess(u,'projects')||!withinCompanyScope(u,j.company))fail(404,'Bijlage niet gevonden.');}
+    else context(u,j.company,'projects');
+    const doc=one('SELECT pdf FROM steel_project_files WHERE job=? AND id=?',job,id);
+    if(!doc)fail(404,'Bijlage niet gevonden.');
+    return Buffer.from(doc.pdf);
+  }
+  return {state,act,identity,attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor};
 }

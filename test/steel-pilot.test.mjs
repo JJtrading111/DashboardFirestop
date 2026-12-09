@@ -331,6 +331,41 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   assert.equal(projectDetail.hours.laborCents,null);
   assert.equal(projectDetail.hours.start,day);
   assert.equal(projectDetail.hours.appointments[0].day,day);
+
+  // Meerwerk writes are scoped, versioned and included in project details.
+  const extraId=randomUUID(),extra={job,extraId,revision:0,kind:'Materiaal',description:'Extra platen',cost:'1.234,56',sale:'2.000,00'};
+  await foreign.act(A,'projectExtraSave',extra,403);
+  let extraDetail=await admin.act(A,'projectExtraSave',extra);
+  assert.equal(extraDetail.extras.length,1);assert.equal(extraDetail.extras[0].cost,123456);assert.equal(extraDetail.extras[0].sale,200000);
+  assert.equal((await admin.act(A,'projectExtraSave',extra)).extras.length,1);
+  await admin.act(A,'projectExtraSave',{...extra,cost:'onjuist',revision:1},400);
+  await admin.act(A,'projectExtraSave',{...extra,kind:'Onbekend',revision:1},400);
+  await admin.act(B,'projectExtraSave',{...extra,job},404);
+  extraDetail=await admin.act(A,'projectExtraSave',{...extra,revision:1,sale:'2.100,50'});
+  assert.equal(extraDetail.extras[0].revision,2);assert.equal(extraDetail.extras[0].sale,210050);
+  await admin.act(A,'projectExtraSave',{...extra,revision:1},409);
+  extraDetail=await admin.act(A,'projectExtraState',{job,extraId,revision:2,voided:true});
+  assert.ok(extraDetail.extras[0].voided);
+  await admin.act(A,'projectExtraSave',{...extra,revision:3},409);
+  extraDetail=await admin.act(A,'projectExtraState',{job,extraId,revision:3,voided:false});
+  assert.equal(extraDetail.extras[0].voided,null);
+  for(const kind of ['Uren','Parkeerkosten','Overige kosten']){
+    extraDetail=await admin.act(A,'projectExtraSave',{...extra,extraId:randomUUID(),kind,cost:'10',sale:'20'});
+  }
+  assert.equal(extraDetail.extras.length,4);
+  assert.ok(extraDetail.logbook.some(row=>row.actor&&row.event.includes('Meerwerkregel')));
+  const fileId=randomUUID(),file={job,fileId,name:'Meerwerk.pdf',pdf:Buffer.from('%PDF-meerwerk').toString('base64')};
+  await foreign.act(A,'projectFileSave',file,403);
+  await admin.act(A,'projectFileSave',{...file,pdf:Buffer.from('geen pdf').toString('base64')},400);
+  const files=await admin.act(A,'projectFileSave',file);
+  assert.equal(files.projectFiles.length,1);assert.ok(!('pdf' in files.projectFiles[0]));
+  assert.equal((await admin.act(A,'projectFileSave',file)).projectFiles.length,1);
+  await admin.act(A,'projectFileSave',{...file,name:'Anders.pdf'},409);
+  const fileUrl='/api/steel/project-file?job='+job+'&id='+fileId;
+  assert.equal((await admin.request(fileUrl)).toString(),'%PDF-meerwerk');
+  await foreign.request(fileUrl,undefined,403);
+  await admin.request('/api/steel/project-file?job=onbekend&id='+fileId,undefined,404);
+
   await foreign.act(A,'projectInvoiceSave',{job,invoiceId:randomUUID(),revision:0,number:'F',day,amount:'100'},403);
   assert.equal((await seller.state()).jobs.find(j=>j.id===job).alert,false);
   await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs.find(j=>j.id===job).handled);

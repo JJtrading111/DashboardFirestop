@@ -1,4 +1,4 @@
-import {projectPage,invoiceForm} from './project-page.mjs';
+import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
@@ -338,7 +338,7 @@ class SteelWorkspace extends HTMLElement{
     const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
-    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
       const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
@@ -357,6 +357,10 @@ class SteelWorkspace extends HTMLElement{
       else this.editing=true;
     });
     this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('[data-project-info-dialog]').showModal();return;}
+    if(e.target.closest('[data-extra-new]')){this.openExtra();return;}
+    const extraEdit=e.target.closest('[data-extra-edit]');if(extraEdit){this.openExtra(extraEdit.dataset.extraEdit);return;}
+    if(e.target.closest('[data-extra-close]')){this.shadowRoot.querySelector('[data-extra-dialog]').close();return;}
+    const extraState=e.target.closest('[data-extra-void],[data-extra-restore]');if(extraState){void this.changeExtraState(extraState.dataset.extraVoid||extraState.dataset.extraRestore,extraState.hasAttribute('data-extra-void'));return;}
     if(e.target.closest('[data-invoice-new]')){this.openInvoice();return;}
     const invoiceEdit=e.target.closest('[data-invoice-edit]');if(invoiceEdit){this.openInvoice(invoiceEdit.dataset.invoiceEdit);return;}
     if(e.target.closest('[data-invoice-close]')){this.shadowRoot.querySelector('[data-invoice-dialog]').close();return;}
@@ -655,6 +659,46 @@ class SteelWorkspace extends HTMLElement{
     const data=this.projectDetail;
     this.shadowRoot.querySelector('#body').innerHTML=projectPage(data,this.data.companies.find(c=>c.id===data.job.company)?.name||'',this.projectTab||'Overzicht');
   }
+
+  openExtra(id){
+    if(!this.projectDetail?.canPlan)return;
+    const row=(this.projectDetail.extras||[]).find(row=>row.id===id),dialog=this.shadowRoot.querySelector('[data-extra-dialog]');
+    dialog.innerHTML=extraForm(row,crypto.randomUUID());dialog.showModal();
+  }
+  async saveProjectExtra(form){
+    if(this.busy||!this.projectDetail?.canPlan)return;
+    const job=this.projectDetail.job,button=form.querySelector('button[type=submit]'),fields=Object.fromEntries(new FormData(form));
+    fields.revision=Number(fields.revision);this.busy=true;button.disabled=true;
+    try{
+      const data=await this.api('steel/action',{...fields,action:'projectExtraSave',company:job.company,job:job.id});
+      form.closest('dialog')?.close();
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
+    }catch(error){form.querySelector('[data-extra-form-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
+  }
+  async changeExtraState(id,voided){
+    if(this.busy||!this.projectDetail?.canPlan)return;
+    const row=this.projectDetail.extras.find(row=>row.id===id);if(!row)return;
+    const job=this.projectDetail.job;this.busy=true;
+    try{
+      const data=await this.api('steel/action',{action:'projectExtraState',company:job.company,job:job.id,extraId:id,revision:row.revision,voided});
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
+    }catch(error){this.shadowRoot.querySelector('[data-extra-error]').textContent=error.message;}finally{this.busy=false;}
+  }
+  async saveProjectFile(form){
+    if(this.busy||!this.projectDetail?.canPlan)return;
+    const job=this.projectDetail.job,file=form.elements.pdf.files[0],button=form.querySelector('button[type=submit]'),errorBox=form.querySelector('[data-project-file-error]');
+    if(!file)return;
+    if(file.size>2600000){errorBox.textContent='Kies een PDF van maximaal 2,6 MB.';return;}
+    this.busy=true;button.disabled=true;
+    try{
+      const pdf=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('De PDF kon niet worden gelezen.'));reader.readAsDataURL(file);});
+      const key=file.name+'|'+file.size+'|'+file.lastModified;
+      if(form.dataset.uploadKey!==key){form.dataset.uploadKey=key;form.dataset.fileId=crypto.randomUUID();}
+      const data=await this.api('steel/action',{action:'projectFileSave',company:job.company,job:job.id,fileId:form.dataset.fileId,name:file.name,pdf});
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
+    }catch(error){errorBox.textContent=error.message;}finally{this.busy=false;button.disabled=false;}
+  }
+
   openInvoice(id){
     if(!this.projectDetail?.canPlan)return;
     const row=(this.projectDetail.invoices||[]).find(row=>row.id===id);

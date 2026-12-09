@@ -8,19 +8,21 @@ const percent=(actual,budget)=>actual==null||budget==null||budget===0?null:actua
 const date=value=>value?new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'—';
 export function projectFigures(data){
   const c=data.calculation,j=data.job,hrs=data.hours;
+  const extras=(data.extras||[]).filter(row=>!row.voided),extraCost=extras.reduce((n,r)=>n+r.cost,0),extraSale=extras.reduce((n,r)=>n+r.sale,0);
   const materialBudget=c?.materialDetails?.totalCents??c?.materialCents??null;
   const budgetHours=j.minutes==null?null:j.minutes/60,actualHours=hrs?.minutes==null?null:hrs.minutes/60;
   const components=[
-    {name:'Uren',budget:c?.laborCents??null,actual:hrs?.laborCents??null,forecast:c?.laborCents??null,budgetUnits:budgetHours,actualUnits:actualHours},
+    {name:'Uren',budget:c?.laborCents??null,actual:hrs?.laborCents??null,forecast:hrs?.laborCents??null,budgetUnits:budgetHours,actualUnits:actualHours},
     {name:'Materiaal',budget:materialBudget,actual:null,forecast:materialBudget},
-    {name:'Meerwerk',budget:null,actual:null,forecast:null},
+    {name:'Meerwerk',budget:extraCost,actual:extraCost,forecast:extraCost},
     {name:'Overige kosten',budget:c?.otherCents??null,actual:null,forecast:c?.otherCents??null}
   ];
-  const totalBudget=sum(components.map(r=>r.budget)),actualCost=sum(components.map(r=>r.actual)),forecastCost=sum(components.map(r=>r.forecast));
-  const projectTotal=null,result=minus(projectTotal,forecastCost);
+  const totalBudget=sum(components.map(r=>r.budget)),actualCost=sum(components.map(r=>r.actual)),forecastCost=sum([materialBudget,hrs?.laborCents??null,extraCost]);
+  const projectTotal=j.acceptedCents==null?null:j.acceptedCents+extraSale,result=minus(projectTotal,forecastCost);
+  const resultBudget=sum([materialBudget,c?.laborCents??null,extraCost]),resultDelta=minus(resultBudget,forecastCost);
   const invoiced=data.invoices?data.invoices.filter(row=>!row.voided).reduce((total,row)=>total+row.cents,0):null;
   const invoiceBase=j.acceptedCents??null,outstanding=minus(invoiceBase,invoiced),invoicePercent=percent(invoiced,invoiceBase);
-  return {budgetHours,actualHours,components,totalBudget,actualCost,forecastCost,projectTotal,result,invoiced,invoiceBase,outstanding,invoicePercent,margin:percent(result,projectTotal)};
+  return {resultDelta,extraCost,extraSale,extraCount:extras.length,budgetHours,actualHours,components,totalBudget,actualCost,forecastCost,projectTotal,result,invoiced,invoiceBase,outstanding,invoicePercent,margin:percent(result,projectTotal)};
 }
 function bar(actual,budget){
   const value=percent(actual,budget),width=value==null?0:Math.max(0,Math.min(100,value));
@@ -49,12 +51,12 @@ export function projectPage(data,company,tab='Overzicht'){
     (data.canHours?'<a class="offers-primary" href="'+h(planning)+'">Inplannen</a>':'')+
     (data.canPlan?'<details class="pd-action-menu"><summary>Acties</summary><div><button type="button" data-project-status-change="Ingepland">Ingepland</button><button type="button" data-project-status-change="In uitvoering">In uitvoering zetten</button><button type="button" data-project-status-change="Afgerond">Afronden</button></div></details>':'')+'</div></header>'+
     '<div class="pd-meta"><span><i style="background:'+color+'"></i>'+h(company)+'</span><span>♙ '+h(j.customer||j.winner||'—')+'</span><span>⌖ '+h(address)+'</span><span>Uitvoerder —</span><span>Start '+date(data.hours?.start)+'</span></div>'+
-    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Materiaal','Notities','Logboek'].map(name=>'<button type="button" '+(name===tab?'aria-current="page" ':'')+(['Overzicht','Projectinfo','Afspraken','Facturatie','Uren','Logboek','Notities','Materiaal'].includes(name)?'aria-label="'+name+'" data-project-tab="'+name+'"':'disabled')+'>'+name+(name==='Notities'&&((data.notes?.length||0)+(data.offerNotes?.length||0))?'<span class="pd-tab-count">'+((data.notes?.length||0)+(data.offerNotes?.length||0))+'</span>':'')+'</button>').join('')+'</nav>'+
+    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Materiaal','Notities','Logboek'].map(name=>'<button type="button" '+(name===tab?'aria-current="page" ':'')+(['Overzicht','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Logboek','Notities','Materiaal'].includes(name)?'aria-label="'+name+'" data-project-tab="'+name+'"':'disabled')+'>'+name+(name==='Meerwerk'&&f.extraCount?'<span class="pd-tab-count">'+f.extraCount+'</span>':'')+(name==='Notities'&&((data.notes?.length||0)+(data.offerNotes?.length||0))?'<span class="pd-tab-count">'+((data.notes?.length||0)+(data.offerNotes?.length||0))+'</span>':'')+'</button>').join('')+'</nav>'+
     (data.calculationError?'<div role="status"><p>'+h(data.calculationError)+'</p><button class="offers-primary" type="button" data-project-retry>Opnieuw laden</button></div>':'')+
-    (tab==='Overzicht'?'<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>—</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
+    (tab==='Overzicht'?'<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>'+money(f.extraSale)+'</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
     '<div class="pd-invoicing"><div><span>Gefactureerd · '+(f.invoicePercent==null?'—':Math.round(f.invoicePercent)+'%')+'<strong>'+money(f.invoiced)+'</strong></span><span>Openstaand<strong>'+money(f.outstanding)+'</strong></span></div>'+bar(f.invoiced,f.invoiceBase)+'</div></section>'+
     '<div class="pd-grid-three">'+budgetCard('Uren',f.budgetHours,f.actualHours,f.budgetHours,'u')+budgetCard('Materiaal',c?.materialDetails?.totalCents??c?.materialCents??null,null,c?.materialDetails?.totalCents??c?.materialCents??null,'eur')+
-    '<section class="pd-card pd-result"><h2>Projectresultaat (prognose)</h2><div class="pd-result-values"><strong>'+money(f.result)+'</strong><span>'+ (f.margin==null?'—':f.margin.toFixed(1).replace('.',',')+'%')+'</span></div><p>Verwachte kosten <b>'+money(f.forecastCost)+'</b></p><p>Ten opzichte van begroot <b>—</b></p><small>Prognose op basis van de gekoppelde calculatie. Ontbrekende kosten blijven onbekend.</small></section></div>'+
+    '<section class="pd-card pd-result"><h2>Projectresultaat (prognose)</h2><div class="pd-result-values"><strong>'+money(f.result)+'</strong><span>'+ (f.margin==null?'—':f.margin.toFixed(1).replace('.',',')+'%')+'</span></div><p>Verwachte kosten <b>'+money(f.forecastCost)+'</b></p><p>Ten opzichte van begroot <b>'+(f.resultDelta==null?'—':f.resultDelta===0?'gelijk':money(Math.abs(f.resultDelta))+(f.resultDelta>0?' hoger':' lager'))+'</b></p><small>Materiaal uit de calculatie + geregistreerde uren × het bijbehorende ZZP-uurtarief uit Uren + ingevoerde meerwerkkosten. Vergelijking met begrote materiaal- en urenkosten. Ontbrekende bedragen of tarieven blijven onbekend.</small></section></div>'+
     '<div class="pd-grid-two"><section class="pd-card pd-costs"><header><div><h2>Kostenoverzicht</h2><p>realisatie tegenover budget</p></div></header><div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Budget</th><th>Realisatie</th><th>Restant</th><th>Verbruikt</th></tr></thead><tbody>'+table+'</tbody><tfoot><tr><th>Totaal kosten</th><td>'+money(f.totalBudget)+'</td><td>'+money(f.actualCost)+'</td><td>'+money(minus(f.totalBudget,f.actualCost))+'</td><td>—</td></tr></tfoot></table></div></section>'+
     '<section class="pd-card"><header><div><h2>Voortgang tegenover budget</h2><p>kosten, opgeteld per week</p></div><small>Realisatie · Budget</small></header><div class="pd-chart-empty">—<p>Weekgegevens voor geplande en gerealiseerde kosten zijn nog niet beschikbaar.</p></div></section></div>':projectTab(data,company,tab))+'</section>';
 }
@@ -79,6 +81,7 @@ function projectTab(data,company,tab){
       (rows.map(row=>'<tr><td>'+date(row.day)+'</td><td>'+h(row.worker||'—')+'</td><td>'+h(row.starts||'—')+'</td><td>'+h(row.ends||'—')+'</td><td><span class="pd-status">'+(row.status==='published'?'Gepubliceerd':row.removed?'Verwijdering in concept':'Concept')+'</span></td></tr>').join('')||'<tr><td colspan="5">Nog geen diensten voor dit project ingepland in Uren.</td></tr>')+
       '</tbody></table></div></section>';
   }
+  if(tab==='Meerwerk')return extraTab(data);
   if(tab==='Facturatie')return invoiceTab(data);
   if(tab==='Uren'){
     const rows=(hours?.records||[]).map(row=>'<tr><td>'+date(row.work_day)+'</td><td>'+h(row.worker||'—')+'</td><td>'+num(row.minutes/60)+' u</td><td>'+money(row.rate)+'</td><td>'+money(row.rate==null?null:Math.round(row.minutes*row.rate/60))+'</td></tr>').join('');
@@ -133,6 +136,31 @@ function projectInfoForm(data){
     '<p data-project-info-error role="alert"></p><div class="pd-info-actions"><button type="button" data-project-info-cancel>Annuleren</button><button type="submit" class="offers-primary">Projectgegevens opslaan</button></div></form></dialog>';
 }
 
+
+function extraTab(data){
+  const f=projectFigures(data),rows=data.extras||[],files=data.projectFiles||[];
+  return '<section class="pd-card pd-invoices"><header><div><h2>Meerwerk</h2><p>Kosten en klantbedragen per regel · excl. btw</p></div>'+
+    (data.canPlan?'<button type="button" class="offers-primary" data-extra-new>Regel toevoegen</button>':'')+'</header>'+
+    '<div class="pd-invoice-stats">'+[['Kosten',f.extraCost],['Klantbedrag',f.extraSale],['Resultaat meerwerk',f.extraSale-f.extraCost]].map(([label,value])=>'<div><small>'+label+'</small><strong>'+money(value)+'</strong></div>').join('')+'</div>'+
+    '<div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Omschrijving</th><th>Kosten</th><th>Klantbedrag</th><th>Status</th><th>Acties</th></tr></thead><tbody>'+
+    (rows.map(row=>'<tr><td>'+h(row.kind)+'</td><td class="pd-invoice-note">'+h(row.description)+'<small>'+h(row.actor)+'</small></td><td>'+money(row.cost)+'</td><td>'+money(row.sale)+'</td><td>'+(row.voided?'Vervallen':'Actief')+'</td><td>'+
+      (data.canPlan?(row.voided?'<button type="button" data-extra-restore="'+h(row.id)+'">Herstellen</button>':'<button type="button" data-extra-edit="'+h(row.id)+'">Wijzigen</button><button type="button" data-extra-void="'+h(row.id)+'">Vervallen verklaren</button>'):'')+'</td></tr>').join('')||'<tr><td colspan="6">Nog geen meerwerkregels toegevoegd.</td></tr>')+
+    '</tbody></table></div><p data-extra-error role="alert"></p>'+
+    '<dialog class="offers-dialog pd-invoice-dialog" data-extra-dialog aria-labelledby="pd-extra-title"></dialog></section>'+
+    '<section class="pd-card pd-extra-files"><header><h2>Meerwerk-PDF’s</h2></header>'+
+    (data.canPlan?'<form data-project-file-form><label>PDF toevoegen<input aria-label="PDF toevoegen" type="file" name="pdf" accept="application/pdf,.pdf" required></label><p>Maximaal 2,6 MB per PDF</p><p data-project-file-error role="alert"></p><button class="offers-primary" type="submit">PDF opslaan</button></form>':'')+
+    '<ul>'+files.map(row=>'<li><a href="/api/steel/project-file?job='+encodeURIComponent(data.job.id)+'&amp;id='+encodeURIComponent(row.id)+'">'+h(row.name)+'</a><small> · '+h(row.actor)+'</small></li>').join('')+'</ul></section>';
+}
+export function extraForm(row,id){
+  const field=(label,key,value)=>'<label>'+label+'<input aria-label="'+label+'" name="'+key+'" value="'+h(value)+'" type="text" required inputmode="decimal"></label>';
+  return '<header><h2 id="pd-extra-title">'+(row?'Meerwerkregel wijzigen':'Meerwerkregel toevoegen')+'</h2><button class="offers-dismiss" type="button" data-extra-close aria-label="Sluiten">×</button></header>'+
+    '<form data-extra-form><input type="hidden" name="extraId" value="'+h(row?.id||id)+'"><input type="hidden" name="revision" value="'+(row?.revision||0)+'">'+
+    '<label>Onderdeel<select name="kind" aria-label="Onderdeel">'+['Materiaal','Uren','Parkeerkosten','Overige kosten'].map(kind=>'<option '+(row?.kind===kind?'selected':'')+'>'+kind+'</option>').join('')+'</select></label>'+
+    '<label>Omschrijving<textarea name="description" aria-label="Omschrijving" required maxlength="1000" rows="3">'+h(row?.description||'')+'</textarea></label><div class="pd-info-form-grid">'+
+    field('Kosten excl. btw','cost',row?String(row.cost/100).replace('.',','):'')+field('Klantbedrag excl. btw','sale',row?String(row.sale/100).replace('.',','):'')+'</div><p data-extra-form-error role="alert"></p>'+
+    '<div class="pd-info-actions"><button type="button" data-extra-close>Annuleren</button><button type="submit" class="offers-primary">Meerwerk opslaan</button></div></form>';
+}
+
 function invoiceTab(data){
   const f=projectFigures(data),rows=data.invoices||[];
   return '<section class="pd-card pd-invoices"><header><div><h2>Facturatie</h2><p>Facturen bij dit project · bedragen excl. btw</p></div>'+
@@ -154,6 +182,7 @@ export function invoiceForm(row,id){
     '<div class="pd-info-actions"><button type="button" data-invoice-close>Annuleren</button><button type="submit" class="offers-primary">Factuur opslaan</button></div></form>';
 }
 const styles=`
+.pd-extra-files{margin-top:18px}.pd-extra-files input{display:block;min-height:44px;margin-top:12px}.pd-extra-files p,.pd-extra-files small{color:#56606E}.pd-extra-files li{padding:10px 0;overflow-wrap:anywhere}.pd-extra-files a{color:#1F4FD8}.pd-invoice-dialog select{width:100%;height:44px;border:1px solid #CDD4DF;border-radius:8px;margin-top:8px;background:white;padding:10px 12px;font:inherit}
 .pd-material-details table{width:100%;min-width:1100px;border-collapse:collapse;font-variant-numeric:tabular-nums}.pd-material-details th,.pd-material-details td{padding:14px 12px;border-bottom:1px solid #E1E5EB;text-align:right}.pd-material-details th{font-size:12px;color:#56606E;background:#F7F8FA}.pd-material-details :is(th,td):first-child,.pd-material-details :is(th,td):nth-child(3){text-align:left}.pd-material-details td:last-child{font-weight:700;color:#1F4FD8}.pd-material-details .pd-coating-row{font-style:italic;background:#F7F8FA}.pd-material-details tfoot th{text-align:left}.pd-material-details tfoot td{font-weight:700;background:#F7F8FA}.pd-three strong{overflow-wrap:anywhere}
 .pd-info-editor{margin-top:24px;padding-top:16px;border-top:1px solid #E1E5EB}.pd-info-editor summary{cursor:pointer;min-height:44px;color:#1F4FD8;padding:12px 0;box-sizing:border-box}.pd-info-editor form{margin-top:12px}.pd-info-editor label{display:block;color:#56606E;font-size:13px;font-weight:600}.pd-info-editor input,.pd-info-editor select{box-sizing:border-box;display:block;width:100%;height:44px;margin:8px 0 16px;padding:8px 10px;border:1px solid #CDD4DF;border-radius:8px;background:white;color:#14181F;font:inherit}.pd-info-editor fieldset{margin-top:16px;border:1px solid #E1E5EB;border-radius:8px;padding:16px}.pd-info-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:16px}.pd-info-actions button{min-height:44px;border-radius:8px;padding:8px 16px}.pd-info-actions [data-project-info-cancel]{border:1px solid #E1E5EB;background:white;color:#14181F}
 .pd-info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:0}.pd-info dt{font-size:12px;color:#56606E;margin-bottom:8px}.pd-info dd{margin:0;overflow-wrap:anywhere}.pd-log{list-style:none;padding:0;margin:0}.pd-log li{display:flex;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid #E1E5EB}.pd-log p,.pd-log time{font-size:12px;color:#56606E}.pd-log time{white-space:nowrap}.pd-note{padding:18px 0;border-top:1px solid #E1E5EB}.pd-note p{white-space:pre-wrap;overflow-wrap:anywhere}.pd-note small{color:#56606E}.project-detail textarea{display:block;width:100%;margin:12px 0;box-sizing:border-box;padding:12px;border:1px solid #CDD4DF;border-radius:8px;font:inherit}.project-detail [data-project-note-form] label{font-weight:600}@media(max-width:600px){.pd-info{grid-template-columns:1fr}.pd-log li{flex-direction:column;gap:4px}}

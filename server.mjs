@@ -924,7 +924,11 @@ export function createApp(options={}){
      if(url.searchParams.get('view')==='offers'&&hasRouteAccess(session.user,'offers')){await steel.sentOffers.synchronize();return json(res,200,steel.state(authorized(req).user));}
      return json(res,200,steel.state(session.user));
     }
-    if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req)));}
+    if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req,4000000)));}
+    if(url.pathname==='/api/steel/project-file'&&req.method==='GET'){
+      const pdf=steel.projectFile(session.user,url.searchParams.get('job'),url.searchParams.get('id'));
+      res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Meerwerk.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(pdf);return;
+    }
     if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}
     fail(404,'Onderdeel niet gevonden.');
    }
