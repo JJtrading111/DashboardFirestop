@@ -8,9 +8,13 @@ const user=(role='verkoper',extra={})=>({id:'person',companyId:'c-noord',role,..
 test('menu order is deterministic, non-mutating and appends sections and items missing from saved preferences',()=>{
  const original=JSON.stringify(navigationSections),settings={navigationOrder:{sections:['calculator','management'],items:{sales:['reports','dashboard','calls'],management:['settings','team']}}};
  const result=orderedNavigation(settings);
- assert.deepEqual(result.map(section=>section.key),['home','calculator','management','sales','offers','archive','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['home','calculator','management','calls','sales','nieuw','offers','archive','customers','dv-products','projects','uren']);
  assert.equal(result[0].directRoute,'dashboard');
- assert.deepEqual(result.find(section=>section.key==='sales').items.map(([route])=>route),['reports','calls','leads','kanban','callbacks','feed']);
+ assert.deepEqual(result.find(section=>section.key==='sales').items.map(([route])=>route),['reports','leads','kanban','callbacks','feed']);
+ assert.equal(result.find(section=>section.key==='calls').directRoute,'calls');
+ const saved={navigationOrder:{sections:['home','sales','management'],items:{sales:['calls','leads']}}},before=structuredClone(saved);
+ assert.deepEqual(orderedNavigation(saved).slice(0,4).map(section=>section.key),['home','calls','sales','management']);
+ assert.deepEqual(saved,before);
  assert.deepEqual(result[2].items.slice(0,2).map(([route])=>route),['settings','team']);
  assert.equal(JSON.stringify(navigationSections),original);
  assert.equal(result.flatMap(section=>section.items).length,routes.length);
@@ -19,7 +23,7 @@ test('menu order is deterministic, non-mutating and appends sections and items m
 test('old, malformed or partially stale stored menu order safely falls back to known routes',()=>{
  for(const settings of [undefined,null,{}, {navigationOrder:null},{navigationOrder:{sections:'invalid',items:[]}}])assert.deepEqual(orderedNavigation(settings).map(section=>section.key),navigationSections.map(section=>section.key));
  const result=orderedNavigation({navigationOrder:{sections:['unknown','management','home','management',null],items:{sales:['calls','unknown','calls',3],management:['calculator','settings']}}});
- assert.deepEqual(result.map(section=>section.key),['home','management','sales','calculator','offers','archive','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['home','management','calls','sales','nieuw','calculator','offers','archive','customers','dv-products','projects','uren']);
  assert.equal(result[2].items[0][0],'calls');assert.equal(result[1].items[0][0],'settings');
  assert.equal(new Set(result.flatMap(section=>section.items.map(([route])=>route))).size,routes.length);
 });

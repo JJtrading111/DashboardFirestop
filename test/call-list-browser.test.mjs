@@ -42,6 +42,10 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  const pa=await pageFor(a),pb=await pageFor(b,true),admin=await pageFor(owner);
  await pa.goto(origin+'/#calls');await pa.locator('[data-cl-open]').first().waitFor();
  assert.equal(await pa.locator('.cl-row').count(),1);assert.equal(await pa.getByRole('heading',{name:'Mijn bellijst',exact:true}).count(),1);
+ const sections=await pa.locator('#dashboard-sidebar [data-nav-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navSection));
+ assert.ok(sections.indexOf('calls')<sections.indexOf('sales'));
+ assert.equal(await pa.locator('[data-nav-section="calls"][data-route="calls"]').count(),1);
+ assert.equal(await pa.locator('#nav-panel-sales [data-route="calls"]').count(),0);
  if(process.env.CALL_LIST_SCREENSHOTS)await pa.screenshot({path:process.env.CALL_LIST_SCREENSHOTS+'-desktop.png',fullPage:true});
  await pa.locator('[data-cl-open]').first().click();await pa.locator('.cl-dialog').waitFor({state:'visible'});
  await pb.goto(origin+'/#calls');await pb.locator('[data-cl-open]').first().click();

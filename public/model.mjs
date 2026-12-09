@@ -5,7 +5,8 @@ export {buildCallReport} from './call-report.mjs';
 
 export const navigationSections=[
  {key:'home',access:'leads',title:'Controlekamer',shape:'grid',directRoute:'dashboard',items:[['dashboard','Controlekamer','grid']]},
- {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Mijn bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
+ {key:'calls',access:'leads',title:'Mijn bellijst',shape:'phone',directRoute:'calls',items:[['calls','Mijn bellijst','phone']]},
+ {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]},
  {key:'nieuw',access:'calculator',title:'Nieuw',shape:'plus',directRoute:'nieuw',items:[['nieuw','Nieuw','plus']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
@@ -72,7 +73,9 @@ export const withinCompanyScope=(user,id)=>!hasCompanyScope(user)||user.visibleC
 export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeheerder'&&!hasCompanyScope(user)&&!hasAccessRestrictions(user);
 
 export function orderedNavigation(settings={}){
- const order=settings?.navigationOrder,sectionIds=Array.isArray(order?.sections)?order.sections:[];
+ const order=settings?.navigationOrder,sectionIds=Array.isArray(order?.sections)?[...order.sections]:[];
+ // Place the new section above Leads for previously saved menu orders too.
+ if(!sectionIds.includes('calls')&&sectionIds.includes('sales'))sectionIds.splice(sectionIds.indexOf('sales'),0,'calls');
  const rank=(ids,known)=>[...new Set([...ids.filter(id=>typeof id==='string'&&known.includes(id)),...known])];
  return rank(['home',...sectionIds],navigationSections.map(section=>section.key)).map(key=>{
   const section=navigationSections.find(section=>section.key===key),ids=Array.isArray(order?.items?.[key])?order.items[key]:[];
