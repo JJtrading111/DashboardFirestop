@@ -1145,5 +1145,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!doc)fail(404,'Bijlage niet gevonden.');
     return Buffer.from(doc.pdf);
   }
-  return {state,act,identity,attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor};
+  function requestCallOffer(user,companyId,leadId){
+    if(!hasRouteAccess(user,'offers'))fail(403,'Geen toegang tot offertes.');
+    need(user,companyId,'aanvragen');
+    const lead=requireVisibleLead(readState(),leadId,user,companyId),job=randomUUID(),at=ts();
+    if(run('INSERT OR IGNORE INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',job,companyId,lead.id,lead.title||lead.name,at).changes)numbers.assign(job,companyId,'ST',at);
+    return one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,lead.id).id;
+  }
+  return {state,act,identity,attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
 }
+

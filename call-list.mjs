@@ -1,0 +1,161 @@
+import {randomUUID,createHash} from 'node:crypto';
+import {hasRouteAccess,isNavigationAdmin,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace} from './public/model.mjs';
+import {callCategories,defaultCallOrder,callListConfig,callCategoryEnabled,callbackForUser,callbackParticipants,callDay} from './public/call-list-rules.mjs';
+
+const iso=value=>new Date(value).toISOString();
+const revision=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function createCallList({db,readState,writeState,transaction,fail,requestOffer,now=()=>Date.now()}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS call_list_preferences(user TEXT PRIMARY KEY,json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS call_list_history(id TEXT PRIMARY KEY,company TEXT NOT NULL,item TEXT NOT NULL,lead TEXT,user TEXT NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL,note TEXT NOT NULL,due TEXT);
+    CREATE INDEX IF NOT EXISTS call_list_history_item ON call_list_history(company,item,at);
+    CREATE TABLE IF NOT EXISTS call_list_offer_due(job TEXT PRIMARY KEY,due INTEGER NOT NULL,contact_date TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS call_list_closed(company TEXT NOT NULL,item TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(company,item));`);
+  const all=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
+  const presence=new Map();
+  const canCompany=(user,id)=>hasCompanyScope(user)?withinCompanyScope(user,id):user.role==='hoofdbeheerder'||user.companyId===id;
+  const companies=(s,user)=>s.companies.filter(c=>canCompany(user,c.id));
+  const preferences=user=>JSON.parse(one('SELECT json FROM call_list_preferences WHERE user=?',user.id)?.json||'{}');
+  const requireCalls=user=>{if(!hasRouteAccess(user,'calls'))fail(403,'Je hebt geen toegang tot Mijn bellijst.');};
+  const requireAdmin=user=>{if(!isNavigationAdmin(user)||!hasRouteAccess(user,'settings'))fail(403,'Alleen hoofdbeheer kan de bellijst instellen.');};
+  function collect(s,user,prefs=preferences(user),instant=now()) {
+    const config=callListConfig(s.settings.callList),today=callDay(instant),rows=[],leadIndex=new Map(s.leads.map(l=>[l.id,l]));
+    for(const company of companies(s,user)) {
+      const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
+      const add=row=>{if(!blocked.has(row.key)&&callCategoryEnabled(config,prefs,cid,row.category))rows.push({...row,companyId:cid,companyName:company.name,overdue:!!row.dueAt&&(row.dateOnly?row.dueAt<today:callDay(row.dueAt)<today),canOffer:hasRouteAccess(user,'offers'),revision:revision(row)});};
+      const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,
+        f.contactName,f.phone,f.email,f.note,f.lossReason,
+        EXISTS(SELECT 1 FROM steel_dv_upsells u WHERE u.offer=j.id) AS upsell,
+        EXISTS(SELECT 1 FROM steel_mail m WHERE m.job=j.id AND m.kind='offerte' AND m.status='aangeboden') OR
+          EXISTS(SELECT 1 FROM steel_sent_offers x WHERE x.job=j.id) AS issued,
+        (SELECT min(due) FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS recipientDue,
+        EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id) AND NOT EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS closed
+        FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id WHERE j.company=?`,cid);
+      const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed&&(j.issued||j.upsell)).map(j=>j.lead).filter(Boolean));
+      if(hasRouteAccess(user,'offers'))for(const job of jobs) {
+        if(job.won||job.lossReason||job.closed||(!job.issued&&!job.upsell)||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
+        if(job.lead&&!isLeadVisibleToCompany(s,job.lead,cid,user.id,instant))continue;
+        const override=one('SELECT due,contact_date FROM call_list_offer_due WHERE job=?',job.id);
+        const exact=override&&override.contact_date===job.contact_date?override.due:null;
+        const due=exact?iso(exact):job.contact_date||(job.recipientDue?iso(job.recipientDue):null),dateOnly=!exact&&!!job.contact_date;
+        if(!due||(dateOnly?due>today:Date.parse(due)>instant))continue;
+        const lead=leadIndex.get(job.lead),w=s.workspaces?.[cid]?.[job.lead]||{},contact=effectiveLeadContact(lead,w);
+        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:job.lead,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactName:job.contactName||w.contactName||contact.contact||'',phone:job.phone||w.contactPhone||contact.phone||'',email:job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
+      }
+      for(const lead of s.leads) {
+        const w=s.workspaces?.[cid]?.[lead.id];
+        if(w?.doNotCall||!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
+        const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
+        const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
+        for(const cb of callbacks) {
+          const category=callbackForUser(cb,user.id,s.settings,instant);if(!category)continue;
+          add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,participants:callbackParticipants(cb),shared:category==='team'||callbackParticipants(cb).length>1});
+        }
+        if(!callbacks.length&&!activeOfferLeads.has(lead.id)&&!w?.callListDisposition&&(w?.status||company.columns[0]?.id)===(company.columns.find(c=>c.id==='nieuw'||c.name.toLowerCase()==='nieuw')?.id||company.columns[0]?.id))
+          add({...base,key:'new:'+lead.id,category:'new',dueAt:null,dateOnly:false,createdAt:lead.createdAt});
+      }
+    }
+    rows.sort((a,b)=>config.order.indexOf(a.category)-config.order.indexOf(b.category)||(a.dueAt||a.createdAt||'').localeCompare(b.dueAt||b.createdAt||'')||a.title.localeCompare(b.title,'nl')||a.key.localeCompare(b.key));
+    const scheduled=rows.filter(row=>row.category!=='new'),fresh=rows.filter(row=>row.category==='new');
+    const items=scheduled.length?scheduled:fresh;
+    const related=new Map();for(const row of items){const key=row.companyId+':'+(row.leadId||row.jobId);related.set(key,(related.get(key)||0)+1);}
+    return {items:items.map(row=>({...row,relatedCount:related.get(row.companyId+':'+(row.leadId||row.jobId))})),counts:{total:items.length,scheduled:scheduled.length,new:fresh.length,overdue:scheduled.filter(r=>r.overdue).length},config};
+  }
+  function list(user) {
+    requireCalls(user);const s=readState(),prefs=preferences(user);
+    return {...collect(s,user,prefs),preferences:prefs,companies:companies(s,user).map(({id,name})=>({id,name})),categories:callCategories};
+  }
+  function summary(user,s=readState()) {if(!hasRouteAccess(user,'calls'))return null;return collect(s,user).counts;}
+  function validateMatrix(value,ids) {
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!ids.includes(k)))fail(400,'Kies geldige bedrijven voor de bellijst.');
+    const clean={};for(const [cid,flags]of Object.entries(value)) {
+      if(!flags||typeof flags!=='object'||Array.isArray(flags)||Object.keys(flags).some(k=>!defaultCallOrder.includes(k)||typeof flags[k]!=='boolean'))fail(400,'Kies geldige soorten belacties.');
+      clean[cid]=Object.fromEntries(defaultCallOrder.filter(k=>Object.hasOwn(flags,k)).map(k=>[k,flags[k]]));
+    }return clean;
+  }
+  function savePreferences(user,input) {
+    requireCalls(user);const s=readState(),clean=validateMatrix(input.companies,companies(s,user).map(c=>c.id));
+    run('INSERT INTO call_list_preferences VALUES(?,?) ON CONFLICT(user) DO UPDATE SET json=excluded.json',user.id,JSON.stringify({companies:clean}));return list(user);
+  }
+  function admin(user) {
+    requireAdmin(user);const s=readState();return {config:callListConfig(s.settings.callList),companies:s.companies.map(({id,name})=>({id,name})),categories:callCategories,
+      users:s.users.filter(u=>u.status==='actief'&&hasRouteAccess(u,'calls')).map(u=>({id:u.id,name:u.name,...collect(s,u).counts}))};
+  }
+  function saveConfig(user,input) {
+    requireAdmin(user);return transaction(()=>{const s=readState();
+      if(!Number.isInteger(input.waitDays)||input.waitDays<0||input.waitDays>260||!Array.isArray(input.order)||input.order.length!==defaultCallOrder.length||new Set(input.order).size!==defaultCallOrder.length||input.order.some(k=>!defaultCallOrder.includes(k)))fail(400,'Kies alle categorieën en 0 tot 260 werkdagen wachttijd.');
+      if(!input.enabled||defaultCallOrder.some(k=>typeof input.enabled[k]!=='boolean'))fail(400,'Stel iedere categorie in.');
+      const config={order:input.order,waitDays:input.waitDays,enabled:Object.fromEntries(defaultCallOrder.map(k=>[k,input.enabled[k]])),companies:validateMatrix(input.companies||{},s.companies.map(c=>c.id))};
+      if(input.before&&revision(callListConfig(s.settings.callList))!==revision(input.before))fail(409,'Een andere beheerder heeft de instellingen gewijzigd. Vernieuw eerst.');
+      s.settings.callList=config;writeState(s);return {ok:true,config};
+    });
+  }
+  function find(user,input) {
+    requireCalls(user);const s=readState();if(!companies(s,user).some(c=>c.id===input.companyId))fail(403,'Dit bedrijf is niet toegewezen.');
+    const row=collect(s,user).items.find(row=>row.companyId===input.companyId&&row.key===input.key);
+    if(!row)fail(409,'Deze belactie is gewijzigd, afgehandeld of niet meer beschikbaar. Vernieuw je bellijst.');
+    return {s,row};
+  }
+  function tabValue(input){if(typeof input.tab!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(input.tab))fail(400,'Open de belactie opnieuw.');return input.tab;}
+  function prunePresence(){for(const [key,value]of presence)if(value.until<=now())presence.delete(key);}
+  function open(user,input) {
+    const tab=tabValue(input),{s,row}=find(user,input);prunePresence();
+    const people=s.users.filter(u=>u.status==='actief'&&hasRouteAccess(u,'calls'));
+    const peers=[...new Set([...presence.values()].filter(p=>p.companyId===row.companyId&&p.key===row.key&&p.user!==user.id&&people.some(u=>u.id===p.user&&canCompany(u,row.companyId))).map(p=>people.find(u=>u.id===p.user).name))];
+    presence.set(user.id+':'+tab,{user:user.id,tab,companyId:row.companyId,key:row.key,until:now()+75000});
+    const history=all('SELECT at,outcome,note,due,user FROM call_list_history WHERE company=? AND (item=? OR lead=?) ORDER BY at DESC LIMIT 20',row.companyId,row.key,row.leadId||null).map(({user,...h})=>({...h,name:s.users.find(u=>u.id===user)?.name||'Voormalige gebruiker'}));
+    return {item:row,peers,history};
+  }
+  function close(user,input){const tab=tabValue(input);presence.delete(user.id+':'+tab);return {ok:true};}
+  function process(user,input) {
+    return transaction(()=>{
+      const {s,row}=find(user,input);
+      if(input.revision!==row.revision)fail(409,'Een collega heeft deze belactie gewijzigd. Sluit de actie en vernieuw de bellijst. Je notitie is nog niet opgeslagen.');
+      const outcomes=['unanswered','reached','offer','no-interest','do-not-call'];
+      if(!outcomes.includes(input.outcome))fail(400,'Kies een geldige gespreksuitkomst.');
+      if(typeof input.note!=='string'||!input.note.trim()||input.note.trim().length>4000)fail(400,'Vul een notitie in (maximaal 4000 tekens).');
+      const note=input.note.trim(),instant=now(),at=iso(instant),reschedule=['unanswered','reached'].includes(input.outcome),due=reschedule?Date.parse(input.dueAt):null;
+      if(reschedule&&(!Number.isFinite(due)||due<=instant||due>instant+3650*86400000))fail(400,'Kies een volgende beldatum in de toekomst.');
+      if(input.outcome==='offer'&&!hasRouteAccess(user,'offers'))fail(403,'Je hebt geen toegang tot offertes.');
+      if(input.outcome==='offer'&&row.kind==='offer')fail(400,'Deze actie hoort al bij een offerte. Open de bestaande offerte.');
+      let offerId=null;
+      const call={id:randomUUID(),leadId:row.leadId||null,...(row.jobId?{jobId:row.jobId}:{}),companyId:row.companyId,userId:user.id,userName:user.name,at,outcome:input.outcome==='unanswered'?'unanswered':'reached',detail:note};
+      s.callLog.push(call);
+      if(row.kind==='lead') {
+        const w=getWorkspace(s,row.companyId,row.leadId),cb=row.callbackId?w.callbacks.find(c=>c.id===row.callbackId):null;
+        w.notes.push({id:randomUUID(),text:note,authorId:user.id,authorName:user.name,createdAt:at});
+        w.calls.push({...call});w.ownerId??=user.id;
+        // Only this action is completed; other appointments remain independently actionable.
+        if(cb){cb.done=true;cb.completedAt=at;cb.completedById=user.id;}
+        const participants=[...new Set([...(cb?callbackParticipants(cb):[]),user.id])];
+        if(reschedule)w.callbacks.push({id:randomUUID(),dueAt:iso(due),assigneeId:cb?.assigneeId||user.id,sharedUserIds:participants,description:cb?.description||'Opvolging telefoongesprek',creatorId:user.id,creatorName:user.name,done:false,notified:false});
+        if(input.outcome==='offer') {
+          offerId=requestOffer(user,row.companyId,row.leadId);w.calculation=true;w.calculationAt=at;
+          w.status=s.companies.find(c=>c.id===row.companyId).columns.find(c=>c.id==='offerte'||c.name.toLowerCase()==='offerte')?.id||w.status;
+        }
+        if(['no-interest','do-not-call'].includes(input.outcome)) {
+          w.callListDisposition=input.outcome;
+          for(const c of w.callbacks)c.done=true;
+          if(input.outcome==='do-not-call')w.doNotCall=true;
+        }
+        s.feed.unshift({id:randomUUID(),companyId:row.companyId,leadId:row.leadId,type:'note',text:note,authorId:user.id,authorName:user.name,at});
+        writeState(s);
+      }else {
+        run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',row.jobId,instant,user.name,'Bellijst — '+input.outcome+': '+note);
+        run('INSERT INTO steel_offer_followup(job,note) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET note=excluded.note',row.jobId,note);
+        if(reschedule){run('UPDATE steel_offer_details SET contact_date=? WHERE job=?',callDay(due),row.jobId);run('UPDATE steel_contacts SET due=? WHERE job=? AND closed=0',due,row.jobId);run('INSERT INTO call_list_offer_due VALUES(?,?,?) ON CONFLICT(job) DO UPDATE SET due=excluded.due,contact_date=excluded.contact_date',row.jobId,due,callDay(due));}
+        else {
+          run('INSERT INTO call_list_closed VALUES(?,?,?) ON CONFLICT(company,item) DO UPDATE SET reason=excluded.reason',row.companyId,row.key,input.outcome);
+          run('UPDATE steel_contacts SET closed=1,due=NULL WHERE job=?',row.jobId);
+          run('UPDATE steel_offer_followup SET lossReason=?,lossDetail=? WHERE job=?',input.outcome==='do-not-call'?'Niet meer bellen':'Geen interesse',note,row.jobId);
+          if(input.outcome==='do-not-call'&&row.leadId){const w=getWorkspace(s,row.companyId,row.leadId);w.doNotCall=true;for(const cb of w.callbacks)cb.done=true;}
+        }
+        if(row.leadId){const w=getWorkspace(s,row.companyId,row.leadId);w.calls.push({...call});w.notes.push({id:randomUUID(),text:note,authorId:user.id,authorName:user.name,createdAt:at});}
+        writeState(s);
+      }
+      run('INSERT INTO call_list_history VALUES(?,?,?,?,?,?,?,?,?)',randomUUID(),row.companyId,row.key,row.leadId||null,user.id,instant,input.outcome,note,reschedule?iso(due):null);
+      if(input.tab)close(user,input);
+      return {ok:true,offerId};
+    });
+  }
+  return {list,summary,admin,saveConfig,savePreferences,open,close,process};
+}

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {createCallList} from './call-list.mjs';
 import {createBugReports} from './bug-reports.mjs';
 import {steelWorkflow} from './steel/workflow.mjs';
 import {createSenderStore} from './steel/senders.mjs';
@@ -47,7 +48,7 @@ function scopedAccessState(state,actor){
   feed:leads?state.feed.filter(item=>item.leadId||(sources&&people&&settings)):[],
   ...(!sources?{sources:leads?state.sources.map(({id,name,kind,provider,deleted})=>({id,name,kind,provider,deleted})):[]}:{}),
   ...(!people?{invitations:[]}:{}),
-  ...(!settings?{settings:{...(leads?{cooldownHours:state.settings.cooldownHours}:{}),...(state.settings.navigationOrder?{navigationOrder:state.settings.navigationOrder}:{})}}:{})
+  ...(!settings?{settings:{...(leads?{cooldownHours:state.settings.cooldownHours,callList:state.settings.callList}:{}),...(state.settings.navigationOrder?{navigationOrder:state.settings.navigationOrder}:{})}}:{})
  };
 }
 const isLeadSource=source=>!!source&&!source.deleted&&source.id!=='outlook'&&(!source.kind||source.kind==='lead');
@@ -320,6 +321,8 @@ export function createApp(options={}){
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
   const monitor=steel.offerMonitor(actor,s);
   if(monitor)view.state.offerMonitor=monitor;
+  const callSummary=callList.summary(actor,s);
+  if(callSummary)view.state.myCallList=callSummary;
   if(hasRouteAccess(actor,'users')){
     const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
     for(const user of view.state.users){
@@ -751,11 +754,12 @@ export function createApp(options={}){
  const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore,projectHours});
+ const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+  ...['call-list-rules.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -982,6 +986,18 @@ export function createApp(options={}){
     requireCompany(readState(),companyId);const logo=db.prepare('SELECT mime,bytes FROM company_logos WHERE company_id=?').get(companyId);if(!logo)fail(404,'Dit bedrijf heeft nog geen logo.');
     const bytes=Buffer.from(logo.bytes);headers(res,true);res.setHeader('Cache-Control','private, no-store');res.writeHead(200,{'Content-Type':logo.mime,'Content-Length':bytes.length});res.end(req.method==='HEAD'?undefined:bytes);return;
    }
+   if(url.pathname==='/api/call-list'||url.pathname.startsWith('/api/call-list/')){
+    const session=authorized(req);
+    if(req.method==='GET'&&url.pathname==='/api/call-list')return json(res,200,callList.list(session.user));
+    if(req.method==='GET'&&url.pathname==='/api/call-list/settings')return json(res,200,callList.admin(session.user));
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    checkOrigin(req);csrf(req,session);rate('call-list:'+session.user.id,300,60000);
+    const input=await body(req,32768),user=authorized(req).user;
+    if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Geef geldige gegevens voor de bellijst op.');
+    const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process'}[url.pathname];
+    if(!method)fail(404,'Deze bellijstfunctie bestaat niet.');
+    return json(res,200,callList[method](user,input));
+   }
    if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();const requested=url.searchParams.get('companyId');if(requested&&!withinCompanyScope(session.user,requested))fail(403,'Dit bedrijf is niet toegewezen.');return json(res,200,scoped(s,session.user,requested||session.user.companyId));}
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){
     const session=authorized(req);if(!hasRouteAccess(session.user,'logbook'))fail(403,'Je hebt geen toegang tot dit onderdeel.');rate(`source-logbook:${session.user.id}`,120,60000);
@@ -1011,3 +1027,4 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
  const app=createApp();const port=Number(process.env.PORT||3000);app.server.listen(port,'0.0.0.0',()=>console.log(`MSGroup System luistert op poort ${port}`));
  for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>app.close().then(()=>process.exit(0)));
 }
+

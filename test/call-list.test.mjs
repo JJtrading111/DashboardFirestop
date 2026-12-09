@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createCallList} from '../call-list.mjs';
+import {addWorkdays,callbackForUser,callListConfig,callDay} from '../public/call-list-rules.mjs';
+import {isLeadVisibleToCompany} from '../public/model.mjs';
+const NOW=Date.parse('2026-12-09T10:00:00Z');
+const user=(id,companyId='a',extra={})=>({id,name:'Verkoper '+id,companyId,role:'verkoper',status:'actief',...extra});
+const workspace=extra=>({status:'nieuw',notes:[],calls:[],callbacks:[],...extra});
+const lead=(id)=>({id,title:'Project '+id,organization:'Klant',contact:'Contact',phone:'0612345678',email:'contact@example.test',createdAt:'2026-12-01T10:00:00Z'});
+function fixture(t){
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec(`CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,lead TEXT,name TEXT,won INTEGER);
+ CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,kind TEXT,official_number TEXT,contact_date TEXT,customer TEXT);
+ CREATE TABLE steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT);
+ CREATE TABLE steel_dv_upsells(project TEXT,offer TEXT);CREATE TABLE steel_mail(job TEXT,kind TEXT,status TEXT);
+ CREATE TABLE steel_sent_offers(job TEXT);CREATE TABLE steel_contacts(job TEXT,closed INTEGER,due INTEGER);
+ CREATE TABLE steel_events(job TEXT,at INTEGER,actor TEXT,event TEXT);`);
+ let state={companies:['a','b'].map(id=>({id,name:'Bedrijf '+id,columns:[{id:'nieuw',name:'Nieuw'},{id:'offerte',name:'Offerte'}]})),users:[user('A'),user('B'),user('C','b'),user('u-admin',null,{role:'hoofdbeheerder'})],settings:{cooldownHours:0},leads:[lead('follow'),lead('fresh')],workspaces:{a:{follow:workspace({callbacks:[{id:'cb',assigneeId:'A',dueAt:'2026-12-04T10:00:00Z',done:false}]})}},callLog:[],feed:[]};
+ let clock=NOW;
+ const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',now:()=>clock});
+ function offer(id,{company='a',upsell=false,issued=true,day='2026-12-08',won=null,closed=0}={}){
+  db.prepare('INSERT INTO steel_jobs VALUES(?,?,?,?,?)').run(id,company,null,'Offerte '+id,won);
+  db.prepare('INSERT INTO steel_offer_details VALUES(?,?,?,?,?)').run(id,upsell?'DV':'ST',id,day,'Klant');
+  if(upsell)db.prepare('INSERT INTO steel_dv_upsells VALUES(?,?)').run('project-'+id,id);
+  if(issued)db.prepare('INSERT INTO steel_sent_offers VALUES(?)').run(id);
+  db.prepare('INSERT INTO steel_contacts VALUES(?,?,?)').run(id,closed,NOW-86400000);
+ }
+ return {api,db,offer,get state(){return state;},set state(s){state=s;},get a(){return state.users[0];},get b(){return state.users[1];},get foreign(){return state.users[2];},get owner(){return state.users[3];},setClock:t=>{clock=t;}};
+}
+test('werkdagen slaan weekends over en blijven correct rond de Nederlandse zomertijd',()=>{
+ assert.equal(addWorkdays('2026-12-04',2),'2026-12-08');assert.equal(addWorkdays('2026-12-05',1),'2026-12-07');assert.equal(addWorkdays('2026-03-27',2),'2026-03-31');
+ assert.equal(callDay('2026-12-08T23:30:00Z'),'2026-12-09');
+ const cb={dueAt:'2026-12-04T10:00:00Z',assigneeId:'A'};
+ assert.equal(callbackForUser(cb,'B',{callList:{waitDays:2}},Date.parse('2026-12-07T10:00:00Z')),null);
+ assert.equal(callbackForUser(cb,'B',{callList:{waitDays:2}},Date.parse('2026-12-08T10:00:00Z')),'team');
+ assert.equal(callbackForUser({...cb,dueAt:'2026-12-10T10:00:00Z'},'A',{},NOW),null);
+});
+test('persoonlijke prioriteit bundelt vervallen offertes, DV-upsell en opvolging; nieuwe leads wachten',t=>{
+ const f=fixture(t);f.offer('quote');f.offer('dv',{upsell:true,issued:false});f.offer('future',{day:'2026-12-11'});f.offer('won',{won:NOW});f.offer('closed',{closed:1});f.offer('foreign',{company:'b'});
+ assert.deepEqual(f.api.list(f.a).items.map(x=>x.category),['offers','upsell','own']);
+ assert.deepEqual(f.api.list(f.b).items.map(x=>x.category),['offers','upsell','team']);
+ assert.equal(f.api.list(f.b).counts.new,1);assert.equal(f.api.list(f.b).counts.overdue,3);
+ assert.equal(f.api.list(f.foreign).items.some(x=>x.companyId==='a'),false);
+ const settings=f.api.admin(f.owner).config;
+ f.api.saveConfig(f.owner,{...settings,order:['team','own','upsell','offers','new']});
+ assert.deepEqual(f.api.list(f.b).items.map(x=>x.category),['team','upsell','offers']);
+ assert.equal(f.api.list(f.b).items.some(x=>x.category==='new'),false,'Nieuwe leads blijven laatste fase, ook bij aangepaste prioriteit');
+});
+test('bedrijfsselectie en categorieën zijn persoonlijk, blijvend en kunnen geen bedrijfsrechten uitbreiden',t=>{
+ const f=fixture(t);f.offer('quote');
+ assert.throws(()=>f.api.savePreferences(f.a,{companies:{b:{offers:true}}}),{status:400});
+ f.a.visibleCompanyIds=['a','b'];
+ f.api.savePreferences(f.a,{companies:{a:{offers:false,own:false,new:false},b:{new:false}}});
+ assert.equal(f.api.list(f.a).counts.total,0);assert.equal(f.api.list(f.b).counts.scheduled,2);
+ const cfg=f.api.admin(f.owner).config;cfg.companies={a:{offers:false}};f.api.saveConfig(f.owner,cfg);
+ assert.equal(f.api.list(f.b).items.some(r=>r.category==='offers'),false);
+ const snapshot=structuredClone(f.state);f.api.list(f.a);assert.deepEqual(f.state,snapshot,'Alleen lezen maakt geen workspaces aan');
+ assert.throws(()=>f.api.saveConfig(f.b,cfg),{status:403});
+ f.a.visibleCompanyIds=[];assert.equal(f.api.list(f.a).counts.total,0);
+});
+test('collega-opvolging blijft gedeeld op de nieuwe datum; een oude open actie kan niet overschrijven',t=>{
+ const f=fixture(t);f.state.workspaces.a.follow.ownerId='A';const item=f.api.list(f.b).items[0],input={key:item.key,companyId:'a',revision:item.revision,outcome:'reached',note:'Contact gesproken. Samen blijven opvolgen.',dueAt:'2026-12-10T10:00:00Z'};
+ assert.throws(()=>f.api.process(f.b,{...input,note:'  '}),{status:400});assert.equal(f.state.callLog.length,0);
+ f.api.process(f.b,input);
+ assert.equal(f.state.workspaces.a.follow.ownerId,'A');
+ const next=f.state.workspaces.a.follow.callbacks.find(cb=>!cb.done);
+ assert.equal(next.assigneeId,'A');assert.deepEqual(next.sharedUserIds,['A','B']);
+ assert.equal(f.api.list(f.a).items.some(x=>x.leadId==='follow'),false);
+ assert.equal(f.api.list(f.b).items.some(x=>x.leadId==='follow'),false);
+ assert.throws(()=>f.api.process(f.a,{...input,note:'Oude wijziging'}),{status:409});
+ f.setClock(Date.parse('2026-12-10T10:00:00Z'));
+ for(const seller of [f.a,f.b])assert.equal(f.api.list(seller).items.find(x=>x.callbackId===next.id)?.shared,true);
+ assert.equal(f.state.callLog.length,1);assert.equal(f.state.workspaces.a.follow.notes.length,1);
+ assert.equal(f.api.open(f.a,{key:'callback:'+next.id,companyId:'a',tab:'tab-history'}).history.length,1);
+});
+test('gelijktijdig openen waarschuwt zonder blokkade; sluiten en verlopen sessies ruimen aanwezigheid op',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0],input={key:item.key,companyId:'a'};
+ assert.deepEqual(f.api.open(f.a,{...input,tab:'tab-user-A'}).peers,[]);
+ assert.deepEqual(f.api.open(f.b,{...input,tab:'tab-user-B'}).peers,['Verkoper A']);
+ f.api.close(f.a,{tab:'tab-user-A'});assert.deepEqual(f.api.open(f.b,{...input,tab:'tab-user-B'}).peers,[]);
+ f.api.open(f.a,{...input,tab:'tab-user-A'});f.setClock(NOW+76000);assert.deepEqual(f.api.open(f.b,{...input,tab:'tab-user-B'}).peers,[]);
+ assert.throws(()=>f.api.open(f.foreign,{...input,tab:'tab-foreign'}),{status:403});
+ f.a.menuAccess={calls:false};assert.throws(()=>f.api.list(f.a),{status:403});
+});
+test('niet meer bellen sluit opvolging af, nieuwe scraperleads verschijnen vanzelf en offerteroute is atomair',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0];
+ f.api.process(f.a,{...item,outcome:'do-not-call',note:'Klant wil geen telefonisch contact.'});
+ assert.equal(f.state.workspaces.a.follow.doNotCall,true);
+ assert.deepEqual(f.api.list(f.b).items.map(x=>x.leadId),['fresh']);
+ f.state.leads.push(lead('scraped'));assert.equal(f.api.list(f.b).items.length,2);
+ const fresh=f.api.list(f.b).items.find(x=>x.leadId==='fresh');
+ const result=f.api.process(f.b,{...fresh,outcome:'offer',note:'Een offerte aangevraagd.'});assert.equal(result.offerId,'created-offer');assert.equal(f.state.workspaces.a.fresh.status,'offerte');
+ assert.equal(f.api.list(f.b).items.some(x=>x.leadId==='fresh'),false);
+});
+test('offertedatum en ontvangers worden samen verzet; een toekomstig tijdstip verschijnt vandaag niet te vroeg',t=>{
+ const f=fixture(t);f.offer('quote');
+ const item=f.api.list(f.a).items.find(x=>x.jobId==='quote');
+ f.api.process(f.a,{...item,outcome:'unanswered',note:'Geen gehoor, later opnieuw.',dueAt:'2026-12-09T15:00:00Z'});
+ assert.equal(f.state.callLog.length,1);assert.equal(f.state.callLog[0].jobId,'quote');
+ assert.equal(f.api.list(f.a).items.some(x=>x.jobId==='quote'),false);
+ assert.equal(f.db.prepare('SELECT due FROM steel_contacts WHERE job=?').get('quote').due,Date.parse('2026-12-09T15:00:00Z'));
+ f.setClock(Date.parse('2026-12-09T15:00:00Z'));assert.equal(f.api.list(f.b).items.some(x=>x.jobId==='quote'),true);
+ assert.throws(()=>f.api.process(f.b,{...item,outcome:'reached',note:'Verouderd',dueAt:'2026-12-10T10:00:00Z'}),{status:409});
+});
+test('gedeelde vervallen opvolging geeft beide deelnemers toegang tijdens de bestaande bedrijfswachttijd',t=>{
+ const f=fixture(t);f.state.settings.cooldownHours=48;f.state.callLog.push({id:'recent',leadId:'follow',companyId:'b',at:new Date(NOW-3600000).toISOString()});
+ const cb=f.state.workspaces.a.follow.callbacks[0];cb.dueAt=new Date(NOW).toISOString();cb.sharedUserIds=['A','B'];
+ assert.equal(isLeadVisibleToCompany(f.state,'follow','a','A',NOW),true);assert.equal(isLeadVisibleToCompany(f.state,'follow','a','B',NOW),true);
+ assert.equal(isLeadVisibleToCompany(f.state,'follow','a','C',NOW),false);
+});

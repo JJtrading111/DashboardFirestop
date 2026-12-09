@@ -1,10 +1,11 @@
+import {callbackForUser} from './call-list-rules.mjs';
 export {buildAdminOverview,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock} from './admin-overview.mjs';
 export {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './selected-contact.mjs';
 export {buildCallReport} from './call-report.mjs';
 
 export const navigationSections=[
  {key:'home',access:'leads',title:'Controlekamer',shape:'grid',directRoute:'dashboard',items:[['dashboard','Controlekamer','grid']]},
- {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
+ {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['calls','Mijn bellijst','phone'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]},
  {key:'nieuw',access:'calculator',title:'Nieuw',shape:'plus',directRoute:'nieuw',items:[['nieuw','Nieuw','plus']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
@@ -142,7 +143,7 @@ export function isLeadVisibleToCompany(state, leadId, companyId, userId, now = D
   const user = state?.users?.find(user => user.id === userId);
   if (!user || !state?.companies?.some(company => company.id === companyId) ||
     !state?.leads?.some(lead => lead.id === leadId) ||
-    user.companyId !== companyId && user.role !== 'hoofdbeheerder') return false;
+    (hasCompanyScope(user)?!withinCompanyScope(user,companyId):user.companyId !== companyId && user.role !== 'hoofdbeheerder')) return false;
   const instant = now instanceof Date ? now.getTime() : typeof now === 'string' ? Date.parse(now) : now;
   if (!Number.isFinite(instant)) return false;
   const hours = Math.max(0, Number(state.settings?.cooldownHours) || 0);
@@ -156,13 +157,13 @@ export function isLeadVisibleToCompany(state, leadId, companyId, userId, now = D
   if (!latest || latest.companyId === companyId || latestAt + hours * HOUR <= instant) return true;
   const callbacks = state.workspaces?.[companyId]?.[leadId]?.callbacks;
   return Array.isArray(callbacks) && callbacks.some(callback => callback && !callback.done &&
-    callback.assigneeId === userId && Number.isFinite(Date.parse(callback.dueAt)) && Date.parse(callback.dueAt) <= instant);
+    callbackForUser(callback,userId,state.settings,instant));
 }
 
 export function callEligibility(state, leadId, companyId, userId, now = Date.now()) {
   const workspace = getWorkspace(state, companyId, leadId);
   const user = mustUser(state, userId);
-  if (user.companyId !== companyId && user.role !== 'hoofdbeheerder') {
+  if (hasCompanyScope(user)?!withinCompanyScope(user,companyId):user.companyId !== companyId && user.role !== 'hoofdbeheerder') {
     throw new Error('Deze gebruiker hoort niet bij dit bedrijf.');
   }
   const lastCall = state.callLog.filter(call => call.leadId === leadId)
@@ -170,7 +171,7 @@ export function callEligibility(state, leadId, companyId, userId, now = Date.now
   const until = lastCall ? iso(Date.parse(lastCall.at) + Math.max(0, Number(state.settings.cooldownHours) || 0) * HOUR) : null;
   const blocked = lastCall && lastCall.companyId !== companyId && Date.parse(until) > now;
   if (!blocked) return { allowed: true, reason: 'available', until: null, lastCall };
-  const ownCallback = workspace.callbacks.some(callback => !callback.done && callback.assigneeId === userId && Date.parse(callback.dueAt) <= now);
+  const ownCallback = workspace.callbacks.some(callback => callbackForUser(callback,userId,state.settings,now));
   return { allowed: !!ownCallback, reason: ownCallback ? 'callback' : 'cooldown', until, lastCall };
 }
 
@@ -373,3 +374,4 @@ export function createDemoState() {
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return state;
 }
+
