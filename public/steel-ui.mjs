@@ -1,4 +1,4 @@
-import {projectPage} from './project-page.mjs';
+import {projectPage,invoiceForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
@@ -338,7 +338,7 @@ class SteelWorkspace extends HTMLElement{
     const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
-    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
       const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
@@ -356,7 +356,12 @@ class SteelWorkspace extends HTMLElement{
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-retry]')){void this.showProject(this.openProjectId,this.projectTab);return;}if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('[data-project-info-dialog]').showModal();return;}
+    if(e.target.closest('[data-invoice-new]')){this.openInvoice();return;}
+    const invoiceEdit=e.target.closest('[data-invoice-edit]');if(invoiceEdit){this.openInvoice(invoiceEdit.dataset.invoiceEdit);return;}
+    if(e.target.closest('[data-invoice-close]')){this.shadowRoot.querySelector('[data-invoice-dialog]').close();return;}
+    const invoiceState=e.target.closest('[data-invoice-void],[data-invoice-restore]');if(invoiceState){void this.changeInvoiceState(invoiceState.dataset.invoiceVoid||invoiceState.dataset.invoiceRestore,invoiceState.hasAttribute('data-invoice-void'));return;}
+    if(e.target.closest('[data-project-retry]')){void this.showProject(this.openProjectId,this.projectTab);return;}if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
       this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;
       this.renderProjectDetail();return;
     }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
@@ -650,6 +655,33 @@ class SteelWorkspace extends HTMLElement{
     const data=this.projectDetail;
     this.shadowRoot.querySelector('#body').innerHTML=projectPage(data,this.data.companies.find(c=>c.id===data.job.company)?.name||'',this.projectTab||'Overzicht');
   }
+  openInvoice(id){
+    if(!this.projectDetail?.canPlan)return;
+    const row=(this.projectDetail.invoices||[]).find(row=>row.id===id);
+    const dialog=this.shadowRoot.querySelector('[data-invoice-dialog]');
+    dialog.innerHTML=invoiceForm(row,crypto.randomUUID());
+    dialog.showModal();
+  }
+  async saveProjectInvoice(form){
+    if(this.busy||!this.projectDetail)return;
+    const job=this.projectDetail.job,button=form.querySelector('button[type=submit]');
+    const fields=Object.fromEntries(new FormData(form));fields.revision=Number(fields.revision);
+    this.busy=true;button.disabled=true;
+    try{
+      const data=await this.api('steel/action',{...fields,action:'projectInvoiceSave',company:job.company,job:job.id});
+      form.closest('dialog')?.close();
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
+    }catch(error){form.querySelector('[data-invoice-form-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
+  }
+  async changeInvoiceState(id,voided){
+    if(this.busy||!this.projectDetail?.canPlan)return;
+    const row=this.projectDetail.invoices.find(row=>row.id===id);if(!row)return;
+    const job=this.projectDetail.job;this.busy=true;
+    try{
+      const data=await this.api('steel/action',{action:'projectInvoiceState',company:job.company,job:job.id,invoiceId:id,revision:row.revision,voided});
+      if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
+    }catch(error){this.shadowRoot.querySelector('[data-invoice-error]').textContent=error.message;}finally{this.busy=false;}
+  }
   async saveProjectInfo(form){
     if(this.busy||!this.projectDetail)return;
     const job=this.projectDetail.job,button=form.querySelector('button[type=submit]');
@@ -721,7 +753,7 @@ class SteelWorkspace extends HTMLElement{
     const company=j=>this.projectCompanies.get(j.company).name;
     const customer=j=>j.customer||j.winner||'';
     const scoped=this.projectRows.filter(j=>(!f.company||j.company===f.company)&&[j.name,customer(j),company(j)].some(v=>v.toLocaleLowerCase('nl').includes(q)));
-    const status=j=>j.projectStatus==='Afgerond'?'finished':j.projectStatus==='In uitvoering'?'running':j.planned?'planned':'pending';
+    const status=j=>j.projectStatus==='Afgerond'?'finished':j.projectStatus==='In uitvoering'?'running':j.projectStatus==='Ingepland'||j.planned?'planned':'pending';
     const counts=Object.fromEntries(['all','pending','planned','running','finished'].map(key=>[key,key==='all'?scoped.length:scoped.filter(j=>status(j)===key).length]));
     const value=j=>({name:j.name,company:company(j),customer:customer(j),amount:j.acceptedCents??0,status:j.projectStatus||(j.planned?'Ingepland':'Aan te maken'),hours:j.minutes>0?(j.used||0)/j.minutes:j.used>0?Infinity:0})[f.sort];
     const rows=scoped.filter(j=>f.status==='all'||status(j)===f.status).sort((a,b)=>{

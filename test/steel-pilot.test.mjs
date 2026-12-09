@@ -109,6 +109,26 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const detail=await u.act('c-noord','projectDetail',{job:job.id});
   assert.equal(detail.calculation.number,'26000001');
   assert.equal(detail.hours.minutes,0);
+  assert.equal(detail.invoices.length,0);
+  const invoice={job:job.id,invoiceId:randomUUID(),revision:0,number:'F-2026-001',day:'2026-12-09',amount:'400,25',note:'Eerste termijn'};
+  const registered=await u.act('c-noord','projectInvoiceSave',invoice);
+  assert.equal(registered.invoices[0].cents,40025);
+  assert.ok(registered.logbook.some(row=>row.event.includes('F-2026-001 geregistreerd')));
+  assert.equal((await u.act('c-noord','projectInvoiceSave',invoice)).invoices.length,1);
+  await u.act('c-noord','projectInvoiceSave',{...invoice,invoiceId:randomUUID()},409);
+  await u.act('c-noord','projectInvoiceSave',{...invoice,invoiceId:randomUUID(),number:'ongeldig',amount:'abc'},400);
+  await u.act('c-noord','projectInvoiceSave',{...invoice,invoiceId:randomUUID(),number:'ongeldig',day:'2026-02-30'},400);
+  const updated=await u.act('c-noord','projectInvoiceSave',{...invoice,revision:1,amount:'500,00'});
+  assert.equal(updated.invoices[0].revision,2);assert.equal(updated.invoices[0].cents,50000);
+  await u.act('c-noord','projectInvoiceSave',{...invoice,revision:1,amount:'600'},409);
+  await u.act('c-noord','projectInvoiceSave',{...invoice,invoiceId:randomUUID(),number:'C-2026-001',amount:'-25,00'});
+  const voided=await u.act('c-noord','projectInvoiceState',{job:job.id,invoiceId:invoice.invoiceId,revision:2,voided:true});
+  assert.equal(voided.invoices.filter(row=>!row.voided).reduce((n,row)=>n+row.cents,0),-2500);
+  const restored=await u.act('c-noord','projectInvoiceState',{job:job.id,invoiceId:invoice.invoiceId,revision:3,voided:false});
+  assert.equal(restored.invoices.filter(row=>!row.voided).reduce((n,row)=>n+row.cents,0),47500);
+  await u.act('c-noord','projectStatus',{job:job.id,status:'Ingepland'});
+  assert.equal((await u.state()).jobs.find(j=>j.id===job.id).projectStatus,'Ingepland');
+
   const noted=await u.act('c-noord','projectNote',{job:job.id,note:'Interne projectnotitie <test>'});
   assert.equal(noted.notes[0].body,'Interne projectnotitie <test>');
   assert.ok(noted.notes[0].actor);
@@ -310,6 +330,8 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   assert.equal(projectDetail.hours.minutes,120);
   assert.equal(projectDetail.hours.laborCents,null);
   assert.equal(projectDetail.hours.start,day);
+  assert.equal(projectDetail.hours.appointments[0].day,day);
+  await foreign.act(A,'projectInvoiceSave',{job,invoiceId:randomUUID(),revision:0,number:'F',day,amount:'100'},403);
   assert.equal((await seller.state()).jobs.find(j=>j.id===job).alert,false);
   await admin.act(A,'handle',{job,note:'Besproken met uitvoering'});assert.ok((await admin.state()).jobs.find(j=>j.id===job).handled);
   await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[]});

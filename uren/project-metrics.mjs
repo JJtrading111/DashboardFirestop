@@ -14,5 +14,10 @@ export function projectMetrics(db,job){
     OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(a.value) THEN a.value ELSE 'null' END) j WHERE j.value=?)
     OR (a.action='Planningweek gepubliceerd' AND NOT EXISTS(SELECT 1 FROM auditlog own WHERE own.target=? AND own.at=a.at AND own.action=a.action) AND EXISTS(SELECT 1 FROM planning_diensten d WHERE d.project_id=? AND d.published_at=a.at))
     ORDER BY a.at DESC,a.id DESC`).all(job,job,job,job,job,job,job);
-  return {shifts,records,logs};
+  const appointments=db.prepare(`SELECT s.*,u.name AS worker FROM (
+    SELECT id,user_id,day,starts,ends,removed,'draft' AS status FROM planning_concepten WHERE project_id=?
+    UNION ALL SELECT d.id,d.user_id,d.day,d.starts,d.ends,0 AS removed,'published' AS status FROM planning_diensten d
+    WHERE d.project_id=? AND NOT EXISTS(SELECT 1 FROM planning_concepten c WHERE c.id=d.id)
+  ) s LEFT JOIN gebruikers u ON u.id=s.user_id ORDER BY s.day,s.starts,u.name,s.id`).all(job,job);
+  return {shifts,records,logs,appointments};
 }

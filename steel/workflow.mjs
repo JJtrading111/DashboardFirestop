@@ -24,6 +24,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   CREATE TABLE IF NOT EXISTS steel_access(user TEXT PRIMARY KEY,json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_jobs(id TEXT PRIMARY KEY,company TEXT NOT NULL,lead TEXT,name TEXT NOT NULL,created INTEGER NOT NULL,won INTEGER,winner TEXT,planned INTEGER,version INTEGER NOT NULL DEFAULT 0,UNIQUE(company,lead));
   CREATE TABLE IF NOT EXISTS steel_project_sites(job TEXT PRIMARY KEY,street TEXT NOT NULL,number TEXT NOT NULL,zip TEXT NOT NULL,city TEXT NOT NULL,lat REAL NOT NULL,lng REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS steel_project_invoices(id TEXT PRIMARY KEY,job TEXT NOT NULL,number TEXT NOT NULL,day TEXT NOT NULL,cents INTEGER NOT NULL,note TEXT NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1,voided INTEGER);
+  CREATE UNIQUE INDEX IF NOT EXISTS steel_project_invoice_number ON steel_project_invoices(job,lower(number));
   CREATE TABLE IF NOT EXISTS steel_project_info(job TEXT PRIMARY KEY,name TEXT NOT NULL,number TEXT NOT NULL,description TEXT NOT NULL,customer TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_notes(id TEXT PRIMARY KEY,job TEXT NOT NULL,actor TEXT NOT NULL,body TEXT NOT NULL,at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS steel_project_status(job TEXT PRIMARY KEY,status TEXT NOT NULL);
@@ -776,16 +778,61 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
-    if(['projectDetail','projectStatus','projectNote','projectInfoSave'].includes(p.action)){
+    if(['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState'].includes(p.action)){
       context(u,cid,'projects');
       if(!j.won)fail(404,'Project niet gevonden.');
+      if(p.action==='projectInvoiceSave'||p.action==='projectInvoiceState'){
+        need(u,cid,'plannen');
+        if(typeof p.invoiceId!=='string'||!/^[-a-f0-9]{36}$/i.test(p.invoiceId))fail(400,'Open de factuurregistratie opnieuw.');
+        transaction(()=>{
+          const previous=one('SELECT * FROM steel_project_invoices WHERE id=?',p.invoiceId);
+          if(previous&&previous.job!==j.id)fail(404,'Factuurregistratie niet gevonden.');
+          if(p.action==='projectInvoiceState'){
+            if(!previous)fail(404,'Factuurregistratie niet gevonden.');
+            if(p.revision!==previous.revision)fail(409,'De factuur is ondertussen gewijzigd. Open Facturatie opnieuw.');
+            if(typeof p.voided!=='boolean')fail(400,'Kies een geldige factuurstatus.');
+            const next=p.voided?ts():null;
+            if(!!previous.voided!==p.voided){
+              run('UPDATE steel_project_invoices SET voided=?,revision=revision+1,updated=? WHERE id=?',next,ts(),previous.id);
+              event(j.id,u,'Factuur '+previous.number+(p.voided?' vervallen verklaard':' hersteld'));
+            }
+          }else{
+            const invoiceNumber=text(p.number,80),day=p.day;
+            if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)fail(400,'Vul een geldige factuurdatum in.');
+            let amount=typeof p.amount==='string'?p.amount.trim():'';
+            const dutch=/^-?(?:\d{1,9}|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(amount);
+            const decimal=/^-?\d{1,9}(?:\.\d{1,2})?$/.test(amount);
+            if(!dutch&&!decimal)fail(400,'Vul een geldig factuurbedrag in.');
+            if(dutch)amount=amount.replace(/\./g,'').replace(',','.');
+            const cents=Math.round(Number(amount)*100);
+            if(!Number.isSafeInteger(cents)||Math.abs(cents)>100000000000)fail(400,'Vul een geldig factuurbedrag in.');
+            const note=p.note?text(p.note,1000):'';
+            const duplicate=one('SELECT id FROM steel_project_invoices WHERE job=? AND lower(number)=lower(?) AND id<>?',j.id,invoiceNumber,p.invoiceId);
+            if(duplicate)fail(409,'Dit factuurnummer is al geregistreerd bij dit project.');
+            const unchanged=previous&&previous.number===invoiceNumber&&previous.day===day&&previous.cents===cents&&previous.note===note;
+            if(previous){
+              if(p.revision===0&&unchanged)return;
+              if(p.revision!==previous.revision)fail(409,'De factuur is ondertussen gewijzigd. Open Facturatie opnieuw.');
+              if(previous.voided)fail(409,'Herstel de factuur voordat je deze wijzigt.');
+              if(!unchanged){
+                run('UPDATE steel_project_invoices SET number=?,day=?,cents=?,note=?,updated=?,revision=revision+1 WHERE id=?',invoiceNumber,day,cents,note,ts(),previous.id);
+                event(j.id,u,'Factuur '+invoiceNumber+' gewijzigd · '+(cents/100).toFixed(2)+' euro excl. btw');
+              }
+            }else{
+              if(p.revision!==0)fail(409,'De factuurregistratie is gewijzigd. Open Facturatie opnieuw.');
+              run('INSERT INTO steel_project_invoices(id,job,number,day,cents,note,actor,created,updated) VALUES(?,?,?,?,?,?,?,?,?)',p.invoiceId,j.id,invoiceNumber,day,cents,note,u.name,ts(),ts());
+              event(j.id,u,'Factuur '+invoiceNumber+' geregistreerd · '+(cents/100).toFixed(2)+' euro excl. btw');
+            }
+          }
+        });
+      }
       if(p.action==='projectInfoSave'){
         need(u,cid,'plannen');
         if(p.version!==projectInfoVersion(j.id))fail(409,'De projectgegevens zijn ondertussen gewijzigd. Open Projectinfo opnieuw.');
         const optional=(value,max)=>value==null||value===''?'':text(value,max);
         const info={name:text(p.name,180),number:optional(p.number,80),description:optional(p.description,5000),customer:optional(p.customer,180)};
         const currentStatus=one('SELECT status FROM steel_project_status WHERE job=?',j.id)?.status||(j.planned?'Ingepland':'Aan te maken');
-        if(p.status!==currentStatus&&!['In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
+        if(p.status!==currentStatus&&!['Ingepland','In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
         let site=null;
         const oldSite=one('SELECT * FROM steel_project_sites WHERE job=?',j.id);
         const hasAddress=['street','houseNumber','zip','city'].some(key=>typeof p[key]==='string'&&p[key].trim());
@@ -823,7 +870,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
       if(p.action==='projectStatus'){
         need(u,cid,'plannen');
-        if(!['In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
+        if(!['Ingepland','In uitvoering','Afgerond'].includes(p.status))fail(400,'Kies een geldige projectstatus.');
         transaction(()=>{
           run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',j.id,p.status);
           event(j.id,u,'Projectstatus gewijzigd naar '+p.status);
@@ -834,7 +881,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch(error){calculationError=error.status?error.message:'De Calculator is tijdelijk niet bereikbaar. Probeer opnieuw te laden.';console.warn('Projectcalculatie niet geladen',{job:j.id,calc:source.calc,status:error.status||502});}}
-      return {job,infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');
