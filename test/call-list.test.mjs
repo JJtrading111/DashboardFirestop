@@ -66,11 +66,13 @@ test('collega-opvolging blijft gedeeld op de nieuwe datum; een oude open actie k
  assert.equal(f.state.workspaces.a.follow.ownerId,'A');
  const next=f.state.workspaces.a.follow.callbacks.find(cb=>!cb.done);
  assert.equal(next.assigneeId,'A');assert.deepEqual(next.sharedUserIds,['A','B']);
+ assert.equal(next.originAssigneeId,'A');assert.equal(next.originAssigneeName,'Verkoper A');
  assert.equal(f.api.list(f.a).items.some(x=>x.leadId==='follow'),false);
  assert.equal(f.api.list(f.b).items.some(x=>x.leadId==='follow'),false);
  assert.throws(()=>f.api.process(f.a,{...input,note:'Oude wijziging'}),{status:409});
  f.setClock(Date.parse('2026-12-10T10:00:00Z'));
  for(const seller of [f.a,f.b])assert.equal(f.api.list(seller).items.find(x=>x.callbackId===next.id)?.shared,true);
+ assert.equal(f.api.list(f.b).items.find(x=>x.callbackId===next.id).originAssigneeName,'Verkoper A');
  assert.equal(f.state.callLog.length,1);assert.equal(f.state.workspaces.a.follow.notes.length,1);
  assert.equal(f.api.open(f.a,{key:'callback:'+next.id,companyId:'a',tab:'tab-history'}).history.length,1);
 });
@@ -113,7 +115,21 @@ test('eigen offerteopvolging blijft beschikbaar bij een bronwachttijd of verwijd
  const f=fixture(t);f.offer('linked');f.db.prepare('UPDATE steel_jobs SET lead=? WHERE id=?').run('fresh','linked');
  f.state.settings.cooldownHours=48;f.state.callLog.push({id:'recent',leadId:'fresh',companyId:'b',at:new Date(NOW-3600000).toISOString()});
  const item=f.api.list(f.a).items.find(x=>x.jobId==='linked');assert.ok(item);assert.equal(item.phone,'','Geen verborgen broncontact lekken');
+ assert.equal(f.api.open(f.a,{...item,tab:'tab-hidden-source'}).leadDetails,null);
  f.state.leads=f.state.leads.filter(l=>l.id!=='fresh');const detached=f.api.list(f.a).items.find(x=>x.jobId==='linked');assert.equal(detached.leadId,null);
  f.api.process(f.a,{...detached,outcome:'unanswered',note:'Contact via het offertedossier.',dueAt:'2026-12-10T10:00:00Z'});
  assert.equal(f.state.callLog.at(-1).jobId,'linked');
+});
+test('belvenster bevat de volledige zichtbare lead en alle eigen bedrijfsnotities, met herkomst van de opvolging',t=>{
+ const f=fixture(t),lead=f.state.leads.find(l=>l.id==='follow');
+ Object.assign(lead,{description:'Volledige omschrijving',phase:'Gegund',projectDetails:{plan:'Plan Noord',address:'Bouwstraat 10',scope:'20 woningen',scheduleStart:'2027-01-10',parties:[{name:'Architect Voorbeeld',role:'Architect',phone:'0611111111'}]}});
+ f.state.sources=[{id:'bouw',name:'Bouwberichten'}];lead.source='bouw';
+ f.state.workspaces.a.follow.notes=[{text:'Oudere afspraak',authorName:'Verkoper A',createdAt:'2026-12-01T10:00:00Z'},{text:'Recente afspraak',authorName:'Verkoper B',createdAt:'2026-12-02T10:00:00Z'}];
+ f.state.workspaces.b={follow:workspace({notes:[{text:'Geheime notitie van ander bedrijf',authorName:'Verkoper C'}]})};
+ const item=f.api.list(f.b).items[0],result=f.api.open(f.b,{...item,tab:'tab-full-lead'});
+ assert.equal(result.item.originAssigneeName,'Verkoper A');assert.equal(result.leadDetails.lead.description,'Volledige omschrijving');
+ assert.equal(result.leadDetails.lead.projectDetails.address,'Bouwstraat 10');assert.equal(result.leadDetails.lead.projectDetails.parties[0].name,'Architect Voorbeeld');
+ assert.deepEqual(result.leadDetails.sourceNames,['Bouwberichten']);assert.equal(result.leadDetails.workspace.notes.length,2);
+ assert.equal(JSON.stringify(result).includes('Geheime notitie'),false);
+ assert.throws(()=>f.api.open(f.foreign,{...item,tab:'tab-foreign-lead'}),{status:403});
 });

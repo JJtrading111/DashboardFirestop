@@ -12,6 +12,10 @@ Elke gebruiker kan binnen de toegewezen bedrijven per bedrijf en categorie kieze
 
 ## Afwerken en samenwerking
 
+Het belvenster toont de gekoppelde lead direct naast de beluitkomst: projectimpressie, projectgegevens, contactpersonen en betrokken partijen, eigen bedrijfsopvolging, alle eerdere bedrijfsnotities en belhistorie. Op mobiel staan deze onderdelen onder elkaar; **Naar beluitkomst** springt naar het formulier. De brongegevens worden alleen opgehaald wanneer de gebruiker de centrale lead in deze bedrijfscontext mag bekijken. Notities van andere bedrijven blijven afgeschermd.
+
+Bij iedere opvolging staat **Opvolging van {verkoper}**, zowel op de lijstkaart als in het venster. Een opnieuw ingeplande gedeelde afspraak bewaart de oorspronkelijke toegewezen verkoper en diens naam als herkomst. De maker van de afspraak en de leadeigenaar kunnen hiervan afwijken.
+
 Open een actie, kies een uitkomst en vul verplicht een notitie in. Bij Niet opgenomen en Gesproken is een toekomstige datum en tijd verplicht. Bij Geen interesse wordt de notitie als reden vastgelegd. Niet meer bellen sluit de opvolging voor dit bedrijf af en voorkomt toekomstige belacties voor de betreffende lead. Offerte maken opent een bestaand of nieuw offertedossier, binnen dezelfde transactie als de belregistratie. Overslaan zet de actie tijdelijk onderaan de persoonlijke schermlijst; de datum verandert niet. Na herladen is de beheerprioriteit weer leidend.
 
 Een eigen vervallen afspraak wordt na de ingestelde werkdagen zichtbaar bij alle bevoegde collega’s van dat bedrijf. Wanneer een collega die afspraak verwerkt en opnieuw inplant, blijft de oorspronkelijke verkoper toegewezen. Beide gebruikers worden deelnemer en zien de nieuwe afspraak zodra de datum is bereikt. De oorspronkelijke leadeigenaar blijft behouden. Andere collega’s krijgen de opnieuw ingeplande actie na de globale wachttijd. Iedere afspraak blijft één gedeelde registratie.

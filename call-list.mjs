@@ -49,7 +49,8 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {
           const category=callbackForUser(cb,user.id,s.settings,instant);if(!category)continue;
-          add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,participants:callbackParticipants(cb),shared:category==='team'||callbackParticipants(cb).length>1});
+          const originAssigneeId=cb.originAssigneeId||cb.assigneeId||null,originAssigneeName=s.users.find(u=>u.id===originAssigneeId)?.name||cb.originAssigneeName||cb.assigneeName||'';
+          add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,originAssigneeId,originAssigneeName,participants:callbackParticipants(cb),shared:category==='team'||callbackParticipants(cb).length>1});
         }
         if(!callbacks.length&&!activeOfferLeads.has(lead.id)&&!w?.callListDisposition&&(w?.status||company.columns[0]?.id)===(company.columns.find(c=>c.id==='nieuw'||c.name.toLowerCase()==='nieuw')?.id||company.columns[0]?.id))
           add({...base,key:'new:'+lead.id,category:'new',dueAt:null,dateOnly:false,createdAt:lead.createdAt});
@@ -104,7 +105,20 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     const peers=[...new Set([...presence.values()].filter(p=>p.companyId===row.companyId&&p.key===row.key&&p.user!==user.id&&people.some(u=>u.id===p.user&&canCompany(u,row.companyId))).map(p=>people.find(u=>u.id===p.user).name))];
     presence.set(user.id+':'+tab,{user:user.id,tab,companyId:row.companyId,key:row.key,until:now()+75000});
     const history=all('SELECT at,outcome,note,due,user FROM call_list_history WHERE company=? AND (item=? OR lead=?) ORDER BY at DESC LIMIT 20',row.companyId,row.key,row.leadId||null).map(({user,...h})=>({...h,name:s.users.find(u=>u.id===user)?.name||'Voormalige gebruiker'}));
-    return {item:row,peers,history};
+    const lead=s.leads.find(l=>l.id===row.leadId),company=s.companies.find(c=>c.id===row.companyId);
+    let leadDetails=null;
+    if(lead&&isLeadVisibleToCompany(s,lead.id,row.companyId,user.id,now())){
+      const workspace=s.workspaces?.[row.companyId]?.[lead.id]||{};
+      const userName=id=>s.users.find(u=>u.id===id)?.name||'Voormalige gebruiker';
+      leadDetails={lead,companyName:company.name,sourceNames:s.sources?.filter(source=>[lead.source,...(lead.sourceIds||[])].includes(source.id)).map(source=>source.name)||[],
+        statusName:company.columns.find(c=>c.id===(workspace.status||company.columns[0]?.id))?.name||workspace.status||'',
+        ownerName:workspace.ownerId?userName(workspace.ownerId):workspace.formerOwner?.name||'Niet toegewezen',
+        contact:effectiveLeadContact(lead,workspace),workspace:{priority:workspace.priority||'medium',commitment:!!workspace.commitment,calculation:!!workspace.calculation,
+          contactName:workspace.contactName||'',contactPhone:workspace.contactPhone||'',contactEmail:workspace.contactEmail||'',
+          notes:workspace.notes||[],calls:(workspace.calls||[]).map(call=>({...call,userName:call.userName||userName(call.userId)})),
+          callbacks:(workspace.callbacks||[]).map(cb=>({...cb,assigneeName:cb.assigneeId?userName(cb.assigneeId):'Niet toegewezen'}))}};
+    }
+    return {item:row,peers,history,leadDetails};
   }
   function close(user,input){const tab=tabValue(input);presence.delete(user.id+':'+tab);return {ok:true};}
   function process(user,input) {
@@ -128,7 +142,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         // Only this action is completed; other appointments remain independently actionable.
         if(cb){cb.done=true;cb.completedAt=at;cb.completedById=user.id;}
         const participants=[...new Set([...(cb?callbackParticipants(cb):[]),user.id])];
-        if(reschedule)w.callbacks.push({id:randomUUID(),dueAt:iso(due),assigneeId:cb?.assigneeId||user.id,sharedUserIds:participants,description:cb?.description||'Opvolging telefoongesprek',creatorId:user.id,creatorName:user.name,done:false,notified:false});
+        if(reschedule)w.callbacks.push({id:randomUUID(),dueAt:iso(due),assigneeId:cb?.assigneeId||user.id,originAssigneeId:row.originAssigneeId||user.id,originAssigneeName:row.originAssigneeName||user.name,sharedUserIds:participants,description:cb?.description||'Opvolging telefoongesprek',creatorId:user.id,creatorName:user.name,done:false,notified:false});
         if(input.outcome==='offer') {
           offerId=requestOffer(user,row.companyId,row.leadId);w.calculation=true;w.calculationAt=at;
           w.status=s.companies.find(c=>c.id===row.companyId).columns.find(c=>c.id==='offerte'||c.name.toLowerCase()==='offerte')?.id||w.status;
