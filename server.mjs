@@ -44,7 +44,7 @@ function scopedAccessState(state,actor){
  if(leads&&sources&&people&&settings)return state;
  return {
   ...state,
-  ...(!leads?{leads:[],archivedLeads:[],reportLeads:[],archivedCompanies:[],workspaces:{},callLog:[]}:{}),
+  ...(!leads?{leads:[],archivedLeads:[],reportLeads:[],archivedCompanies:[],workspaces:{},callLog:[],leadPickups:[]}:{}),
   feed:leads?state.feed.filter(item=>item.leadId||(sources&&people&&settings)):[],
   ...(!sources?{sources:leads?state.sources.map(({id,name,kind,provider,deleted})=>({id,name,kind,provider,deleted})):[]}:{}),
   ...(!people?{invitations:[]}:{}),
@@ -213,6 +213,14 @@ export function createApp(options={}){
   if(lead.importExternalId&&lead.source)exclude(sourceProvider(s.sources.find(source=>source.id===lead.source)),lead.source,lead.importExternalId);
   return Number(db.prepare('SELECT COUNT(*) AS count FROM lead_import_exclusions WHERE lead_id=?').get(lead.id).count);
  }
+ function archiveLead(s,actor,leadId,reason){
+  const lead=s.leads.find(item=>item.id===leadId),archived=s.archivedLeads?.find(item=>item.id===leadId);
+  if(!lead){if(!archived)fail(404,'Deze lead bestaat niet.');return {deleted:true,alreadyDeleted:true,leadId,exclusions:Number(db.prepare('SELECT COUNT(*) AS count FROM lead_import_exclusions WHERE lead_id=?').get(leadId).count)};}
+  const deletedAt=iso(Date.now()),exclusions=excludeLeadImports(s,lead,deletedAt);
+  s.archivedLeads??=[];s.archivedLeads.push({...lead,deletedAt,deletedById:actor.id,deletedByName:actor.name,deletionReason:reason});s.leads=s.leads.filter(item=>item.id!==leadId);
+  addFeed(s,actor,null,`Centrale lead verwijderd: ${lead.title}. Rapportages blijven bewaard.`);
+  return {deleted:true,alreadyDeleted:false,leadId,exclusions};
+ }
  function removeDemoLeads(s,actor,cid){
   const demoLeads=s.leads.filter(lead=>lead.demo===true),removedIds=new Set(demoLeads.map(lead=>lead.id));
   if(removedIds.size){
@@ -347,7 +355,7 @@ export function createApp(options={}){
   const own=views[0]||scopedAccessState({settings:s.settings,companies:[],users:[],leads:[],sources:[],callLog:[],feed:[],workspaces:{},invitations:[]},actor);
   return {userId:actor.id,companyId:cid,state:{...own,companies,users:[self,...merged('users').filter(u=>u.id!==self.id&&companies.some(c=>c.id===u.companyId))],
     leads:merged('leads'),archivedLeads:merged('archivedLeads'),reportLeads:merged('reportLeads'),archivedCompanies:[],
-    workspaces:Object.assign({},...views.map(v=>v.workspaces)),callLog:views.flatMap((v,i)=>v.callLog.filter(call=>call.companyId===companies[i].id)),
+    workspaces:Object.assign({},...views.map(v=>v.workspaces)),callLog:views.flatMap((v,i)=>v.callLog.filter(call=>call.companyId===companies[i].id)),leadPickups:merged('leadPickups'),
     feed:merged('feed').filter(f=>companies.some(c=>c.id===f.companyId)||f.userId===actor.id),invitations:merged('invitations')}};
  }
  function scopedCompany(s,actor,cid){
@@ -373,10 +381,11 @@ export function createApp(options={}){
    deletedAt:lead.deletedAt,deletedById:lead.deletedById,deletedByName:lead.deletedByName,deletionReason:lead.deletionReason
   }:metadata(lead));
   const scopedCalls=s.callLog.filter(call=>call.companyId===cid).map(call=>hiddenIds.has(call.leadId)?{...callSummary(call),companyId:cid,leadId:call.leadId}:call);
+  const leadPickups=(s.leadPickups||[]).filter(p=>visibleIds.has(p.leadId)).map(p=>({id:p.id,leadId:p.leadId,companyId:p.companyId,at:p.at,userId:p.companyId===cid?p.userId:null}));
   for(const call of latest.values())if(call.companyId!==cid&&visibleIds.has(call.leadId))scopedCalls.push({id:call.id,leadId:call.leadId,companyId:call.companyId,at:call.at,userId:null});
   // Hidden projects retain only their own company's numerical reporting context.
   // The underlying shared lead and full follow-up remain intact for expiry.
-  return{state:scopedAccessState({...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)&&(!archivedIds.has(f.leadId)||ownWorkspace[f.leadId])),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},actor),userId:actor.id,companyId:cid};
+  return{state:scopedAccessState({...ownState,leads:visibleLeads,...(reportArchive.length?{archivedLeads:reportArchive}:{}),...(reportLeads.length?{reportLeads}:{}),companies:s.companies.filter(c=>c.id===actor.companyId),users:own,workspaces:{[actor.companyId]:scopedWorkspace},callLog:scopedCalls,leadPickups,feed:s.feed.filter(f=>(!f.companyId||f.companyId===actor.companyId)&&!hiddenIds.has(f.leadId)&&(!archivedIds.has(f.leadId)||ownWorkspace[f.leadId])),invitations:actor.role==='bedrijfsbeheerder'?invitations:[],sources:s.sources.map(src=>({...src,url:'',username:'',filterUrl:'',filterParameters:[]}))},actor),userId:actor.id,companyId:cid};
  }
  function requireCompany(s,cid){const c=s.companies.find(c=>c.id===cid);if(!c)fail(404,'Dit bedrijf bestaat niet.');return c;}
  function accountCompany(s,role,value){
@@ -516,12 +525,7 @@ export function createApp(options={}){
    case'lead.delete':{
     requireChief(actor);const leadId=text(p.leadId,'Lead',100),reason=p.reason===undefined?'':text(p.reason,'Reden',1000,0);
     if(p.confirmed!==true)fail(400,'Bevestig eerst dat je deze lead voor alle bedrijven wilt verwijderen.');
-    const lead=s.leads.find(item=>item.id===leadId),archived=s.archivedLeads?.find(item=>item.id===leadId);
-    if(!lead){if(!archived)fail(404,'Deze lead bestaat niet.');result={deleted:true,alreadyDeleted:true,leadId,exclusions:Number(db.prepare('SELECT COUNT(*) AS count FROM lead_import_exclusions WHERE lead_id=?').get(leadId).count)};break;}
-    const deletedAt=iso(Date.now()),exclusions=excludeLeadImports(s,lead,deletedAt);
-    s.archivedLeads??=[];s.archivedLeads.push({...lead,deletedAt,deletedById:actor.id,deletedByName:actor.name,deletionReason:reason});s.leads=s.leads.filter(item=>item.id!==leadId);
-    addFeed(s,actor,null,`Centrale lead verwijderd: ${lead.title}. Rapportages blijven bewaard.`);
-    result={deleted:true,alreadyDeleted:false,leadId,exclusions};break;
+    result=archiveLead(s,actor,leadId,reason);break;
    }
    case'demo.remove':{
     requireChief(actor);
@@ -754,7 +758,7 @@ export function createApp(options={}){
  const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore,projectHours});
- const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer});
+ const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer,archiveLead});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
@@ -994,7 +998,7 @@ export function createApp(options={}){
     checkOrigin(req);csrf(req,session);rate('call-list:'+session.user.id,300,60000);
     const input=await body(req,32768),user=authorized(req).user;
     if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Geef geldige gegevens voor de bellijst op.');
-    const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process'}[url.pathname];
+    const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process','/api/call-list/delete':'remove'}[url.pathname];
     if(!method)fail(404,'Deze bellijstfunctie bestaat niet.');
     return json(res,200,callList[method](user,input));
    }

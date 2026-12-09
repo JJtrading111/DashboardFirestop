@@ -142,6 +142,14 @@ export function sortFollowUpLeads(state, companyId, leads) {
 
 // Visibility follows the inter-company calling lock without creating a private
 // workspace merely because a company requests the central lead inventory.
+export function latestLeadContact(state,leadId){
+  let latest=null,latestAt=-Infinity;
+  for(const list of [state.callLog,state.leadPickups])for(const entry of Array.isArray(list)?list:[]){
+    if(entry?.leadId!==leadId)continue;
+    const at=Date.parse(entry.at);if(Number.isFinite(at)&&at>latestAt){latest=entry;latestAt=at;}
+  }
+  return latest;
+}
 export function isLeadVisibleToCompany(state, leadId, companyId, userId, now = Date.now()) {
   const user = state?.users?.find(user => user.id === userId);
   if (!user || !state?.companies?.some(company => company.id === companyId) ||
@@ -151,12 +159,7 @@ export function isLeadVisibleToCompany(state, leadId, companyId, userId, now = D
   if (!Number.isFinite(instant)) return false;
   const hours = Math.max(0, Number(state.settings?.cooldownHours) || 0);
   if (!hours) return true;
-  let latest = null, latestAt = -Infinity;
-  for (const call of Array.isArray(state.callLog) ? state.callLog : []) {
-    if (call?.leadId !== leadId) continue;
-    const at = Date.parse(call.at);
-    if (Number.isFinite(at) && at > latestAt) { latest = call; latestAt = at; }
-  }
+  const latest=latestLeadContact(state,leadId),latestAt=latest?Date.parse(latest.at):-Infinity;
   if (!latest || latest.companyId === companyId || latestAt + hours * HOUR <= instant) return true;
   const callbacks = state.workspaces?.[companyId]?.[leadId]?.callbacks;
   return Array.isArray(callbacks) && callbacks.some(callback => callback && !callback.done &&
@@ -171,8 +174,9 @@ export function callEligibility(state, leadId, companyId, userId, now = Date.now
   }
   const lastCall = state.callLog.filter(call => call.leadId === leadId)
     .reduce((latest, call) => !latest || Date.parse(call.at) > Date.parse(latest.at) ? call : latest, null);
-  const until = lastCall ? iso(Date.parse(lastCall.at) + Math.max(0, Number(state.settings.cooldownHours) || 0) * HOUR) : null;
-  const blocked = lastCall && lastCall.companyId !== companyId && Date.parse(until) > now;
+  const latest=latestLeadContact(state,leadId);
+  const until = latest ? iso(Date.parse(latest.at) + Math.max(0, Number(state.settings.cooldownHours) || 0) * HOUR) : null;
+  const blocked = latest && latest.companyId !== companyId && Date.parse(until) > now;
   if (!blocked) return { allowed: true, reason: 'available', until: null, lastCall };
   const ownCallback = workspace.callbacks.some(callback => callbackForUser(callback,userId,state.settings,now));
   return { allowed: !!ownCallback, reason: ownCallback ? 'callback' : 'cooldown', until, lastCall };

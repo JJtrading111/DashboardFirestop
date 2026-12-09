@@ -22,7 +22,7 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  const owner={user:session.user,headers:{cookie:response.headers['set-cookie'].split(';')[0],'x-csrf-token':session.csrfToken}};
  const request=(actor,path,body)=>dispatch(path,{headers:actor.headers,...body!==undefined?{method:'POST',body}:{}});
  const action=(type,payload={},companyId='c-noord')=>request(owner,'/api/action',{type,payload,companyId}).then(ok);
- async function member(name){const invite=(await action('invitation.create',{name,email:name.toLowerCase()+'@example.test',companyId:'c-noord',role:'verkoper'})).result;
+ async function member(name,companyId='c-noord'){const invite=(await action('invitation.create',{name,email:name.toLowerCase()+'@example.test',companyId,role:'verkoper'})).result;
   const r=await dispatch('/api/auth/activate',{method:'POST',body:{token:invite.token,name,password}}),s=ok(r);return {user:s.user,headers:{cookie:r.headers['set-cookie'].split(';')[0],'x-csrf-token':s.csrfToken}};
  }
  const a=await member('VerkoperA'),b=await member('VerkoperB');
@@ -66,7 +66,7 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  assert.match(await pb.locator('[data-cl-lead]').innerText(),/Oorspronkelijke notitie van verkoper A/);
  const mobileLeadHeading=await pb.locator('#cl-lead-title').boundingBox();assert.ok(mobileLeadHeading.y>=0&&mobileLeadHeading.y<844,'Na de waarschuwing blijft de lead bovenaan zichtbaar');
  if(process.env.CALL_LIST_SCREENSHOTS)await pb.screenshot({path:process.env.CALL_LIST_SCREENSHOTS+'-mobile-lead.png',fullPage:true});
- await pb.locator('[data-cl-to-outcome]').click();assert.equal(await pb.locator('[name=outcome]').evaluate(node=>node===document.activeElement),true);
+ assert.equal(await pb.getByRole('button',{name:'Naar beluitkomst',exact:true}).count(),0);
  await pb.locator('.cl-dialog [name=note]').fill('Niet meer geïnteresseerd.');
  await pb.locator('.cl-dialog [name=outcome]').selectOption('no-interest');
  await pb.locator('.cl-dialog [type=submit]').click();await pb.getByRole('heading',{name:'Nieuwe scraperlead',exact:true}).last().waitFor();
@@ -89,6 +89,16 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  const offerAction=ok(await request(a,'/api/call-list')).items.find(item=>item.leadId===requestedLead.id);
  const created=ok(await request(a,'/api/call-list/process',{...offerAction,outcome:'offer',note:'Klant wil een prijsopgave.'}));
  assert.ok(created.offerId);assert.ok(ok(await request(a,'/api/steel/state?view=offers')).jobs.some(j=>j.id===created.offerId));
+ const south=(await action('company.create',{name:'Tweede bedrijf'})).result.company,other=await member('VerkoperZuid',south.id);
+ await action('callback.add',{leadId:fresh.id,assigneeId:a.user.id,dueAt:new Date(Date.now()+86400000).toISOString(),description:'Afspraak Noord'});
+ await action('callback.add',{leadId:follow.id,assigneeId:other.user.id,dueAt:new Date(Date.now()+86400000).toISOString(),description:'Afspraak Zuid'},south.id);
+ await admin.goto(origin+'/#callbacks');await admin.reload();await admin.locator('[data-callback-company]').waitFor();
+ assert.equal(await admin.locator('.callback-card').count(),2);
+ await admin.locator('[data-callback-company]').selectOption(south.id);assert.equal(await admin.locator('.callback-card').count(),1);assert.match(await admin.locator('.callback-card').innerText(),/Afspraak Zuid/);
+ assert.match(await admin.locator('.stats-grid').innerText(),/Open afspraken\s+1/);
+ await admin.evaluate(async()=>{document.activeElement?.blur();for(const timer of window.__testTimers.filter(t=>t.ms===30000))await timer.callback();});
+ assert.equal(await admin.locator('[data-callback-company]').inputValue(),south.id);assert.equal(await admin.locator('.callback-card').count(),1);
+ await admin.locator('[data-callback-company]').selectOption('all');assert.equal(await admin.locator('.callback-card').count(),2);
  assert.equal((await request(a,'/api/call-list/settings',cfg)).status,403);
  assert.equal((await dispatch('/api/call-list/preferences',{method:'POST',headers:{cookie:a.headers.cookie},body:{companies:{}}})).status,403,'CSRF verplicht');
  assert.equal((await request(a,'/api/call-list/preferences',{companies:{foreign:{offers:true}}})).status,400);
@@ -96,5 +106,17 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  await pb.locator('.cl-filters summary').click();await pb.locator('input[data-category=new]').uncheck();
  await pb.locator('[data-cl-preferences] [type=submit]').click();await pb.getByText('Selectie opgeslagen.',{exact:true}).waitFor();assert.equal(await pb.locator('.cl-row').count(),0);
  assert.equal(await pb.evaluate(()=>document.documentElement.scrollWidth),390);
+ await pb.goto(origin+'/#callbacks');await pb.getByRole('heading',{name:'Geen terugbelmoment missen',exact:true}).waitFor();assert.equal(await pb.locator('[data-callback-company]').count(),0);
+ const deletable=await makeLead('Nieuwe lead verwijderen');assert.equal(ok(await request(a,'/api/call-list')).items.find(l=>l.leadId===deletable.id).category,'new');
+ await pa.goto(origin+'/#calls');await pa.reload();await pa.locator('.cl-row').filter({hasText:'Nieuwe lead verwijderen'}).locator('[data-cl-open]').click();await pa.locator('[data-cl-delete]').waitFor();
+ await pa.setViewportSize({width:390,height:844});assert.equal(await pa.evaluate(()=>document.documentElement.scrollWidth),390);
+ await pa.locator('.cl-dialog [name=note]').fill('Concept voor annuleren');await pa.locator('[data-cl-delete]').click();await pa.locator('.cl-delete-dialog').waitFor({state:'visible'});
+ await pa.locator('.cl-delete-dialog [name=reason]').fill('   ');await pa.locator('.cl-delete-dialog [type=submit]').click();await pa.locator('[data-cl-delete-error]').filter({hasText:'Geef een reden'}).waitFor();
+ await pa.locator('[data-cl-delete-cancel]').click();assert.equal(await pa.locator('.cl-dialog [name=note]').inputValue(),'Concept voor annuleren');
+ await pa.locator('[data-cl-delete]').click();await pa.locator('.cl-delete-dialog [name=reason]').fill('Geen werkzaamheden voor de groep');
+ if(process.env.CALL_LIST_SCREENSHOTS)await pa.screenshot({path:process.env.CALL_LIST_SCREENSHOTS+'-delete.png',fullPage:true});
+ await pa.locator('.cl-delete-dialog [type=submit]').click();await pa.getByRole('heading',{name:'Je bellijst is bijgewerkt',exact:true}).waitFor();
+ const final=ok(await request(owner,'/api/state')).state;assert.equal(final.leads.some(l=>l.id===deletable.id),false);assert.equal(final.archivedLeads.find(l=>l.id===deletable.id).deletionReason,'Geen werkzaamheden voor de groep');
+ assert.equal(final.archivedLeads.find(l=>l.id===deletable.id).deletedById,a.user.id);
  assert.deepEqual(errors,[]);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createCallList} from '../call-list.mjs';
 import {addWorkdays,callbackForUser,callListConfig,callDay} from '../public/call-list-rules.mjs';
-import {isLeadVisibleToCompany} from '../public/model.mjs';
+import {isLeadVisibleToCompany,callEligibility,buildCallReport} from '../public/model.mjs';
 const NOW=Date.parse('2026-12-09T10:00:00Z');
 const user=(id,companyId='a',extra={})=>({id,name:'Verkoper '+id,companyId,role:'verkoper',status:'actief',...extra});
 const workspace=extra=>({status:'nieuw',notes:[],calls:[],callbacks:[],...extra});
@@ -18,7 +18,7 @@ function fixture(t){
  CREATE TABLE steel_events(job TEXT,at INTEGER,actor TEXT,event TEXT);`);
  let state={companies:['a','b'].map(id=>({id,name:'Bedrijf '+id,columns:[{id:'nieuw',name:'Nieuw'},{id:'offerte',name:'Offerte'}]})),users:[user('A'),user('B'),user('C','b'),user('u-admin',null,{role:'hoofdbeheerder'})],settings:{cooldownHours:0},leads:[lead('follow'),lead('fresh')],workspaces:{a:{follow:workspace({callbacks:[{id:'cb',assigneeId:'A',dueAt:'2026-12-04T10:00:00Z',done:false}]})}},callLog:[],feed:[]};
  let clock=NOW;
- const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',now:()=>clock});
+ const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',archiveLead:(s,actor,leadId,reason)=>{const lead=s.leads.find(l=>l.id===leadId);(s.archivedLeads??=[]).push({...lead,deletedById:actor.id,deletionReason:reason});s.leads=s.leads.filter(l=>l.id!==leadId);return {deleted:true,leadId};},now:()=>clock});
  function offer(id,{company='a',upsell=false,issued=true,day='2026-12-08',won=null,closed=0}={}){
   db.prepare('INSERT INTO steel_jobs VALUES(?,?,?,?,?)').run(id,company,null,'Offerte '+id,won);
   db.prepare('INSERT INTO steel_offer_details VALUES(?,?,?,?,?)').run(id,upsell?'DV':'ST',id,day,'Klant');
@@ -132,4 +132,29 @@ test('belvenster bevat de volledige zichtbare lead en alle eigen bedrijfsnotitie
  assert.deepEqual(result.leadDetails.sourceNames,['Bouwberichten']);assert.equal(result.leadDetails.workspace.notes.length,2);
  assert.equal(JSON.stringify(result).includes('Geheime notitie'),false);
  assert.throws(()=>f.api.open(f.foreign,{...item,tab:'tab-foreign-lead'}),{status:403});
+});
+test('openen van een nieuwe lead start de bedrijfswachttijd zonder belregistratie en zonder verlengen door heartbeat',t=>{
+ const f=fixture(t);f.state.workspaces.a.follow.callbacks[0].done=true;f.state.workspaces.a.follow.callListDisposition='no-interest';f.state.settings.cooldownHours=24;
+ const item=f.api.list(f.a).items.find(x=>x.leadId==='fresh'),opened=f.api.open(f.a,{...item,tab:'tab-pickup-A'});
+ assert.equal(opened.leadDetails.ownerName,'Verkoper A');assert.equal(f.state.callLog.length,0);assert.equal(buildCallReport(f.state,{now:NOW}).totals.calls,0);
+ assert.equal(f.api.list(f.foreign).items.some(x=>x.leadId==='fresh'),false);assert.equal(callEligibility(f.state,'fresh','b','C',NOW).allowed,false);
+ const pickedAt=f.state.leadPickups[0].at;f.setClock(NOW+3600000);
+ f.api.open(f.a,{...item,tab:'tab-pickup-A',heartbeat:true});f.api.open(f.b,{...item,tab:'tab-pickup-B'});
+ assert.equal(f.state.leadPickups[0].at,pickedAt);assert.equal(f.state.workspaces.a.fresh.ownerId,'A');
+ assert.equal(isLeadVisibleToCompany(f.state,'fresh','b','C',NOW+24*3600000-1),false);
+ f.setClock(NOW+24*3600000);assert.equal(isLeadVisibleToCompany(f.state,'fresh','b','C',NOW+24*3600000),true);
+ const other=f.api.list(f.foreign).items.find(x=>x.leadId==='fresh');f.api.open(f.foreign,{...other,tab:'tab-pickup-C'});
+ assert.equal(f.api.list(f.a).items.some(x=>x.leadId==='fresh'),false);
+ assert.throws(()=>f.api.process(f.a,{...item,outcome:'unanswered',note:'Verouderd venster',dueAt:'2026-12-11T10:00:00Z'}),{status:409});
+ assert.equal(f.state.callLog.length,0);
+});
+test('verwijderen vanuit de bellijst vereist een reden en bevestiging en is beperkt tot nieuwe toegestane leads',t=>{
+ const f=fixture(t),callback=f.api.list(f.a).items[0];assert.throws(()=>f.api.remove(f.a,{...callback,confirmed:true,reason:'Ongeschikt'}),{status:403});
+ f.state.workspaces.a.follow.callbacks[0].done=true;f.state.workspaces.a.follow.callListDisposition='no-interest';
+ const item=f.api.list(f.a).items[0];
+ assert.throws(()=>f.api.remove(f.a,{...item,reason:'Ongeschikt'}),{status:400});assert.throws(()=>f.api.remove(f.a,{...item,confirmed:true,reason:'  '}),{status:400});
+ assert.throws(()=>f.api.remove(f.foreign,{...item,confirmed:true,reason:'Ongeschikt'}),{status:403});
+ const before=f.state.callLog.length;f.api.remove(f.a,{...item,confirmed:true,reason:'  Geen passende werkzaamheden  '});
+ assert.equal(f.state.leads.some(l=>l.id===item.leadId),false);assert.equal(f.state.archivedLeads[0].deletionReason,'Geen passende werkzaamheden');assert.equal(f.state.archivedLeads[0].deletedById,'A');
+ assert.equal(f.state.callLog.length,before);assert.equal(f.api.list(f.foreign).items.some(x=>x.leadId===item.leadId),false);
 });

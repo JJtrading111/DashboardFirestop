@@ -39,7 +39,7 @@ function callLeadHTML(detail){
 const originHTML=item=>item.originAssigneeName?'<span class="cl-origin">Opvolging van <strong>'+esc(item.originAssigneeName)+'</strong></span>':'';
 
 export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer=()=>{}}){
-  stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,timer=null,current=null,filterDirty=false,opening=false;
+  stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,deleteDialog=null,timer=null,current=null,filterDirty=false,opening=false;
   const skipped=new Map(),tab=crypto.randomUUID();
   const request=(path,body)=>api('/api/call-list'+path,{method:'POST',body});
   const identity=item=>item.companyId+'|'+item.key;
@@ -66,9 +66,29 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   function cleanup(){
     clearInterval(timer);timer=null;
     if(current)void request('/close',{tab}).catch(()=>{});
-    current=null;warning?.remove();warning=null;
+    current=null;warning?.remove();warning=null;deleteDialog?.remove();deleteDialog=null;
   }
   function closeDialog(){if(!dialog)return;const old=dialog;dialog=null;old.close();old.remove();cleanup();}
+  function confirmDelete(){
+    if(!current||current.category!=='new'||deleteDialog)return;
+    const selected=current,confirmation=document.createElement('dialog');deleteDialog=confirmation;confirmation.className='cl-delete-dialog';
+    confirmation.innerHTML=`<form data-cl-delete-form><h2>Lead voor alle bedrijven verwijderen?</h2><p>Je verwijdert <strong>${esc(selected.title)}</strong> uit de werkvoorraad van <strong>alle bedrijven</strong>.</p><ul><li>De lead verdwijnt uit overzichten, Kanban en bellijsten.</li><li>Open terugbelafspraken en meldingen stoppen.</li><li>Eerdere telefoontjes, notities en resultaten blijven bewaard voor de rapportages.</li><li>Volgende imports slaan deze lead over, ook via andere Bouwberichten-filters.</li></ul><p>Eventuele conceptinvoer in het belvenster wordt niet opgeslagen.</p><label class="field"><span>Reden voor verwijdering (verplicht)</span><textarea name="reason" rows="3" maxlength="1000" required placeholder="Waarom is deze lead niet geschikt?"></textarea></label><p class="cl-error" data-cl-delete-error role="alert"></p><div class="cl-delete-actions"><button type="button" class="button secondary" data-cl-delete-cancel>Annuleren</button><button type="submit" class="button danger">Verwijder deze lead</button></div></form>`;
+    root.append(confirmation);confirmation.showModal();let busy=false;
+    const cancel=()=>{if(busy)return;confirmation.close();confirmation.remove();deleteDialog=null;dialog?.querySelector('[data-cl-delete]')?.focus({preventScroll:true});};
+    confirmation.addEventListener('cancel',e=>{e.preventDefault();cancel();});
+    confirmation.querySelector('[data-cl-delete-cancel]').onclick=cancel;
+    confirmation.addEventListener('submit',async e=>{
+      e.preventDefault();e.stopPropagation();if(busy)return;
+      const reason=confirmation.querySelector('[name=reason]').value.trim(),error=confirmation.querySelector('[data-cl-delete-error]');
+      if(!reason){error.textContent='Geef een reden voor de verwijdering op.';return;}
+      busy=true;confirmation.querySelectorAll('button,textarea').forEach(el=>{el.disabled=true;});error.textContent='';
+      try{
+        await request('/delete',{key:selected.key,companyId:selected.companyId,revision:selected.revision,tab,confirmed:true,reason});
+        if(stopped)return;confirmation.close();confirmation.remove();deleteDialog=null;closeDialog();await onChanged();await refresh();status('Lead voor alle bedrijven verwijderd. De reden en historie zijn bewaard.');
+        const next=ordered()[0];if(next)await open(next);
+      }catch(e){if(!stopped){error.textContent=e.message;busy=false;confirmation.querySelectorAll('button,textarea').forEach(el=>{el.disabled=false;});}}
+    });
+  }
   function localInput(value){const d=new Date(value),pad=v=>String(v).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}
   async function open(item){
     if(opening||dialog)return;opening=true;status('Belactie openen…');
@@ -76,7 +96,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
       const result=await request('/open',{key:item.key,companyId:item.companyId,tab});
       if(stopped){void request('/close',{tab});return;}
       current=result.item;dialog=document.createElement('dialog');dialog.className='cl-dialog'+(result.leadDetails?' cl-dialog-with-lead':'');
-      dialog.innerHTML=`<form data-cl-outcome><header><div><span class="badge">${esc(callCategories[current.category])}</span><h2>${esc(current.title)}</h2><p>${esc(current.companyName)} · ${esc(current.organization)}${current.city?' · '+esc(current.city):''}</p>${originHTML(current)}</div><div class="cl-dialog-tools">${result.leadDetails?'<button type="button" class="button secondary small" data-cl-to-outcome>Naar beluitkomst</button>':''}<button type="button" class="button ghost" data-cl-close aria-label="Belactie sluiten">Sluiten</button></div></header>
+      dialog.innerHTML=`<form data-cl-outcome><header><div><span class="badge">${esc(callCategories[current.category])}</span><h2>${esc(current.title)}</h2><p>${esc(current.companyName)} · ${esc(current.organization)}${current.city?' · '+esc(current.city):''}</p>${originHTML(current)}</div><div class="cl-dialog-tools"><button type="button" class="button ghost" data-cl-close aria-label="Belactie sluiten">Sluiten</button></div></header>
         <div class="cl-call-layout">${callLeadHTML(result.leadDetails)}<section class="cl-dialog-body" aria-labelledby="cl-outcome-title"><h3 id="cl-outcome-title">Belactie afwerken</h3><p><strong>${esc(current.contactName||'Contactpersoon niet ingevuld')}</strong></p><div class="cl-contact">${current.phone?'<a class="button secondary" href="tel:'+esc(current.phone.replace(/[^+\d]/g,''))+'">'+esc(current.phone)+'</a>':'<span>Geen telefoonnummer ingevuld</span>'}${current.email?'<a href="mailto:'+esc(current.email)+'">'+esc(current.email)+'</a>':''}${current.jobId?'<button type="button" class="button secondary" data-cl-offer>Bekijk offerte</button>':''}</div>
         ${!result.leadDetails&&current.description?'<details><summary>Projectomschrijving</summary><p class="cl-description">'+esc(current.description)+'</p></details>':''}${current.subject?'<p>'+esc(current.subject)+'</p>':''}${current.note?'<div class="cl-last-note"><strong>Laatste notitie</strong><p>'+esc(current.note)+'</p></div>':''}
         <label class="field"><span>Uitkomst</span><select name="outcome">${Object.entries(outcomes).filter(([key])=>key!=='offer'||current.kind==='lead'&&current.canOffer).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')}</select></label>
@@ -84,15 +104,15 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
         <label class="field"><span>Notitie (verplicht)</span><textarea name="note" maxlength="4000" rows="4" required placeholder="Wie heb je gesproken en wat is afgesproken?"></textarea></label>
         <p data-cl-dialog-error role="alert" class="cl-error"></p>
         <details><summary>Eerdere belacties</summary>${result.history.map(h=>'<div class="cl-history"><strong>'+esc(h.name)+' · '+esc(date(h.at))+'</strong><p>'+esc(outcomes[h.outcome]||h.outcome)+' — '+esc(h.note)+'</p></div>').join('')||'<p>Nog geen eerdere belacties vastgelegd.</p>'}</details></section></div>
-        <footer><button type="button" class="button secondary" data-cl-skip-dialog>Overslaan</button><button type="submit" class="button primary">Opslaan en volgende</button></footer></form>`;
+        <footer><div class="cl-footer-secondary">${current.category==='new'?'<button type="button" class="button danger" data-cl-delete>Verwijder deze lead</button>':''}<button type="button" class="button secondary" data-cl-skip-dialog>Overslaan</button></div><button type="submit" class="button primary">Opslaan en volgende</button></footer></form>`;
       root.append(dialog);dialog.showModal();status('');
       dialog.querySelector('[name=dueAt]').min=localInput(Date.now()+60000);
       dialog.addEventListener('cancel',e=>{e.preventDefault();closeDialog();});
       dialog.addEventListener('change',e=>{if(e.target.name==='outcome'){const next=['unanswered','reached'].includes(e.target.value);dialog.querySelector('[data-cl-next]').hidden=!next;dialog.querySelector('[name=dueAt]').required=next;}});
       dialog.addEventListener('click',e=>{
-        if(e.target.closest('[data-cl-close]'))closeDialog();
-        else if(e.target.closest('[data-cl-to-outcome]')){dialog.querySelector('#cl-outcome-title').scrollIntoView({block:'start'});dialog.querySelector('[name=outcome]').focus({preventScroll:true});}
-        else if(e.target.closest('[data-cl-skip-dialog]')){skip(current);closeDialog();}
+        if(e.target.closest('[data-cl-close]')){closeDialog();void refresh();}
+        else if(e.target.closest('[data-cl-delete]'))confirmDelete();
+        else if(e.target.closest('[data-cl-skip-dialog]')){skip(current);closeDialog();void refresh();}
         else if(e.target.closest('[data-cl-offer]')){window.open('/?belactieOfferte='+encodeURIComponent(current.jobId)+'#offers','_blank','noopener');}
       });
       dialog.addEventListener('submit',async e=>{
@@ -108,10 +128,10 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
           const next=ordered()[0];if(next)await open(next);
         }catch(error){if(dialog){form.querySelector('[data-cl-dialog-error]').textContent=error.message;submit.disabled=false;}}
       });
-      timer=setInterval(()=>{if(!current||stopped)return;void request('/open',{key:current.key,companyId:current.companyId,tab}).catch(error=>{if(dialog){dialog.querySelector('[data-cl-dialog-error]').textContent=error.message;dialog.querySelector('[type=submit]').disabled=true;}clearInterval(timer);});},25000);
+      timer=setInterval(()=>{if(!current||stopped)return;void request('/open',{key:current.key,companyId:current.companyId,tab,heartbeat:true}).catch(error=>{if(dialog){dialog.querySelector('[data-cl-dialog-error]').textContent=error.message;dialog.querySelector('[type=submit]').disabled=true;}clearInterval(timer);});},25000);
       if(result.peers.length){
         warning=document.createElement('dialog');warning.className='cl-warning';warning.innerHTML='<h2>Belactie ook geopend</h2>'+result.peers.map(name=>'<p>'+esc(name)+' heeft deze belactie ook openstaan.</p>').join('')+'<button type="button" class="button primary">Doorgaan</button>';
-        root.append(warning);warning.showModal();const dismiss=()=>{warning?.close();warning?.remove();warning=null;dialog?.querySelector('[data-cl-to-outcome], [name=outcome]')?.focus({preventScroll:true});};warning.querySelector('button').onclick=dismiss;warning.oncancel=e=>{e.preventDefault();dismiss();};
+        root.append(warning);warning.showModal();const dismiss=()=>{warning?.close();warning?.remove();warning=null;dialog?.querySelector('[data-cl-close]')?.focus({preventScroll:true});};warning.querySelector('button').onclick=dismiss;warning.oncancel=e=>{e.preventDefault();dismiss();};
       }
     }catch(error){status(error.message,true);}
     finally{opening=false;}

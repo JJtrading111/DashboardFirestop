@@ -12,7 +12,13 @@ Elke gebruiker kan binnen de toegewezen bedrijven per bedrijf en categorie kieze
 
 ## Afwerken en samenwerking
 
-Het belvenster toont de gekoppelde lead direct naast de beluitkomst: projectimpressie, projectgegevens, contactpersonen en betrokken partijen, eigen bedrijfsopvolging, alle eerdere bedrijfsnotities en belhistorie. Op mobiel staan deze onderdelen onder elkaar; **Naar beluitkomst** springt naar het formulier. De brongegevens worden alleen opgehaald wanneer de gebruiker de centrale lead in deze bedrijfscontext mag bekijken. Notities van andere bedrijven blijven afgeschermd.
+Het belvenster toont de gekoppelde lead direct naast de beluitkomst: projectimpressie, projectgegevens, contactpersonen en betrokken partijen, eigen bedrijfsopvolging, alle eerdere bedrijfsnotities en belhistorie. Op mobiel staan deze onderdelen onder elkaar. De brongegevens worden alleen opgehaald wanneer de gebruiker de centrale lead in deze bedrijfscontext mag bekijken. Notities van andere bedrijven blijven afgeschermd.
+
+Bij een nieuwe lead staat **Verwijder deze lead**. De gebruiker moet een reden invullen en de centrale verwijdering bevestigen. Dit gebruikt dezelfde archivering en importuitsluiting als verwijderen vanuit Leads: de lead verdwijnt voor alle bedrijven, opgeslagen historie blijft behouden en een volgende import brengt hem niet terug. Annuleren bewaart de conceptinvoer in het belvenster. Deze mogelijkheid is beperkt tot nieuwe, voor de gebruiker beschikbare leads; algemene verwijderrechten blijven bij hoofdbeheer.
+
+Het openen van een nieuwe lead legt een bedrijfsovername vast in `leadPickups`. Vanaf dat moment geldt de bestaande instelling **Belwachttijd tussen bedrijven** voor de zichtbaarheid en schrijfcontrole in alle leadschermen. Het eigen bedrijf houdt toegang en een toepasselijke vervallen terugbelafspraak behoudt de bestaande uitzondering. Openen telt niet als telefoongesprek. Automatisch verlengen van vensteraanwezigheid en opnieuw openen binnen de actieve wachttijd verschuiven die termijn niet. Na de ingestelde periode kan een ander bedrijf de lead weer zien en oppakken. Opslaan van een daadwerkelijk belresultaat blijft een gewone belregistratie met een nieuwe wachttijd vanaf dat belmoment.
+
+Op **Terugbelafspraken** kan de hoofdbeheerder kiezen tussen **Alle bedrijven** en een toegewezen bedrijf. De afspraken, pagina-aanduiding en drie tellers volgen die selectie; de keuze blijft bij automatisch verversen behouden.
 
 Bij iedere opvolging staat **Opvolging van {verkoper}**, zowel op de lijstkaart als in het venster. Een opnieuw ingeplande gedeelde afspraak bewaart de oorspronkelijke toegewezen verkoper en diens naam als herkomst. De maker van de afspraak en de leadeigenaar kunnen hiervan afwijken.
 

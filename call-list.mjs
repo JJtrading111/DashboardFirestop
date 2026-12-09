@@ -1,10 +1,10 @@
 import {randomUUID,createHash} from 'node:crypto';
-import {hasRouteAccess,isNavigationAdmin,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace} from './public/model.mjs';
+import {hasRouteAccess,isNavigationAdmin,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace,latestLeadContact} from './public/model.mjs';
 import {callCategories,defaultCallOrder,callListConfig,callCategoryEnabled,callbackForUser,callbackParticipants,callDay} from './public/call-list-rules.mjs';
 
 const iso=value=>new Date(value).toISOString();
 const revision=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function createCallList({db,readState,writeState,transaction,fail,requestOffer,now=()=>Date.now()}) {
+export function createCallList({db,readState,writeState,transaction,fail,requestOffer,archiveLead,now=()=>Date.now()}) {
   db.exec(`CREATE TABLE IF NOT EXISTS call_list_preferences(user TEXT PRIMARY KEY,json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS call_list_history(id TEXT PRIMARY KEY,company TEXT NOT NULL,item TEXT NOT NULL,lead TEXT,user TEXT NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL,note TEXT NOT NULL,due TEXT);
     CREATE INDEX IF NOT EXISTS call_list_history_item ON call_list_history(company,item,at);
@@ -99,8 +99,17 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   }
   function tabValue(input){if(typeof input.tab!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(input.tab))fail(400,'Open de belactie opnieuw.');return input.tab;}
   function prunePresence(){for(const [key,value]of presence)if(value.until<=now())presence.delete(key);}
-  function open(user,input) {
+  function open(user,input) {return transaction(()=>{
     const tab=tabValue(input),{s,row}=find(user,input);prunePresence();
+    if(row.category==='new'&&input.heartbeat!==true){
+      const instant=now(),latest=latestLeadContact(s,row.leadId),hours=Math.max(0,Number(s.settings.cooldownHours)||0);
+      if(!latest||latest.companyId!==row.companyId||hours>0&&Date.parse(latest.at)+hours*3600000<=instant){
+        s.leadPickups=(s.leadPickups||[]).filter(p=>p.leadId!==row.leadId);
+        s.leadPickups.push({id:randomUUID(),leadId:row.leadId,companyId:row.companyId,userId:user.id,at:iso(instant)});
+        getWorkspace(s,row.companyId,row.leadId).ownerId=user.id;
+        writeState(s);
+      }
+    }
     const people=s.users.filter(u=>u.status==='actief'&&hasRouteAccess(u,'calls'));
     const peers=[...new Set([...presence.values()].filter(p=>p.companyId===row.companyId&&p.key===row.key&&p.user!==user.id&&people.some(u=>u.id===p.user&&canCompany(u,row.companyId))).map(p=>people.find(u=>u.id===p.user).name))];
     presence.set(user.id+':'+tab,{user:user.id,tab,companyId:row.companyId,key:row.key,until:now()+75000});
@@ -119,7 +128,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
           callbacks:(workspace.callbacks||[]).map(cb=>({...cb,assigneeName:cb.assigneeId?userName(cb.assigneeId):'Niet toegewezen'}))}};
     }
     return {item:row,peers,history,leadDetails};
-  }
+  });}
   function close(user,input){const tab=tabValue(input);presence.delete(user.id+':'+tab);return {ok:true};}
   function process(user,input) {
     return transaction(()=>{
@@ -172,5 +181,17 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       return {ok:true,offerId};
     });
   }
-  return {list,summary,admin,saveConfig,savePreferences,open,close,process};
+  function remove(user,input){return transaction(()=>{
+    const {s,row}=find(user,input);
+    if(row.category!=='new'||row.kind!=='lead')fail(403,'Alleen een nieuwe lead kan vanuit de bellijst voor alle bedrijven worden verwijderd.');
+    if(input.revision!==row.revision)fail(409,'Deze lead is gewijzigd. Sluit de actie en vernieuw de bellijst.');
+    if(input.confirmed!==true)fail(400,'Bevestig de verwijdering voor alle bedrijven.');
+    if(typeof input.reason!=='string'||!input.reason.trim()||input.reason.trim().length>1000)fail(400,'Geef een reden op (maximaal 1000 tekens).');
+    const reason=input.reason.trim(),result=archiveLead(s,user,row.leadId,reason);
+    writeState(s);
+    run('INSERT INTO call_list_history VALUES(?,?,?,?,?,?,?,?,?)',randomUUID(),row.companyId,row.key,row.leadId,user.id,now(),'deleted',reason,null);
+    if(input.tab)close(user,input);
+    return {ok:true,...result};
+  });}
+  return {list,summary,admin,saveConfig,savePreferences,open,close,process,remove};
 }
