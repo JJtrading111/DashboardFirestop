@@ -2,6 +2,7 @@ FROM node:24-bookworm-slim
 ENV NODE_ENV=production
 ENV DATA_DIR=/data
 WORKDIR /app
+# De bellijst heeft serverlogica naast de bestaande dashboardmodules.
 COPY package.json server.mjs call-list.mjs customer-store.mjs dv-products.mjs bug-reports.mjs ./
 RUN npm install --no-save --ignore-scripts --omit=dev html2canvas@1.4.1
 COPY uren/package*.json ./uren/
