@@ -109,3 +109,11 @@ test('gedeelde vervallen opvolging geeft beide deelnemers toegang tijdens de bes
  assert.equal(isLeadVisibleToCompany(f.state,'follow','a','A',NOW),true);assert.equal(isLeadVisibleToCompany(f.state,'follow','a','B',NOW),true);
  assert.equal(isLeadVisibleToCompany(f.state,'follow','a','C',NOW),false);
 });
+test('eigen offerteopvolging blijft beschikbaar bij een bronwachttijd of verwijderde bronlead',t=>{
+ const f=fixture(t);f.offer('linked');f.db.prepare('UPDATE steel_jobs SET lead=? WHERE id=?').run('fresh','linked');
+ f.state.settings.cooldownHours=48;f.state.callLog.push({id:'recent',leadId:'fresh',companyId:'b',at:new Date(NOW-3600000).toISOString()});
+ const item=f.api.list(f.a).items.find(x=>x.jobId==='linked');assert.ok(item);assert.equal(item.phone,'','Geen verborgen broncontact lekken');
+ f.state.leads=f.state.leads.filter(l=>l.id!=='fresh');const detached=f.api.list(f.a).items.find(x=>x.jobId==='linked');assert.equal(detached.leadId,null);
+ f.api.process(f.a,{...detached,outcome:'unanswered',note:'Contact via het offertedossier.',dueAt:'2026-12-10T10:00:00Z'});
+ assert.equal(f.state.callLog.at(-1).jobId,'linked');
+});

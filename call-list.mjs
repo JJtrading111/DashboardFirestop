@@ -33,13 +33,14 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed&&(j.issued||j.upsell)).map(j=>j.lead).filter(Boolean));
       if(hasRouteAccess(user,'offers'))for(const job of jobs) {
         if(job.won||job.lossReason||job.closed||(!job.issued&&!job.upsell)||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
-        if(job.lead&&!isLeadVisibleToCompany(s,job.lead,cid,user.id,instant))continue;
         const override=one('SELECT due,contact_date FROM call_list_offer_due WHERE job=?',job.id);
         const exact=override&&override.contact_date===job.contact_date?override.due:null;
         const due=exact?iso(exact):job.contact_date||(job.recipientDue?iso(job.recipientDue):null),dateOnly=!exact&&!!job.contact_date;
         if(!due||(dateOnly?due>today:Date.parse(due)>instant))continue;
-        const lead=leadIndex.get(job.lead),w=s.workspaces?.[cid]?.[job.lead]||{},contact=effectiveLeadContact(lead,w);
-        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:job.lead,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactName:job.contactName||w.contactName||contact.contact||'',phone:job.phone||w.contactPhone||contact.phone||'',email:job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
+        // An existing company offer remains actionable independently of the
+        // central scraper cooldown. Only visible source contacts may be used as fallback.
+        const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&isLeadVisibleToCompany(s,job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
+        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactName:job.contactName||w.contactName||contact.contact||'',phone:job.phone||w.contactPhone||contact.phone||'',email:job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
       }
       for(const lead of s.leads) {
         const w=s.workspaces?.[cid]?.[lead.id];
