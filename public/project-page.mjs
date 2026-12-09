@@ -8,10 +8,11 @@ const percent=(actual,budget)=>actual==null||budget==null||budget===0?null:actua
 const date=value=>value?new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'—';
 export function projectFigures(data){
   const c=data.calculation,j=data.job,hrs=data.hours;
+  const materialBudget=c?.materialDetails?.totalCents??c?.materialCents??null;
   const budgetHours=j.minutes==null?null:j.minutes/60,actualHours=hrs?.minutes==null?null:hrs.minutes/60;
   const components=[
     {name:'Uren',budget:c?.laborCents??null,actual:hrs?.laborCents??null,forecast:c?.laborCents??null,budgetUnits:budgetHours,actualUnits:actualHours},
-    {name:'Materiaal',budget:c?.materialCents??null,actual:null,forecast:c?.materialCents??null},
+    {name:'Materiaal',budget:materialBudget,actual:null,forecast:materialBudget},
     {name:'Meerwerk',budget:null,actual:null,forecast:null},
     {name:'Overige kosten',budget:c?.otherCents??null,actual:null,forecast:c?.otherCents??null}
   ];
@@ -24,7 +25,7 @@ function bar(actual,budget){
   return '<div class="pd-bar'+(value>100?' over':'')+'" aria-hidden="true"><span style="width:'+width+'%"></span></div>';
 }
 function budgetCard(title,budget,actual,forecast,unit){
-  const format=value=>unit==='u'?(value==null?'—':num(value)+' u'):money(value,true);
+  const format=value=>unit==='u'?(value==null?'—':num(value)+' u'):money(value);
   const pct=percent(actual,budget),delta=minus(forecast,budget);
   const prognosis=forecast==null||delta==null?'Prognose —':'Prognose '+format(forecast)+', '+(delta===0?'gelijk aan budget':format(Math.abs(delta))+(delta>0?' boven budget':' onder budget'));
   return '<section class="pd-card"><header><h2>'+title+'</h2><span class="pd-percent">'+(pct==null?'—':Math.round(pct)+'%')+'</span></header><div class="pd-three">'+
@@ -50,7 +51,7 @@ export function projectPage(data,company,tab='Overzicht'){
     (data.calculationError?'<p role="status">'+h(data.calculationError)+'</p>':'')+
     (tab==='Overzicht'?'<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>—</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
     '<div class="pd-invoicing"><div><span>Gefactureerd · —<strong>—</strong></span><span>Openstaand<strong>—</strong></span></div>'+bar(null,null)+'</div></section>'+
-    '<div class="pd-grid-three">'+budgetCard('Uren',f.budgetHours,f.actualHours,f.budgetHours,'u')+budgetCard('Materiaal',c?.materialCents??null,null,c?.materialCents??null,'eur')+
+    '<div class="pd-grid-three">'+budgetCard('Uren',f.budgetHours,f.actualHours,f.budgetHours,'u')+budgetCard('Materiaal',c?.materialDetails?.totalCents??c?.materialCents??null,null,c?.materialDetails?.totalCents??c?.materialCents??null,'eur')+
     '<section class="pd-card pd-result"><h2>Projectresultaat (prognose)</h2><div class="pd-result-values"><strong>'+money(f.result)+'</strong><span>'+ (f.margin==null?'—':f.margin.toFixed(1).replace('.',',')+'%')+'</span></div><p>Verwachte kosten <b>'+money(f.forecastCost)+'</b></p><p>Ten opzichte van begroot <b>—</b></p><small>Prognose op basis van de gekoppelde calculatie. Ontbrekende kosten blijven onbekend.</small></section></div>'+
     '<div class="pd-grid-two"><section class="pd-card pd-costs"><header><div><h2>Kostenoverzicht</h2><p>realisatie tegenover budget</p></div></header><div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Budget</th><th>Realisatie</th><th>Restant</th><th>Verbruikt</th></tr></thead><tbody>'+table+'</tbody><tfoot><tr><th>Totaal kosten</th><td>'+money(f.totalBudget)+'</td><td>'+money(f.actualCost)+'</td><td>'+money(minus(f.totalBudget,f.actualCost))+'</td><td>—</td></tr></tfoot></table></div></section>'+
     '<section class="pd-card"><header><div><h2>Voortgang tegenover budget</h2><p>kosten, opgeteld per week</p></div><small>Realisatie · Budget</small></header><div class="pd-chart-empty">—<p>Weekgegevens voor geplande en gerealiseerde kosten zijn nog niet beschikbaar.</p></div></section></div>':projectTab(data,company,tab))+'</section>';
@@ -87,11 +88,19 @@ function projectTab(data,company,tab){
       (data.notes||[]).map(row=>'<article class="pd-note"><small>'+h(row.actor)+' · '+h(format.format(row.at))+'</small><p>'+h(row.body)+'</p></article>').join('')+'</section></div>';
   }
   if(tab==='Materiaal'){
-    const rows=data.calculation?.materials;
-    return '<section class="pd-card pd-costs"><header><h2>Materiaalregels uit de calculatie</h2></header><div class="pd-table-scroll"><table><thead><tr>'+
-      ['Object','Profiel','Werkzaamheid','Aantal','Lengte (m)','Dikte (mm)','Eenheidsprijs','Bedrag'].map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
-      ((rows||[]).map(row=>'<tr><td>'+h(row.objectCode||'—')+'</td><td>'+h(row.profileText||'—')+'</td><td>'+h(row.treatmentType||'—')+'</td><td>'+num(row.quantity)+'</td><td>'+num(row.lengthM)+'</td><td>'+num(row.thicknessMm)+'</td><td>'+money(row.unitPrice==null?null:Math.round(row.unitPrice*100))+'</td><td>'+money(row.amount==null?null:Math.round(row.amount*100))+'</td></tr>').join('')||'<tr><td colspan="8">'+(rows?'Geen materiaalregels in de gekoppelde calculatie.':'De materiaalregels zijn niet beschikbaar.')+'</td></tr>')+'</tbody></table></div></section>';
+    const details=data.calculation?.materialDetails;
+    const type=value=>value==='column'?'Kolom':value==='beam'?'Ligger':value;
+    const fixed=value=>value==null?'—':new Intl.NumberFormat('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
+    const euro=value=>money(value==null?null:Math.round(value*100));
+    const temp=value=>value==null?'—':num(value)+'°C';
+    const rows=(details?.objectRows||[]).map(row=>'<tr><td>'+h(type(row.objectType))+(row.profileLabel?' ('+h(row.profileLabel)+')':'')+'</td><td>'+num(row.aantal)+'</td><td>'+h(row.treatmentType.charAt(0).toUpperCase()+row.treatmentType.slice(1))+(row.fireRatingLabel?' '+h(row.fireRatingLabel):'')+'</td><td>'+temp(row.criticalTempC)+'</td><td>'+fixed(row.totalLengthM)+'</td><td>'+fixed(row.totalSurfaceM2)+' m²</td><td>'+(row.treatmentType==='coaten'&&row.totalAmount===0?'via coating':euro(row.avgPricePerM))+'</td><td>'+euro(row.totalAmount)+'</td></tr>').join('');
+    const coating=(details?.coatingRows||[]).map(row=>'<tr class="pd-coating-row"><td>↳ Coating '+h(row.objectType==='column'?'Kolommen':row.objectType==='beam'?'Liggers':row.objectType)+'</td><td>—</td><td>'+h(row.productName)+' · DFT '+h(row.dftMm)+' mm · '+num(row.fireMinutes)+' min · '+temp(row.criticalTempC)+'</td><td>'+temp(row.criticalTempC)+'</td><td>—</td><td>'+fixed(row.totalSurfaceM2)+' m²</td><td>'+euro(row.unitPrice)+'/m²</td><td>'+euro(row.totalAmount)+'</td></tr>').join('');
+    return '<section class="pd-card pd-material-details"><header><h2>Gedetailleerde Regels</h2>'+(details?'<small>'+details.objectRows.length+' regels</small>':'')+'</header><div class="pd-table-scroll"><table><thead><tr>'+
+      ['Objecttype','Aantal','Behandeling','Krit. temp.','Str. meter','m²','Prijs/m','Totaal'].map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
+      (rows+coating||'<tr><td colspan="8">'+(details?'Geen regels.':'De gedetailleerde regels uit de calculatie zijn niet beschikbaar.')+'</td></tr>')+
+      '</tbody>'+(details?'<tfoot><tr><th colspan="7">Totaal</th><td>'+money(details.totalCents)+'</td></tr></tfoot>':'')+'</table></div></section>';
   }
+
   return '';
 }
 
@@ -112,6 +121,7 @@ function projectInfoForm(data){
     '<p data-project-info-error role="alert"></p><div class="pd-info-actions"><button type="button" data-project-info-cancel>Annuleren</button><button type="submit" class="offers-primary">Projectgegevens opslaan</button></div></form></details>';
 }
 const styles=`
+.pd-material-details table{width:100%;min-width:1100px;border-collapse:collapse;font-variant-numeric:tabular-nums}.pd-material-details th,.pd-material-details td{padding:14px 12px;border-bottom:1px solid #E1E5EB;text-align:right}.pd-material-details th{font-size:12px;color:#56606E;background:#F7F8FA}.pd-material-details :is(th,td):first-child,.pd-material-details :is(th,td):nth-child(3){text-align:left}.pd-material-details td:last-child{font-weight:700;color:#1F4FD8}.pd-material-details .pd-coating-row{font-style:italic;background:#F7F8FA}.pd-material-details tfoot th{text-align:left}.pd-material-details tfoot td{font-weight:700;background:#F7F8FA}.pd-three strong{overflow-wrap:anywhere}
 .pd-info-editor{margin-top:24px;padding-top:16px;border-top:1px solid #E1E5EB}.pd-info-editor summary{cursor:pointer;min-height:44px;color:#1F4FD8;padding:12px 0;box-sizing:border-box}.pd-info-editor form{margin-top:12px}.pd-info-editor label{display:block;color:#56606E;font-size:13px;font-weight:600}.pd-info-editor input,.pd-info-editor select{box-sizing:border-box;display:block;width:100%;height:44px;margin:8px 0 16px;padding:8px 10px;border:1px solid #CDD4DF;border-radius:8px;background:white;color:#14181F;font:inherit}.pd-info-editor fieldset{margin-top:16px;border:1px solid #E1E5EB;border-radius:8px;padding:16px}.pd-info-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:16px}.pd-info-actions button{min-height:44px;border-radius:8px;padding:8px 16px}.pd-info-actions [data-project-info-cancel]{border:1px solid #E1E5EB;background:white;color:#14181F}
 .pd-info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:0}.pd-info dt{font-size:12px;color:#56606E;margin-bottom:8px}.pd-info dd{margin:0;overflow-wrap:anywhere}.pd-log{list-style:none;padding:0;margin:0}.pd-log li{display:flex;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid #E1E5EB}.pd-log p,.pd-log time{font-size:12px;color:#56606E}.pd-log time{white-space:nowrap}.pd-note{padding:18px 0;border-top:1px solid #E1E5EB}.pd-note p{white-space:pre-wrap;overflow-wrap:anywhere}.pd-note small{color:#56606E}.project-detail textarea{display:block;width:100%;margin:12px 0;box-sizing:border-box;padding:12px;border:1px solid #CDD4DF;border-radius:8px;font:inherit}.project-detail [data-project-note-form] label{font-weight:600}@media(max-width:600px){.pd-info{grid-template-columns:1fr}.pd-log li{flex-direction:column;gap:4px}}
 .project-detail{--pd-border:#E1E5EB}
