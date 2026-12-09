@@ -51,7 +51,15 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
         if(!response.ok||!response.headers.get('content-type')?.startsWith('application/pdf'))fail(502,'De werktekening kon niet worden opgehaald.');
         return new Uint8Array(await response.arrayBuffer());
       }
-      if(!response.ok)throw Error('Calculator antwoordde met '+response.status);
+      if(!response.ok){
+        if(purpose==='project-summary'){
+          const detail=await response.json().catch(()=>null);
+          const message=response.status>=400&&response.status<500&&typeof detail?.error==='string'
+            ?detail.error.slice(0,300):'De Calculator is tijdelijk niet bereikbaar. Probeer opnieuw te laden.';
+          fail(response.status>=400&&response.status<500?response.status:502,message);
+        }
+        throw Error('Calculator antwoordde met '+response.status);
+      }
       return await response.json();
     }finally{tickets.delete(code);}
   }

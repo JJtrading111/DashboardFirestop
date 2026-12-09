@@ -356,7 +356,7 @@ class SteelWorkspace extends HTMLElement{
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-retry]')){void this.showProject(this.openProjectId,this.projectTab);return;}if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
       this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;
       this.renderProjectDetail();return;
     }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
@@ -671,12 +671,12 @@ class SteelWorkspace extends HTMLElement{
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-project-note-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
-  async showProject(id){
+  async showProject(id,tab='Overzicht'){
     const job=this.projectRows.find(row=>String(row.id)===id);
     if(!job)return;
     const body=this.shadowRoot.querySelector('#body');
     body.innerHTML='<section class="offers-page"><p role="status">Project laden…</p></section>';
-    this.openProjectId=id;this.projectTab='Overzicht';
+    this.openProjectId=id;this.projectTab=tab;
     try{
       const data=await this.api('steel/action',{action:'projectDetail',company:job.company,job:id});
       if(!this.isConnected||this.openProjectId!==id)return;
