@@ -7,7 +7,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {steelIdentity} from './identity.mjs';
 import {createMailer} from './mail.mjs';
 import {sentOfferImport} from './sent-offers.mjs';
-import {isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
+import {hasCompanyScope,withinCompanyScope,isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
 
 export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
 export const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
@@ -92,16 +92,16 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
    */
   function calcCompanies(u){
     if(!u)return [];
-    const companies=readState().companies;
+    const companies=readState().companies.filter(c=>withinCompanyScope(u,c.id));
     if(chief(u))return companies.map(c=>c.id);
     const grant=grants(u);
     const ids=Array.isArray(grant.calc)?grant.calc:[...(grant.companies||[]),u.companyId];
     return [...new Set(ids.filter(id=>companies.some(c=>c.id===id)))];
   }
   /** Mag deze gebruiker dit bedrijf zien? Niet toegewezen betekent: geen offertes en calculaties. */
-  const assigned=(u,cid)=>!!u&&!!cid&&(chief(u)||calcCompanies(u).includes(cid));
+  const assigned=(u,cid)=>!!u&&!!cid&&(hasCompanyScope(u)?withinCompanyScope(u,cid):chief(u)||calcCompanies(u).includes(cid));
   function allowed(u,cid,task){
-    if(!u||!cid)return false;
+    if(!u||!cid||!withinCompanyScope(u,cid))return false;
     const route={aanvragen:'offers',calculeren:'calculator',verzenden:'offers',gunnen:'offers',plannen:'projects',melding:'dashboard'}[task];
     if(!hasRouteAccess(u,route))return false;
     if(chief(u))return true;
@@ -110,7 +110,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const roles=grant.roles||[u.role];
     // Is er bij Gebruikers een keuze vastgelegd, dan beslist die over calculeren;
     // anders blijft de oude regel gelden: werkrollen in het eigen bedrijf, en de extra bedrijven.
-    if(task==='calculeren')return Array.isArray(grant.calc)||u.companyId!==cid||roles.some(role=>settings(cid).roles[role]?.includes('calculeren'));
+    if(task==='calculeren')return calcCompanies(u).includes(cid)&&(Array.isArray(grant.calc)||u.companyId!==cid||roles.some(role=>settings(cid).roles[role]?.includes('calculeren')));
     if(u.companyId!==cid)return false;
     return roles.some(role=>settings(cid).roles[role]?.includes(task));
   }
@@ -144,7 +144,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const showOffers=hasRouteAccess(user,'offers');
     const showPreparations=hasRouteAccess(user,'nieuw')&&hasRouteAccess(user,'calculator');
     if(!showOffers&&!showPreparations)return undefined;
-    const companies=appState.companies;
+    const companies=appState.companies.filter(c=>withinCompanyScope(user,c.id));
     const today=projectDay.format(ts());
     const result={companies:companies.map(({id})=>({id,
       ...(showOffers?{offers:{count:0,cents:0,unpriced:0,applicants:[]}}:{}),
@@ -345,12 +345,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const s=readState(),admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     // Alleen bedrijven waarvoor deze gebruiker mag calculeren; de rest blijft verborgen.
     const configs=s.companies.filter(c=>assigned(u,c.id)).map(c=>{
-      const cfg=settings(c.id),own=chief(u)||u.companyId===c.id;
+      const cfg=settings(c.id),own=chief(u)||u.companyId===c.id||hasCompanyScope(u)&&withinCompanyScope(u,c.id);
       return {id:c.id,name:c.name,lossReasons:lossChoices(),allowed:tasks.filter(t=>allowed(u,c.id,t)),mapped:!!cfg.nativeId,...(own?{threshold:cfg.threshold,sender:cfg.sender}:{}),...(admin?{config:cfg}:{})};
     });
     const jobs=[], leads=new Map(s.leads.map(lead=>[lead.id,lead]));
     for(const c of configs){
-      const own=chief(u)||u.companyId===c.id;
+      const own=chief(u)||u.companyId===c.id||hasCompanyScope(u)&&withinCompanyScope(u,c.id);
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
       for(const row of query(`SELECT j.*,(SELECT status FROM steel_project_status WHERE job=j.id) AS projectStatus,site.street,site.number,site.zip,site.city,site.lat,site.lng,pd.start_date AS projectStart,pd.end_date AS projectEnd,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
@@ -392,7 +392,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     const reports=[];
     if(hasRouteAccess(u,'dashboard')&&hasRouteAccess(u,'reports')){
-      for(const company of s.companies.filter(c=>assigned(u,c.id)&&(chief(u)||c.id===u.companyId))){
+      for(const company of s.companies.filter(c=>assigned(u,c.id)&&(chief(u)||c.id===u.companyId||hasCompanyScope(u)))){
         const rows=query(`SELECT j.lead,j.won,x.calc AS sentCalc,
           (SELECT v.cents FROM steel_versions v WHERE v.job=j.id AND (v.v=x.version OR EXISTS
             (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden'))
@@ -413,8 +413,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
     const workers=s.users.filter(a=>a.status==='actief'&&a.urenRole==='worker'&&hasRouteAccess(a,'uren')&&allowed(u,a.companyId,'plannen')).map(a=>({id:a.id,name:a.name,company:a.companyId}));
-    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{lossChoices:lossChoices(),firstFollowup:firstFollowup(),upsellDays:upsellDays(),mailCompanies:s.companies.filter(c=>chief(u)||c.id===u.companyId).map(c=>({id:c.id,name:c.name,imageKeys:images.refs(c.id),series:numbers.forCompany(c.id),fallbackSender:(mail.graphReady?.()??mail.ready())?settings(c.id).sender:'',sender:senderFor(c.id)?.email||'',profile:profile(c.id)})),
-      ...(isNavigationAdmin(u)?{senders:senders?.list()??[]}:{}),mailSetup:{service:mail.serviceReady?.()??false,graph:mail.graphReady?.()??mail.ready(),secrets:senders?.ready()??false}}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
+    return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{lossChoices:lossChoices(),firstFollowup:firstFollowup(),upsellDays:upsellDays(),mailCompanies:s.companies.filter(c=>withinCompanyScope(u,c.id)&&(chief(u)||c.id===u.companyId)).map(c=>({id:c.id,name:c.name,imageKeys:images.refs(c.id),series:numbers.forCompany(c.id),fallbackSender:(mail.graphReady?.()??mail.ready())?settings(c.id).sender:'',sender:senderFor(c.id)?.email||'',profile:profile(c.id)})),
+      ...(isNavigationAdmin(u)?{senders:senders?.list()??[]}:{}),mailSetup:{service:mail.serviceReady?.()??false,graph:mail.graphReady?.()??mail.ready(),secrets:senders?.ready()??false}}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)&&!hasCompanyScope(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
   }
   function template(s,job,company){return s.replaceAll('{project}',()=>job.name).replaceAll('{bedrijf}',()=>company.name);}
   /**
@@ -621,6 +621,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const accepting=new Set();
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
+    if(cid&&!withinCompanyScope(u,cid))fail(403,'Dit bedrijf is niet toegewezen.');
     if(['preparationList','preparationSave','preparationOpen'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id));
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
@@ -655,7 +656,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(['offerSettings.save','saveReminderProfile','saveOfferSeries','firstFollowup'].includes(p.action)){
       if(!hasRouteAccess(u,'offer-settings'))fail(403,'Geen toegang tot offertebeheer.');
-      const authorize=id=>{if(!s.companies.some(c=>c.id===id)||(!chief(u)&&u.companyId!==id))fail(403,'Geen toegang tot dit bedrijf.');};
+      const authorize=id=>{if(!withinCompanyScope(u,id)||!s.companies.some(c=>c.id===id)||(!chief(u)&&u.companyId!==id))fail(403,'Geen toegang tot dit bedrijf.');};
       const check=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))fail(409,'De instellingen zijn intussen gewijzigd. Vernieuw de pagina om de laatste stand op te halen.');};
       transaction(()=>{
         if(p.action==='firstFollowup')return writeFollowup(p);
@@ -779,7 +780,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
     if(['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState'].includes(p.action)){
-      context(u,cid,'projects');
+      if(p.action==='projectDetail'&&hasCompanyScope(u)){if(!hasRouteAccess(u,'projects')||!withinCompanyScope(u,cid))fail(403,'Geen toegang tot dit project.');}
+      else context(u,cid,'projects');
       if(!j.won)fail(404,'Project niet gevonden.');
       if(p.action==='projectInvoiceSave'||p.action==='projectInvoiceState'){
         need(u,cid,'plannen');

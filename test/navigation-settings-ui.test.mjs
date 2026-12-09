@@ -51,6 +51,40 @@ test('menu order and per-user section visibility work through the real browser a
   await navigate('settings');
   return{page,context,current,owner,seller,colleague,manager,foreign,otherCompany,lead,errors,requests,action,requestAction,dispatch,snapshot,navigate,tick};
  }
+ await t.test('Bedrijfszichtbaarheid bundelt toegewezen bedrijven en laat nieuwe bedrijven uit tot toewijzing',async t=>{
+  const f=await fixture(t);await f.navigate('users');
+  const form=f.page.locator('[data-visible-companies="'+f.seller.user.id+'"]');
+  await form.locator('input[value="'+f.otherCompany.id+'"]').check();
+  await form.getByRole('button',{name:'Opslaan'}).click();
+  await f.page.getByText('Zichtbare bedrijven opgeslagen.',{exact:true}).waitFor();
+  const added=(await f.action('company.create',{name:'Nieuw werkbedrijf'})).result.company;
+  assert.deepEqual((await f.snapshot(f.seller)).companies.map(c=>c.id).sort(),['c-noord',f.otherCompany.id].sort());
+  await f.action('user.visible-companies',{userId:f.seller.user.id,companies:[f.otherCompany.id]});
+  const headers=f.seller.headers;
+  assert.equal((await f.dispatch('/api/state?companyId=c-noord',{headers})).status,403);
+  const overview=await f.dispatch('/api/state',{headers});
+  assert.deepEqual(overview.json().state.companies.map(c=>c.id),[f.otherCompany.id]);
+  assert.equal(overview.json().companyId,f.otherCompany.id);
+  const steel=await f.dispatch('/api/steel/state',{headers});
+  assert.deepEqual(steel.json().companies.map(c=>c.id),[f.otherCompany.id]);
+  assert.equal(steel.json().companies[0].allowed.includes('calculeren'),false);
+  assert.equal((await f.requestAction('note.add',{leadId:f.lead.id,text:'Verborgen'},'c-noord',f.seller)).status,403);
+  assert.equal((await f.requestAction('user.visible-companies',{userId:f.seller.user.id,companies:[added.id]},f.otherCompany.id,f.seller)).status,403);
+  await f.action('user.visible-companies',{userId:f.seller.user.id,companies:[]});
+  assert.equal((await f.snapshot(f.seller)).companies.length,0);
+  assert.equal(await f.page.locator('#company-switch').count(),0);
+ });
+ await t.test('Een verkoper ziet toegewezen bedrijven samen en verliest toegang na intrekken',async t=>{
+  const f=await fixture(t,{role:'verkoper'}),south=f.otherCompany.id;
+  await f.action('user.visible-companies',{userId:f.seller.user.id,companies:['c-noord',south]});
+  await f.page.reload();await f.navigate('leads');
+  await f.page.getByRole('heading',{name:f.otherCompany.name,exact:true}).waitFor();
+  assert.equal(await f.page.locator('#company-switch').count(),0);
+  await f.action('user.visible-companies',{userId:f.seller.user.id,companies:[]});
+  await f.page.reload();await f.page.getByRole('heading',{name:'Geen bedrijven toegewezen'}).waitFor();
+  await f.navigate('customers');await f.page.getByRole('heading',{name:/klanten/i}).first().waitFor();
+  assert.deepEqual(f.errors,[]);
+ });
  const sections=page=>page.locator('#dashboard-sidebar [data-nav-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navSection));
  const draftSections=page=>page.locator('#navigation-order-form [data-nav-order-section]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navOrderSection));
  const draftItems=(page,key)=>page.locator('#navigation-order-form [data-nav-order-section="'+key+'"] [data-nav-order-item]').evaluateAll(nodes=>nodes.map(node=>node.dataset.navOrderItem));

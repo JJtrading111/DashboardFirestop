@@ -66,7 +66,9 @@ export function hasSectionAccess(user,key){
  return navigationSections.some(section=>section.items.some(([route])=>accessAreaForRoute(route)===key&&hasRouteAccess(user,route)));
 }
 export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!legacySectionAccess(user,area.key))||navigationSections.some(section=>section.items.some(([route])=>hasRouteAccess({...user,sectionAccess:undefined,menuAccess:undefined},route)&&!hasRouteAccess(user,route)));
-export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeheerder'&&!hasAccessRestrictions(user);
+export const hasCompanyScope=user=>!isAccessOwner(user)&&Array.isArray(user?.visibleCompanyIds);
+export const withinCompanyScope=(user,id)=>!hasCompanyScope(user)||user.visibleCompanyIds.includes(id);
+export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeheerder'&&!hasCompanyScope(user)&&!hasAccessRestrictions(user);
 
 export function orderedNavigation(settings={}){
  const order=settings?.navigationOrder,sectionIds=Array.isArray(order?.sections)?order.sections:[];
