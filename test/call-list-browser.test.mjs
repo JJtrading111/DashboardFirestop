@@ -67,6 +67,16 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  const mobileLeadHeading=await pb.locator('#cl-lead-title').boundingBox();assert.ok(mobileLeadHeading.y>=0&&mobileLeadHeading.y<844,'Na de waarschuwing blijft de lead bovenaan zichtbaar');
  if(process.env.CALL_LIST_SCREENSHOTS)await pb.screenshot({path:process.env.CALL_LIST_SCREENSHOTS+'-mobile-lead.png',fullPage:true});
  assert.equal(await pb.getByRole('button',{name:'Naar beluitkomst',exact:true}).count(),0);
+ assert.equal(await pb.locator('[name=contactCompany]').inputValue(),'Aannemer');
+ await pb.locator('.cl-dialog [name=note]').fill('Concept blijft staan bij contact opslaan');
+ await pb.locator('[name=outcome]').selectOption('reached');
+ await pb.locator('[name=contactCompany]').fill('Schutte Bouw');await pb.locator('[name=contactName]').fill('Karlos Huls');
+ await pb.locator('[name=contactEmail]').fill('KHuls@Schuttebouw.nl');await pb.locator('[name=contactPhone]').fill('038-4274767');
+ await pb.locator('[data-cl-save-contact]').click();await pb.getByText('Contactgegevens opgeslagen.',{exact:true}).waitFor();
+ assert.equal(await pb.locator('.cl-dialog [name=note]').inputValue(),'Concept blijft staan bij contact opslaan');assert.equal(await pb.locator('[name=outcome]').inputValue(),'reached');
+ assert.equal(await pb.locator('[data-cl-contact-links] a[href="tel:0384274767"]').count(),1);assert.equal(await pb.locator('[name=contactEmail]').inputValue(),'khuls@schuttebouw.nl');
+ const contactState=ok(await request(owner,'/api/state')).state;assert.equal(contactState.callLog.length,0);assert.equal(contactState.workspaces['c-noord'][follow.id].selectedContact.name,'Schutte Bouw');assert.equal(contactState.leads.find(l=>l.id===follow.id).organization,'Aannemer');
+ if(process.env.CALL_LIST_SCREENSHOTS)await pb.screenshot({path:process.env.CALL_LIST_SCREENSHOTS+'-contact.png',fullPage:true});
  await pb.locator('.cl-dialog [name=note]').fill('Niet meer geïnteresseerd.');
  await pb.locator('.cl-dialog [name=outcome]').selectOption('no-interest');
  await pb.locator('.cl-dialog [type=submit]').click();await pb.getByRole('heading',{name:'Nieuwe scraperlead',exact:true}).last().waitFor();
@@ -118,5 +128,11 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  await pa.locator('.cl-delete-dialog [type=submit]').click();await pa.getByRole('heading',{name:'Je bellijst is bijgewerkt',exact:true}).waitFor();
  const final=ok(await request(owner,'/api/state')).state;assert.equal(final.leads.some(l=>l.id===deletable.id),false);assert.equal(final.archivedLeads.find(l=>l.id===deletable.id).deletionReason,'Geen werkzaamheden voor de groep');
  assert.equal(final.archivedLeads.find(l=>l.id===deletable.id).deletedById,a.user.id);
+ const combined=await makeLead('Contact en belactie samen opslaan');await pa.goto(origin+'/#calls');await pa.reload();await pa.locator('.cl-row').filter({hasText:combined.title}).locator('[data-cl-open]').click();
+ await pa.locator('[name=contactCompany]').fill('Gewijzigde aannemer');await pa.locator('[name=contactName]').fill('Contact tegelijk');await pa.locator('[name=contactEmail]').fill('samen@example.test');
+ await pa.locator('[name=outcome]').selectOption('no-interest');await pa.locator('[name=note]').fill('Contactgegevens en resultaat in een keer bewaard.');await pa.locator('.cl-dialog [type=submit]').click();
+ await pa.getByRole('heading',{name:'Je bellijst is bijgewerkt',exact:true}).waitFor();
+ const combinedState=ok(await request(owner,'/api/state')).state;assert.equal(combinedState.workspaces['c-noord'][combined.id].selectedContact.contact,'Contact tegelijk');assert.equal(combinedState.workspaces['c-noord'][combined.id].selectedContact.name,'Gewijzigde aannemer');
+ assert.equal(combinedState.workspaces['c-noord'][combined.id].calls.length,1);
  assert.deepEqual(errors,[]);
 });

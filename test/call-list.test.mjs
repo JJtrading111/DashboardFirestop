@@ -158,3 +158,34 @@ test('verwijderen vanuit de bellijst vereist een reden en bevestiging en is bepe
  assert.equal(f.state.leads.some(l=>l.id===item.leadId),false);assert.equal(f.state.archivedLeads[0].deletionReason,'Geen passende werkzaamheden');assert.equal(f.state.archivedLeads[0].deletedById,'A');
  assert.equal(f.state.callLog.length,before);assert.equal(f.api.list(f.foreign).items.some(x=>x.leadId===item.leadId),false);
 });
+test('contactgegevens worden voor de bedrijfslead opgeslagen zonder belactie af te ronden of brongegevens te wijzigen',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0],source=structuredClone(f.state.leads),callbacks=structuredClone(f.state.workspaces.a.follow.callbacks);
+ assert.equal(item.contactCompany,'Klant');
+ const contact={companyName:'Schutte Bouw',name:'Karlos Huls',email:' KHuls@Schuttebouw.nl ',phone:'038-4274767'};
+ const result=f.api.saveContact(f.a,{...item,contact});
+ assert.equal(result.item.contactCompany,'Schutte Bouw');assert.equal(result.item.contactName,'Karlos Huls');assert.equal(result.item.email,'khuls@schuttebouw.nl');assert.equal(result.item.phone,'038-4274767');
+ assert.notEqual(result.item.revision,item.revision);assert.deepEqual(f.state.leads,source);assert.deepEqual(f.state.workspaces.a.follow.callbacks,callbacks);
+ assert.equal(f.state.callLog.length,0);assert.equal(f.state.workspaces.a.follow.notes.length,0);assert.equal(f.state.workspaces.a.follow.selectedContact.name,'Schutte Bouw');
+ assert.equal(f.api.list(f.b).items[0].contactName,'Karlos Huls');assert.equal(f.api.list(f.foreign).items.find(x=>x.leadId==='follow').contactCompany,'Klant');
+ assert.throws(()=>f.api.saveContact(f.a,{...item,contact:{...contact,name:'Verouderde wijziging'}}),{status:409});
+ assert.throws(()=>f.api.saveContact(f.foreign,{...result.item,contact}),{status:403});
+ const colleagueItem=f.api.list(f.b).items.find(i=>i.key===item.key);
+ const cleared=f.api.saveContact(f.b,{...colleagueItem,contact:{companyName:'',name:'',email:'',phone:''}}).item;
+ assert.equal(cleared.contactCompany,'');
+ assert.equal(cleared.phone,'');assert.equal(cleared.email,'');assert.equal(cleared.contactName,'');assert.equal(f.state.leads[0].phone,'0612345678');
+});
+test('ongeldige contactgegevens schrijven niets en contactaanpassingen worden atomair met de beluitkomst bewaard',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0],contact={companyName:'Aannemer',name:'Contact',email:'contact@example.test',phone:'+31 38 427 4767'},before=structuredClone(f.state);
+ for(const change of [{email:'fout'},{phone:'bel mij'},{companyName:42},{name:'x'.repeat(121)},{email:'x@example.test\r\nBcc: other@example.test'},{companyName:'x'.repeat(121)}])assert.throws(()=>f.api.saveContact(f.a,{...item,contact:{...contact,...change}}),{status:400});
+ assert.deepEqual(f.state,before);
+ assert.throws(()=>f.api.process(f.a,{...item,outcome:'reached',note:'Gesproken',dueAt:'2026-12-10T10:00:00Z',contact:{...contact,email:'geen-mail'}}),{status:400});assert.deepEqual(f.state,before);
+ f.api.process(f.a,{...item,outcome:'reached',note:'Gesproken met nieuwe contactpersoon',dueAt:'2026-12-10T10:00:00Z',contact});
+ assert.equal(f.state.workspaces.a.follow.selectedContact.contact,'Contact');assert.equal(f.state.workspaces.a.follow.contactPhone,contact.phone);assert.equal(f.state.callLog.length,1);assert.equal(f.state.workspaces.a.follow.notes.length,1);
+});
+test('offertecontact is aanpasbaar zonder de offerteklant of opvolgdatum te veranderen; leegmaken herstelt geen oude broncontacten',t=>{
+ const f=fixture(t);f.offer('quote');const item=f.api.list(f.a).items.find(x=>x.jobId==='quote'),before=f.db.prepare('SELECT * FROM steel_offer_details WHERE job=?').get('quote');
+ const result=f.api.saveContact(f.a,{...item,contact:{companyName:'Contactbedrijf',name:'Contact offerte',email:'offerte@example.test',phone:'030-1234567'}});
+ assert.equal(result.item.contactCompany,'Contactbedrijf');assert.equal(result.item.contactName,'Contact offerte');assert.equal(f.state.callLog.length,0);
+ assert.deepEqual(f.db.prepare('SELECT * FROM steel_offer_details WHERE job=?').get('quote'),before);
+ const cleared=f.api.saveContact(f.b,{...result.item,contact:{companyName:'Contactbedrijf',name:'',email:'',phone:''}}).item;assert.equal(cleared.phone,'');assert.equal(cleared.email,'');
+});

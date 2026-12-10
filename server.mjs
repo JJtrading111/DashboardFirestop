@@ -998,7 +998,7 @@ export function createApp(options={}){
     checkOrigin(req);csrf(req,session);rate('call-list:'+session.user.id,300,60000);
     const input=await body(req,32768),user=authorized(req).user;
     if(!input||typeof input!=='object'||Array.isArray(input))fail(400,'Geef geldige gegevens voor de bellijst op.');
-    const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process','/api/call-list/delete':'remove'}[url.pathname];
+    const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process','/api/call-list/delete':'remove','/api/call-list/contact':'saveContact'}[url.pathname];
     if(!method)fail(404,'Deze bellijstfunctie bestaat niet.');
     return json(res,200,callList[method](user,input));
    }

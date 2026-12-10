@@ -9,6 +9,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     CREATE TABLE IF NOT EXISTS call_list_history(id TEXT PRIMARY KEY,company TEXT NOT NULL,item TEXT NOT NULL,lead TEXT,user TEXT NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL,note TEXT NOT NULL,due TEXT);
     CREATE INDEX IF NOT EXISTS call_list_history_item ON call_list_history(company,item,at);
     CREATE TABLE IF NOT EXISTS call_list_offer_due(job TEXT PRIMARY KEY,due INTEGER NOT NULL,contact_date TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS call_list_offer_contact(job TEXT PRIMARY KEY,company_name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS call_list_closed(company TEXT NOT NULL,item TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(company,item));`);
   const all=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
   const presence=new Map();
@@ -22,14 +23,14 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
       const add=row=>{if(!blocked.has(row.key)&&callCategoryEnabled(config,prefs,cid,row.category))rows.push({...row,companyId:cid,companyName:company.name,overdue:!!row.dueAt&&(row.dateOnly?row.dueAt<today:callDay(row.dueAt)<today),canOffer:hasRouteAccess(user,'offers'),revision:revision(row)});};
-      const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,
+      const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,cc.company_name AS contactCompany,
         f.contactName,f.phone,f.email,f.note,f.lossReason,
         EXISTS(SELECT 1 FROM steel_dv_upsells u WHERE u.offer=j.id) AS upsell,
         EXISTS(SELECT 1 FROM steel_mail m WHERE m.job=j.id AND m.kind='offerte' AND m.status='aangeboden') OR
           EXISTS(SELECT 1 FROM steel_sent_offers x WHERE x.job=j.id) AS issued,
         (SELECT min(due) FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS recipientDue,
         EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id) AND NOT EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS closed
-        FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id WHERE j.company=?`,cid);
+        FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id LEFT JOIN call_list_offer_contact cc ON cc.job=j.id WHERE j.company=?`,cid);
       const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed&&(j.issued||j.upsell)).map(j=>j.lead).filter(Boolean));
       if(hasRouteAccess(user,'offers'))for(const job of jobs) {
         if(job.won||job.lossReason||job.closed||(!job.issued&&!job.upsell)||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
@@ -40,12 +41,13 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         // An existing company offer remains actionable independently of the
         // central scraper cooldown. Only visible source contacts may be used as fallback.
         const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&isLeadVisibleToCompany(s,job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
-        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactName:job.contactName||w.contactName||contact.contact||'',phone:job.phone||w.contactPhone||contact.phone||'',email:job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
+        const custom=job.contactCompany!==null;
+        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactCompany:job.contactCompany??(contact.name||job.customer||lead?.organization||''),contactName:custom?(job.contactName||''):job.contactName||w.contactName||contact.contact||'',phone:custom?(job.phone||''):job.phone||w.contactPhone||contact.phone||'',email:custom?(job.email||''):job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
       }
       for(const lead of s.leads) {
         const w=s.workspaces?.[cid]?.[lead.id];
         if(w?.doNotCall||!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
-        const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
+        const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {
           const category=callbackForUser(cb,user.id,s.settings,instant);if(!category)continue;
@@ -130,6 +132,35 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     return {item:row,peers,history,leadDetails};
   });}
   function close(user,input){const tab=tabValue(input);presence.delete(user.id+':'+tab);return {ok:true};}
+  function normalizeContact(value){
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['companyName','name','email','phone'].includes(k)))fail(400,'Geef geldige contactgegevens op.');
+    const result={};for(const [key,label,max,min]of [['companyName','Bedrijfsnaam',120,0],['name','Naam',120,0],['email','E-mailadres',254,0],['phone','Telefoonnummer',60,0]]){
+      if(typeof value[key]!=='string'||value[key].trim().length<min||value[key].trim().length>max||/[\u0000-\u001f\u007f-\u009f]/.test(value[key]))fail(400,`${label}: vul een geldige waarde in (maximaal ${max} tekens).`);
+      result[key]=value[key].trim();
+    }
+    if(result.email&&!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(result.email))fail(400,'Vul een geldig e-mailadres in.');
+    result.email=result.email.toLowerCase();
+    if(result.phone&&(!/^\+?[\d ()\-./]+$/.test(result.phone)||!/^\d{6,15}$/.test(result.phone.replace(/\D/g,''))))fail(400,'Vul een geldig telefoonnummer in (6 tot 15 cijfers).');
+    return result;
+  }
+  function applyContact(s,user,row,contact){
+    if(row.kind==='lead'){
+      const lead=s.leads.find(l=>l.id===row.leadId),w=getWorkspace(s,row.companyId,row.leadId),previous=effectiveLeadContact(lead,w);
+      w.selectedContact={role:previous.name===contact.companyName?previous.role:'',name:contact.companyName,contact:contact.name,phone:contact.phone,email:contact.email,website:previous.name===contact.companyName?previous.website:'',selectedAt:iso(now()),selectedById:user.id,selectedByName:user.name};
+      Object.assign(w,{contactName:contact.name,contactPhone:contact.phone,contactEmail:contact.email});
+    }else{
+      run('INSERT INTO call_list_offer_contact VALUES(?,?) ON CONFLICT(job) DO UPDATE SET company_name=excluded.company_name',row.jobId,contact.companyName);
+      run('INSERT INTO steel_offer_followup(job,contactName,phone,email) VALUES(?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email',row.jobId,contact.name,contact.phone,contact.email);
+      run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',row.jobId,now(),user.name,'Contactgegevens aangepast via bellijst');
+    }
+  }
+  function saveContact(user,input){return transaction(()=>{
+    const {s,row}=find(user,input);
+    if(input.revision!==row.revision)fail(409,'Een collega heeft deze belactie gewijzigd. Vernieuw de bellijst voordat je de contactgegevens opslaat.');
+    const contact=normalizeContact(input.contact);applyContact(s,user,row,contact);writeState(s);
+    const item=collect(s,user).items.find(i=>i.key===row.key&&i.companyId===row.companyId);
+    return {ok:true,item,contact,leadContact:row.kind==='lead'?effectiveLeadContact(s.leads.find(l=>l.id===row.leadId),s.workspaces[row.companyId][row.leadId]):null};
+  });}
   function process(user,input) {
     return transaction(()=>{
       const {s,row}=find(user,input);
@@ -141,6 +172,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       if(reschedule&&(!Number.isFinite(due)||due<=instant||due>instant+3650*86400000))fail(400,'Kies een volgende beldatum in de toekomst.');
       if(input.outcome==='offer'&&!hasRouteAccess(user,'offers'))fail(403,'Je hebt geen toegang tot offertes.');
       if(input.outcome==='offer'&&row.kind==='offer')fail(400,'Deze actie hoort al bij een offerte. Open de bestaande offerte.');
+      if(input.contact!==undefined)applyContact(s,user,row,normalizeContact(input.contact));
       let offerId=null;
       const call={id:randomUUID(),leadId:row.leadId||null,...(row.jobId?{jobId:row.jobId}:{}),companyId:row.companyId,userId:user.id,userName:user.name,at,outcome:input.outcome==='unanswered'?'unanswered':'reached',detail:note};
       s.callLog.push(call);
@@ -193,5 +225,5 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     if(input.tab)close(user,input);
     return {ok:true,...result};
   });}
-  return {list,summary,admin,saveConfig,savePreferences,open,close,process,remove};
+  return {list,summary,admin,saveConfig,savePreferences,open,close,process,remove,saveContact};
 }

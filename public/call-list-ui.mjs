@@ -13,9 +13,20 @@ function contactHTML(contact){
   const phone=String(contact.phone||'').replace(/[^+\d]/g,''),website=safeWebsite(contact.website);
   return '<article class="cl-lead-contact">'+(contact.role?'<small>'+esc(contact.role)+'</small>':'')+'<strong>'+esc(contact.name||'Contactpersoon')+'</strong>'+(contact.contact?'<p>'+esc(contact.contact)+'</p>':'')+'<div class="cl-contact">'+(phone?'<a href="tel:'+esc(phone)+'">'+esc(contact.phone)+'</a>':'')+(contact.email?'<a href="mailto:'+esc(encodeURIComponent(contact.email).replace(/%40/g,'@'))+'">'+esc(contact.email)+'</a>':'')+(website?'<a href="'+esc(website)+'" target="_blank" rel="noopener noreferrer">Website</a>':'')+'</div></article>';
 }
+const contactFromItem=item=>({companyName:item.contactCompany??item.organization??'',name:item.contactName||'',email:item.email||'',phone:item.phone||''});
+const contactLinksHTML=item=>(item.phone?'<a class="button secondary" href="tel:'+esc(item.phone.replace(/[^+\d]/g,''))+'">'+esc(item.phone)+'</a>':'<span>Geen telefoonnummer ingevuld</span>')+(item.email?'<a href="mailto:'+esc(encodeURIComponent(item.email).replace(/%40/g,'@'))+'">'+esc(item.email)+'</a>':'');
+function contactEditorHTML(item){const contact=contactFromItem(item);return `<fieldset class="cl-contact-editor" data-cl-contact-editor><legend>Contactpersoon</legend>
+  <div class="cl-contact" data-cl-contact-links>${contactLinksHTML(item)}</div><div class="cl-contact-fields">
+  <label class="field"><span>Bedrijfsnaam</span><input name="contactCompany" maxlength="120" autocomplete="organization" value="${esc(contact.companyName)}"></label>
+  <label class="field"><span>Naam</span><input name="contactName" maxlength="120" autocomplete="name" value="${esc(contact.name)}"></label>
+  <label class="field"><span>E-mailadres</span><input name="contactEmail" type="email" maxlength="254" autocomplete="email" value="${esc(contact.email)}"></label>
+  <label class="field"><span>Telefoonnummer</span><input name="contactPhone" type="tel" maxlength="60" autocomplete="tel" value="${esc(contact.phone)}"></label></div>
+  <div class="cl-contact-save"><button type="button" class="button secondary small" data-cl-save-contact>Contactgegevens opslaan</button><span role="status" data-cl-contact-status></span></div>
+  ${item.jobId?'<button type="button" class="button secondary small" data-cl-offer>Bekijk offerte</button>':''}</fieldset>`;}
 function callLeadHTML(detail){
   if(!detail)return '';
   const {lead,workspace:w,contact}=detail,d=lead.projectDetails||{},website=safeWebsite(d.website),source=safeWebsite(lead.sourceUrl);
+  const separateContact=[[w.contactName,contact.contact],[w.contactPhone,contact.phone],[w.contactEmail,contact.email]].some(([custom,main])=>custom&&custom!==main);
   const image=/^\/api\/lead-images\/lead-[0-9a-f-]{36}\?v=[0-9a-f]{64}$/.test(lead.projectImageUrl||'')?lead.projectImageUrl:'';
   const notes=[...w.notes].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)),callbacks=w.callbacks.filter(cb=>!cb.done).sort((a,b)=>Date.parse(a.dueAt)-Date.parse(b.dueAt));
   return `<section class="cl-lead-panel" aria-labelledby="cl-lead-title" data-cl-lead>
@@ -26,7 +37,7 @@ function callLeadHTML(detail){
     ${factsHTML([['Projectnummer',d.projectNumber],['Plan',d.plan],['Deelplan',d.subplan],['Adres',d.address],['Omvang',d.scope],['Raming',lead.budget],['Start bouw',leadDate(d.scheduleStart)],['Oplevering',leadDate(d.scheduleEnd)],['Oppervlakte',d.surface],['Bouwlagen',d.layers],['Duurzame eigenschappen',d.sustainability]])}
     ${(website||source)?'<div class="cl-contact">'+(website?'<a href="'+esc(website)+'" target="_blank" rel="noopener noreferrer">Projectwebsite</a>':'')+(source?'<a href="'+esc(source)+'" target="_blank" rel="noopener noreferrer">Project bij de bron</a>':'')+'</div>':''}
     <h4>Contact en betrokken partijen</h4>${contactHTML(contact)}
-    ${w.contactName||w.contactPhone||w.contactEmail?contactHTML({role:'Eigen contactpersoon bij '+detail.companyName,name:w.contactName,phone:w.contactPhone,email:w.contactEmail}):''}
+    ${separateContact?contactHTML({role:'Eigen contactpersoon bij '+detail.companyName,name:w.contactName,phone:w.contactPhone,email:w.contactEmail}):''}
     ${(Array.isArray(d.parties)?d.parties:[]).map(contactHTML).join('')}
     <h4>Opvolging bij ${esc(detail.companyName)}</h4>
     ${w.commitment||w.calculation?'<p>'+[w.commitment?'Toezegging ontvangen':'',w.calculation?'Klaar voor calculatie':''].filter(Boolean).join(' · ')+'</p>':''}
@@ -97,7 +108,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
       if(stopped){void request('/close',{tab});return;}
       current=result.item;dialog=document.createElement('dialog');dialog.className='cl-dialog'+(result.leadDetails?' cl-dialog-with-lead':'');
       dialog.innerHTML=`<form data-cl-outcome><header><div><span class="badge">${esc(callCategories[current.category])}</span><h2>${esc(current.title)}</h2><p>${esc(current.companyName)} · ${esc(current.organization)}${current.city?' · '+esc(current.city):''}</p>${originHTML(current)}</div><div class="cl-dialog-tools"><button type="button" class="button ghost" data-cl-close aria-label="Belactie sluiten">Sluiten</button></div></header>
-        <div class="cl-call-layout">${callLeadHTML(result.leadDetails)}<section class="cl-dialog-body" aria-labelledby="cl-outcome-title"><h3 id="cl-outcome-title">Belactie afwerken</h3><p><strong>${esc(current.contactName||'Contactpersoon niet ingevuld')}</strong></p><div class="cl-contact">${current.phone?'<a class="button secondary" href="tel:'+esc(current.phone.replace(/[^+\d]/g,''))+'">'+esc(current.phone)+'</a>':'<span>Geen telefoonnummer ingevuld</span>'}${current.email?'<a href="mailto:'+esc(current.email)+'">'+esc(current.email)+'</a>':''}${current.jobId?'<button type="button" class="button secondary" data-cl-offer>Bekijk offerte</button>':''}</div>
+        <div class="cl-call-layout">${callLeadHTML(result.leadDetails)}<section class="cl-dialog-body" aria-labelledby="cl-outcome-title"><h3 id="cl-outcome-title">Belactie afwerken</h3>${contactEditorHTML(current)}
         ${!result.leadDetails&&current.description?'<details><summary>Projectomschrijving</summary><p class="cl-description">'+esc(current.description)+'</p></details>':''}${current.subject?'<p>'+esc(current.subject)+'</p>':''}${current.note?'<div class="cl-last-note"><strong>Laatste notitie</strong><p>'+esc(current.note)+'</p></div>':''}
         <label class="field"><span>Uitkomst</span><select name="outcome">${Object.entries(outcomes).filter(([key])=>key!=='offer'||current.kind==='lead'&&current.canOffer).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')}</select></label>
         <label class="field" data-cl-next><span>Volgende beldatum en tijd</span><input type="datetime-local" name="dueAt" required><small>Het tijdstip volgt de tijdzone van je apparaat.</small></label>
@@ -106,29 +117,50 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
         <details><summary>Eerdere belacties</summary>${result.history.map(h=>'<div class="cl-history"><strong>'+esc(h.name)+' · '+esc(date(h.at))+'</strong><p>'+esc(outcomes[h.outcome]||h.outcome)+' — '+esc(h.note)+'</p></div>').join('')||'<p>Nog geen eerdere belacties vastgelegd.</p>'}</details></section></div>
         <footer><div class="cl-footer-secondary">${current.category==='new'?'<button type="button" class="button danger" data-cl-delete>Verwijder deze lead</button>':''}<button type="button" class="button secondary" data-cl-skip-dialog>Overslaan</button></div><button type="submit" class="button primary">Opslaan en volgende</button></footer></form>`;
       root.append(dialog);dialog.showModal();status('');
+      const activeDialog=dialog;let contactSaving=false,actionSaving=false,unavailable=false,savedContact=contactFromItem(current);
+      const readContact=()=>Object.fromEntries([['companyName','contactCompany'],['name','contactName'],['email','contactEmail'],['phone','contactPhone']].map(([key,name])=>[key,activeDialog.querySelector('[name='+name+']').value.trim()]));
+      const contactChanged=()=>JSON.stringify(readContact())!==JSON.stringify(savedContact);
+      const busy=()=>{if(dialog!==activeDialog)return;activeDialog.querySelectorAll('[data-cl-contact-editor] input,[data-cl-save-contact],[type=submit]').forEach(control=>{control.disabled=contactSaving||actionSaving||unavailable;});};
+      async function saveContactDetails(){
+        if(contactSaving||actionSaving||unavailable)return;
+        const inputs=[...activeDialog.querySelectorAll('[data-cl-contact-editor] input')];for(const input of inputs)if(!input.checkValidity()){input.reportValidity();return;}
+        const draft=readContact(),message=activeDialog.querySelector('[data-cl-contact-status]');contactSaving=true;message.classList.remove('cl-error');message.textContent='Contactgegevens opslaan...';busy();
+        try{
+          const updated=await request('/contact',{key:current.key,companyId:current.companyId,revision:current.revision,contact:draft});
+          if(stopped||dialog!==activeDialog)return;current=updated.item;savedContact=contactFromItem(current);
+          for(const [key,name]of [['companyName','contactCompany'],['name','contactName'],['email','contactEmail'],['phone','contactPhone']])activeDialog.querySelector('[name='+name+']').value=savedContact[key];
+          activeDialog.querySelector('[data-cl-contact-links]').innerHTML=contactLinksHTML(current);
+          if(current.kind==='lead'&&result.leadDetails){const details=result.leadDetails;details.contact=updated.leadContact;Object.assign(details.workspace,{contactName:savedContact.name,contactEmail:savedContact.email,contactPhone:savedContact.phone});activeDialog.querySelector('[data-cl-lead]').outerHTML=callLeadHTML(details);}
+          message.textContent='Contactgegevens opgeslagen.';await onChanged();
+        }catch(error){if(!stopped&&dialog===activeDialog){message.textContent=error.message;message.classList.add('cl-error');}}
+        finally{contactSaving=false;busy();}
+      }
+      activeDialog.addEventListener('input',event=>{if(!event.target.closest('[data-cl-contact-editor]'))return;const draft=readContact();activeDialog.querySelector('[data-cl-contact-links]').innerHTML=contactLinksHTML({phone:draft.phone,email:draft.email});const message=activeDialog.querySelector('[data-cl-contact-status]');message.classList.remove('cl-error');message.textContent=contactChanged()?'Nog niet opgeslagen.':'';});
       dialog.querySelector('[name=dueAt]').min=localInput(Date.now()+60000);
       dialog.addEventListener('cancel',e=>{e.preventDefault();closeDialog();});
       dialog.addEventListener('change',e=>{if(e.target.name==='outcome'){const next=['unanswered','reached'].includes(e.target.value);dialog.querySelector('[data-cl-next]').hidden=!next;dialog.querySelector('[name=dueAt]').required=next;}});
       dialog.addEventListener('click',e=>{
-        if(e.target.closest('[data-cl-close]')){closeDialog();void refresh();}
+        if(contactSaving||actionSaving)return;
+        if(e.target.closest('[data-cl-save-contact]')){void saveContactDetails();}
+        else if(e.target.closest('[data-cl-close]')){closeDialog();void refresh();}
         else if(e.target.closest('[data-cl-delete]'))confirmDelete();
         else if(e.target.closest('[data-cl-skip-dialog]')){skip(current);closeDialog();void refresh();}
         else if(e.target.closest('[data-cl-offer]')){window.open('/?belactieOfferte='+encodeURIComponent(current.jobId)+'#offers','_blank','noopener');}
       });
       dialog.addEventListener('submit',async e=>{
-        e.preventDefault();e.stopPropagation();const form=e.target,submit=form.querySelector('[type=submit]');if(submit.disabled)return;
+        e.preventDefault();e.stopPropagation();const form=e.target,submit=form.querySelector('[type=submit]');if(submit.disabled||contactSaving||actionSaving)return;
         const values=Object.fromEntries(new FormData(form)),selected=current;
         if(!values.note.trim()){form.querySelector('[data-cl-dialog-error]').textContent='Vul een notitie in.';return;}
-        submit.disabled=true;form.querySelector('[data-cl-dialog-error]').textContent='';
+        actionSaving=true;const changedContact=contactChanged()?readContact():null;busy();form.querySelector('[data-cl-dialog-error]').textContent='';
         try{
-          const result=await request('/process',{key:selected.key,companyId:selected.companyId,revision:selected.revision,tab,outcome:values.outcome,note:values.note,dueAt:values.dueAt?new Date(values.dueAt).toISOString():null});
+          const result=await request('/process',{key:selected.key,companyId:selected.companyId,revision:selected.revision,tab,outcome:values.outcome,note:values.note,dueAt:values.dueAt?new Date(values.dueAt).toISOString():null,...(changedContact?{contact:changedContact}:{})});
           if(stopped)return;
           closeDialog();await onChanged();await refresh();
           if(result.offerId){onOffer({...selected,jobId:result.offerId});return;}
           const next=ordered()[0];if(next)await open(next);
-        }catch(error){if(dialog){form.querySelector('[data-cl-dialog-error]').textContent=error.message;submit.disabled=false;}}
+        }catch(error){if(dialog===activeDialog){form.querySelector('[data-cl-dialog-error]').textContent=error.message;}}finally{actionSaving=false;busy();}
       });
-      timer=setInterval(()=>{if(!current||stopped)return;void request('/open',{key:current.key,companyId:current.companyId,tab,heartbeat:true}).catch(error=>{if(dialog){dialog.querySelector('[data-cl-dialog-error]').textContent=error.message;dialog.querySelector('[type=submit]').disabled=true;}clearInterval(timer);});},25000);
+      timer=setInterval(()=>{if(!current||stopped)return;void request('/open',{key:current.key,companyId:current.companyId,tab,heartbeat:true}).catch(error=>{if(dialog===activeDialog){unavailable=true;dialog.querySelector('[data-cl-dialog-error]').textContent=error.message;busy();}clearInterval(timer);});},25000);
       if(result.peers.length){
         warning=document.createElement('dialog');warning.className='cl-warning';warning.innerHTML='<h2>Belactie ook geopend</h2>'+result.peers.map(name=>'<p>'+esc(name)+' heeft deze belactie ook openstaan.</p>').join('')+'<button type="button" class="button primary">Doorgaan</button>';
         root.append(warning);warning.showModal();const dismiss=()=>{warning?.close();warning?.remove();warning=null;dialog?.querySelector('[data-cl-close]')?.focus({preventScroll:true});};warning.querySelector('button').onclick=dismiss;warning.oncancel=e=>{e.preventDefault();dismiss();};
