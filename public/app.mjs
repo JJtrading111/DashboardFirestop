@@ -1,4 +1,4 @@
-import {getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,hasCompanyScope,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin} from './model.mjs';
+import {buildLeadActivity,getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,hasCompanyScope,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin} from './model.mjs';
 import {mountCustomers,mountCustomerFields} from './customers-ui.mjs';
 import {mountDvProducts} from './dv-products-ui.mjs';
 import {dashboardUpdates} from './dashboard-updates.mjs';
@@ -1533,9 +1533,7 @@ function workbookFollowupHTML(l,w){
  const draft=getLeadDraft(l.id,w);for(const [field,value]of Object.entries(leadValues(w)))if(!Object.hasOwn(draft.changes,field))draft.base[field]=value;w={...w,...draft.changes};
  const members=activeUsers(),historic=w.ownerId&&!members.some(u=>u.id===w.ownerId);
  const conversion=[['commitment','Toezegging ontvangen'],['calculation','Klaar voor calculatie']];
- const notes=w.notes.map(n=>({at:n.createdAt,author:n.authorName,title:'Gespreksnotitie',detail:n.text}));
- const calls=w.calls.map(c=>({at:c.at,author:c.userName||userName(c.userId),title:callOutcomeNames[c.outcome]||'Belmoment',detail:[c.person,c.detail].filter(Boolean).join(' · ')}));
- const activity=[...notes,...calls].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+ const activity=buildLeadActivity(w,{userName});
  return `<section class="workbook-column workbook-followup" aria-labelledby="workbook-followup">
   <h3 id="workbook-followup">Opvolging bij ${esc(company().name)}</h3>
   <div class="form-grid">

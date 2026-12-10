@@ -32,6 +32,8 @@ Openen registreert tijdelijke aanwezigheid per browsertab. Een collega krijgt ex
 
 Bij opslaan controleert de server of de actie nog actueel is. Een reeds afgehandelde of gewijzigde actie geeft een conflict; de gebruiker houdt de conceptnotitie in het scherm. Zo kunnen gelijktijdige open vensters elkaars opvolgdatum niet overschrijven. Automatisch dashboardverversen bewaart open belvensters, conceptnotities en gewijzigde filters of beheerinstellingen.
 
+De activiteitentijdlijn van een lead toont een belregistratie en de bijbehorende gespreksnotitie als een activiteit, met de gespreksuitkomst en de notitietekst. Nieuwe registraties koppelen de notitie en het belmoment via hun ID. Bestaande paren zonder deze koppeling worden alleen gecombineerd bij dezelfde auteur, dezelfde tekst en hetzelfde exacte tijdstip. Een notitie wordt maximaal aan een belmoment gekoppeld; afzonderlijke of herhaalde gesprekken blijven behouden. De onderliggende notities, belhistorie en rapportages worden niet verwijderd of verminderd.
+
 ## Opslag en controle
 
 `call_list_preferences` bewaart persoonlijke filters; `settings.callList` bewaart beheerregels. `call_list_history` bevat de auteur, uitkomst, verplichte notitie en volgende datum. Leadacties schrijven ook naar de bestaande notities, belhistorie en nieuwsfeed. Opvolging gebruikt de bestaande callbacks met `sharedUserIds`; offerteacties werken de bestaande offertedatum en ontvangers bij. `call_list_offer_due` bewaart het exacte tijdstip wanneer een offerte vanuit de bellijst wordt verzet. De tabel wordt alleen gevolgd zolang de bestaande offertedatum overeenkomt.

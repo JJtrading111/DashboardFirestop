@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createCallList} from '../call-list.mjs';
 import {addWorkdays,callbackForUser,callListConfig,callDay} from '../public/call-list-rules.mjs';
-import {isLeadVisibleToCompany,callEligibility,buildCallReport} from '../public/model.mjs';
+import {isLeadVisibleToCompany,callEligibility,buildCallReport,buildLeadActivity} from '../public/model.mjs';
 const NOW=Date.parse('2026-12-09T10:00:00Z');
 const user=(id,companyId='a',extra={})=>({id,name:'Verkoper '+id,companyId,role:'verkoper',status:'actief',...extra});
 const workspace=extra=>({status:'nieuw',notes:[],calls:[],callbacks:[],...extra});
@@ -74,6 +74,8 @@ test('collega-opvolging blijft gedeeld op de nieuwe datum; een oude open actie k
  for(const seller of [f.a,f.b])assert.equal(f.api.list(seller).items.find(x=>x.callbackId===next.id)?.shared,true);
  assert.equal(f.api.list(f.b).items.find(x=>x.callbackId===next.id).originAssigneeName,'Verkoper A');
  assert.equal(f.state.callLog.length,1);assert.equal(f.state.workspaces.a.follow.notes.length,1);
+ assert.equal(f.state.workspaces.a.follow.calls[0].noteId,f.state.workspaces.a.follow.notes[0].id);assert.equal(f.state.workspaces.a.follow.notes[0].callId,f.state.workspaces.a.follow.calls[0].id);
+ assert.equal(buildLeadActivity(f.state.workspaces.a.follow).length,1);
  assert.equal(f.api.open(f.a,{key:'callback:'+next.id,companyId:'a',tab:'tab-history'}).history.length,1);
 });
 test('gelijktijdig openen waarschuwt zonder blokkade; sluiten en verlopen sessies ruimen aanwezigheid op',t=>{

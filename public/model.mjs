@@ -89,6 +89,23 @@ const roles = ['hoofdbeheerder', 'bedrijfsbeheerder', 'verkoper'];
 const uid = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const iso = value => new Date(value).toISOString();
 export const callOutcomeNames = Object.freeze({ reached: 'Gesproken', unanswered: 'Geen gehoor', voicemail: 'Voicemail ingesproken' });
+export function buildLeadActivity(workspace,{userName=()=> 'Voormalige gebruiker'}={}){
+  const notes=Array.isArray(workspace?.notes)?workspace.notes:[],calls=Array.isArray(workspace?.calls)?workspace.calls:[],used=new Set();
+  const text=value=>typeof value==='string'?value.trim():'';
+  const sameAuthor=(note,call)=>note.authorId&&call.userId?note.authorId===call.userId:!!text(note.authorName)&&text(note.authorName)===text(call.userName||userName(call.userId));
+  const activity=calls.map(call=>{
+    const index=notes.findIndex((note,index)=>{
+      if(used.has(index)||!text(note.text)||text(note.text)!==text(call.detail)||!sameAuthor(note,call))return false;
+      if(note.callId||call.noteId)return (!note.callId||note.callId===call.id)&&(!call.noteId||call.noteId===note.id);
+      const at=Date.parse(call.at);return Number.isFinite(at)&&Date.parse(note.createdAt)===at;
+    });
+    if(index>=0)used.add(index);
+    return {kind:'call',callId:call.id,...(index>=0?{noteId:notes[index].id,combined:true}:{}),at:call.at,author:call.userName||userName(call.userId),title:callOutcomeNames[call.outcome]||'Belmoment',detail:[call.person,call.detail].filter(Boolean).join(' · ')};
+  });
+  notes.forEach((note,index)=>{if(!used.has(index))activity.push({kind:'note',noteId:note.id,at:note.createdAt,author:note.authorName||userName(note.authorId),title:'Gespreksnotitie',detail:note.text});});
+  const at=value=>Number.isFinite(Date.parse(value))?Date.parse(value):-Infinity;
+  return activity.sort((a,b)=>at(b.at)-at(a.at));
+}
 const dayInAmsterdam = value => {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return null;

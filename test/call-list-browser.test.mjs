@@ -32,13 +32,13 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  ok(await request(a,'/api/action',{type:'note.add',companyId:'c-noord',payload:{leadId:follow.id,text:'Oorspronkelijke notitie van verkoper A: klant wil meer informatie.'}}));
  await action('callback.add',{leadId:follow.id,assigneeId:a.user.id,dueAt:new Date(Date.now()-7*86400000).toISOString(),description:'Afspraak bespreken'});
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
- const errors=[];
+ const errors=[],processRequests=[];
  async function pageFor(actor,mobile=false){
   const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1400,height:1000}});t.after(()=>context.close());
   await context.addCookies([{name:'bouw_session',value:actor.headers.cookie.split('=')[1],url:origin+'/',httpOnly:true,sameSite:'Lax'}]);
   await context.addInitScript(()=>{window.__testTimers=[];window.setInterval=(callback,ms)=>{window.__testTimers.push({callback,ms});return window.__testTimers.length;};window.clearInterval=()=>{};});
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
-  await page.route('**/*',async route=>{const r=route.request(),url=new URL(r.url());if(url.origin!==origin)return route.abort();const result=await dispatch(url.pathname+url.search,{method:r.method(),headers:await r.allHeaders(),bytes:r.postDataBuffer()});await route.fulfill({status:result.status,headers:result.headers,body:result.bytes});});
+  await page.route('**/*',async route=>{const r=route.request(),url=new URL(r.url());if(url.origin!==origin)return route.abort();if(url.pathname==='/api/call-list/process')processRequests.push(JSON.parse(r.postData()));const result=await dispatch(url.pathname+url.search,{method:r.method(),headers:await r.allHeaders(),bytes:r.postDataBuffer()});await route.fulfill({status:result.status,headers:result.headers,body:result.bytes});});
   return page;
  }
  const pa=await pageFor(a),pb=await pageFor(b,true),admin=await pageFor(owner);
@@ -134,5 +134,9 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  await pa.getByRole('heading',{name:'Je bellijst is bijgewerkt',exact:true}).waitFor();
  const combinedState=ok(await request(owner,'/api/state')).state;assert.equal(combinedState.workspaces['c-noord'][combined.id].selectedContact.contact,'Contact tegelijk');assert.equal(combinedState.workspaces['c-noord'][combined.id].selectedContact.name,'Gewijzigde aannemer');
  assert.equal(combinedState.workspaces['c-noord'][combined.id].calls.length,1);
+ assert.equal(combinedState.workspaces['c-noord'][combined.id].notes.length,1);assert.equal(processRequests.filter(p=>p.key==='new:'+combined.id).length,1,'Een klik verstuurt een opslagverzoek');
+ await pa.goto(origin+'/#leads');await pa.reload();await pa.locator('[data-action="open-lead"][data-id="'+combined.id+'"]').first().click();await pa.locator('.workbook-activity').waitFor();
+ assert.equal(await pa.locator('.workbook-activity .note').count(),1,'Een opgeslagen belactie toont een activiteit');
+ assert.match(await pa.locator('.workbook-activity').innerText(),/Contactgegevens en resultaat in een keer bewaard\./);
  assert.deepEqual(errors,[]);
 });

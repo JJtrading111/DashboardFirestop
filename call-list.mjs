@@ -174,11 +174,11 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       if(input.outcome==='offer'&&row.kind==='offer')fail(400,'Deze actie hoort al bij een offerte. Open de bestaande offerte.');
       if(input.contact!==undefined)applyContact(s,user,row,normalizeContact(input.contact));
       let offerId=null;
-      const call={id:randomUUID(),leadId:row.leadId||null,...(row.jobId?{jobId:row.jobId}:{}),companyId:row.companyId,userId:user.id,userName:user.name,at,outcome:input.outcome==='unanswered'?'unanswered':'reached',detail:note};
+      const call={id:randomUUID(),leadId:row.leadId||null,...(row.leadId?{noteId:randomUUID()}:{}),...(row.jobId?{jobId:row.jobId}:{}),companyId:row.companyId,userId:user.id,userName:user.name,at,outcome:input.outcome==='unanswered'?'unanswered':'reached',detail:note};
       s.callLog.push(call);
       if(row.kind==='lead') {
         const w=getWorkspace(s,row.companyId,row.leadId),cb=row.callbackId?w.callbacks.find(c=>c.id===row.callbackId):null;
-        w.notes.push({id:randomUUID(),text:note,authorId:user.id,authorName:user.name,createdAt:at});
+        w.notes.push({id:call.noteId,callId:call.id,text:note,authorId:user.id,authorName:user.name,createdAt:at});
         w.calls.push({...call});w.ownerId??=user.id;
         // Only this action is completed; other appointments remain independently actionable.
         if(cb){cb.done=true;cb.completedAt=at;cb.completedById=user.id;}
@@ -205,7 +205,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
           run('UPDATE steel_offer_followup SET lossReason=?,lossDetail=? WHERE job=?',input.outcome==='do-not-call'?'Niet meer bellen':'Geen interesse',note,row.jobId);
           if(input.outcome==='do-not-call'&&row.leadId){const w=getWorkspace(s,row.companyId,row.leadId);w.doNotCall=true;for(const cb of w.callbacks)cb.done=true;}
         }
-        if(row.leadId){const w=getWorkspace(s,row.companyId,row.leadId);w.calls.push({...call});w.notes.push({id:randomUUID(),text:note,authorId:user.id,authorName:user.name,createdAt:at});}
+        if(row.leadId){const w=getWorkspace(s,row.companyId,row.leadId);w.calls.push({...call});w.notes.push({id:call.noteId,callId:call.id,text:note,authorId:user.id,authorName:user.name,createdAt:at});}
         writeState(s);
       }
       run('INSERT INTO call_list_history VALUES(?,?,?,?,?,?,?,?,?)',randomUUID(),row.companyId,row.key,row.leadId||null,user.id,instant,input.outcome,note,reschedule?iso(due):null);
