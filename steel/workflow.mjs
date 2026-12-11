@@ -201,7 +201,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       for(const {id,company,kind,name,applicant,deadline} of preparations.list(companies).rows){
         const group=byCompany.get(company).preparations;
         group.count++;
-        if(deadline<today)group.overdue.push({id,kind,name,applicant,deadline});
+        if(deadline&&deadline<today)group.overdue.push({id,kind,name,applicant,deadline});
       }
     }
     return result;
@@ -624,13 +624,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
     if(cid&&!withinCompanyScope(u,cid))fail(403,'Dit bedrijf is niet toegewezen.');
-    if(['preparationList','preparationSave','preparationOpen'].includes(p.action)){
+    if(['preparationList','preparationSave','preparationOpen','preparationDocuments'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id));
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
       if(p.action==='preparationList')return {...preparations.list(companies),today:projectDay.format(ts()),
         previews:Object.fromEntries(companies.map(c=>[c.id,{ST:numbers.preview(c.id,'ST'),DV:numbers.preview(c.id,'DV')}])),
         offerCompanies:companies.filter(c=>allowed(u,c.id,'aanvragen')).map(c=>c.id)};
       if(p.action==='preparationSave')return transaction(()=>preparations.save(p,companies));
+      if(p.action==='preparationDocuments')return transaction(()=>preparations.documents(p,companies));
       return preparations.open(p.id,companies,async companyId=>{
         await ensureCalculatorCompany(session,companyId);
         return settings(companyId).nativeId;
@@ -748,17 +749,18 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(p.action==='request'){
       need(u,cid,'aanvragen');if(!hasRouteAccess(u,'leads')&&!hasRouteAccess(u,'kanban'))fail(403,'Geen toegang tot leads.');
-      const lead=requireVisibleLead(s,p.lead,u,cid),name=lead.title||lead.name;
+      const lead=requireVisibleLead(s,p.lead,u,cid);
       return transaction(()=>{
-        const id=randomUUID(),at=ts();
-        if(run('INSERT OR IGNORE INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',id,cid,lead.id,name,at).changes)numbers.assign(id,cid,'ST',at);
-        return {id:one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,lead.id).id};
+        const existing=one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,lead.id);
+        if(existing)return {id:existing.id,existingOffer:true};
+        return preparations.requestLead(lead,cid,projectDay.format(ts()));
       });
     }
     if(p.action==='createOffer'){
       need(u,cid,'aanvragen');
       const preparation=typeof p.preparationId==='string'&&p.preparationId?preparations.get(p.preparationId):null;
       if(p.preparationId&&(!hasRouteAccess(u,'nieuw')||!canCalculate(u,cid)||preparation?.company!==cid))fail(404,'Traject niet gevonden.');
+      if(preparation?.status==='wachten_op_stukken')fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       const kind=preparation?.kind??p.offerType;
       if(!['ST','DV'].includes(kind))fail(400,'Kies offertesoort ST of DV.');
       if(!p.requestType)fail(400,'Kies Aanbesteding of Opdracht.');
@@ -769,8 +771,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return transaction(()=>{
         const previous=preparation&&preparations.get(preparation.id).offerId;
         if(previous)return {id:previous};
+        const existing=preparation?.leadId&&one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,preparation.leadId);
+        if(existing){preparations.link(preparation.id,existing.id);return {id:existing.id};}
         const id=randomUUID();
-        run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',id,cid,name,ts());
+        run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',id,cid,preparation?.leadId||null,name,ts());
         saveOfferDetails(id,kind,details,false,customerRef);
         if(preparation)preparations.link(preparation.id,id);
         if(!preparation?.offerNumber)numbers.assign(id,cid,kind,ts(),null,details.officialNumber);
@@ -1154,4 +1158,3 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   return {state,act,identity,attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
 }
-

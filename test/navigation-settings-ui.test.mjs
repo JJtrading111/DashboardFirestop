@@ -196,32 +196,32 @@ test('menu order and per-user section visibility work through the real browser a
   assert.equal(auth.status,200);assert.ok(auth.json().profiles.some(c=>c.id===31));
  });
 
- await t.test('a lead request appears once under Offertes and company settings save from the browser',async t=>{
+ await t.test('a lead request appears once under Nieuw while waiting for documents',async t=>{
   const f=await fixture(t);
   const panel=f.page.locator('steel-workspace[view="settings"]');
-  await panel.getByText('Afzender, Calculator en urenmelding',{exact:true}).click();
+  await panel.getByText('Afzender, Calculator, urenmelding en planningsgrens',{exact:true}).click();
   await panel.getByLabel('Meldgrens (%)',{exact:true}).fill('71');
   await panel.getByRole('button',{name:'Bedrijfsinstellingen opslaan'}).click();
   await panel.getByText('Opgeslagen.',{exact:true}).waitFor();
   await f.navigate('leads');
   await f.page.locator('[data-action="open-lead"][data-id="'+f.lead.id+'"]').first().click();
   const result=f.page.waitForResponse(r=>r.url().endsWith('/api/steel/action')&&r.request().method()==='POST');
-  await f.page.getByRole('button',{name:'Staalcalculatie aanvragen'}).click();
+  await f.page.getByRole('button',{name:'Naar Nieuw · wachten op stukken'}).click();
   assert.equal((await result).status(),200);
   await f.page.getByRole('button',{name:'Lead sluiten',exact:true}).click();
-  await f.navigate('offers');
-  const rows=f.page.locator('steel-workspace[view="offers"] tbody tr');
+  await f.navigate('nieuw');
+  const rows=f.page.locator('[data-preparation-view] tbody tr');
   await rows.getByText(f.lead.title,{exact:true}).waitFor();
   assert.equal(await rows.count(),1);
-  await rows.getByRole('link').click();
-  await f.page.getByRole('dialog').getByRole('heading',{name:f.lead.title,exact:true}).waitFor();
+  await rows.getByText('Wachten op stukken',{exact:true}).waitFor();
+  assert.equal(await rows.getByRole('button',{name:'Calculatie openen'}).isDisabled(),true);
   assert.deepEqual(f.errors,[]);
  });
 
  await t.test('het offerteoverzicht toont alle bedrijven voor hoofdbeheer en alleen het eigen bedrijf voor bedrijfsbeheer',async t=>{
   for(const role of ['hoofdbeheerder','bedrijfsbeheerder']){
    const f=await fixture(t,{role}),other=f.otherCompany.id;
-   const request=async company=>assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{company,action:'request',lead:f.lead.id}})).status,200);
+   const request=async company=>assert.equal((await f.dispatch('/api/steel/action',{method:'POST',headers:f.owner.headers,body:{company,action:'createOffer',offerType:'ST',requestType:'aanbesteding',name:f.lead.title,customer:'Bouw BV'}})).status,200);
    const now=Date.now(),clock=t.mock.method(Date,'now',()=>now-60000);
    try{await request('c-noord');clock.mock.mockImplementation(()=>now);await request(other);}finally{clock.mock.restore();}
    await f.navigate('offers');

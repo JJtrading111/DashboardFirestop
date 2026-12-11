@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+
 export function preparationQueue(db, customerStore, fail, numbers) {
   db.exec(`CREATE TABLE IF NOT EXISTS calculation_preparations (
     id TEXT PRIMARY KEY, company TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
@@ -12,6 +14,11 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     db.exec("ALTER TABLE calculation_preparations ADD COLUMN projectType TEXT CHECK(projectType IN ('aanbesteding','opdracht'))");
   if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(c=>c.name==='offerNumber'))
     db.exec('ALTER TABLE calculation_preparations ADD COLUMN offerNumber TEXT');
+  for(const [name,type] of [['leadId','TEXT'],['status',"TEXT NOT NULL DEFAULT 'te_calculeren'"],['serverUrl',"TEXT NOT NULL DEFAULT ''"],['revision','INTEGER NOT NULL DEFAULT 0']]){
+    if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(c=>c.name===name))
+      db.exec('ALTER TABLE calculation_preparations ADD COLUMN '+name+' '+type);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS preparation_lead ON calculation_preparations(company,leadId) WHERE leadId IS NOT NULL');
   const get = db.prepare('SELECT * FROM calculation_preparations WHERE id=?');
   const pending = db.prepare('SELECT * FROM calculation_preparations WHERE offerId IS NULL AND company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id');
   const oldMatch = db.prepare(`SELECT * FROM calculation_preparations
@@ -23,6 +30,44 @@ export function preparationQueue(db, customerStore, fail, numbers) {
   };
   return {
     get:id=>get.get(id),
+    requestLead(lead,company,today){
+      const existing=db.prepare('SELECT id FROM calculation_preparations WHERE company=? AND leadId=?').get(company,lead.id);
+      if(existing)return {id:existing.id};
+      const applicant=String(lead.organization||'').trim();
+      const matches=customerStore.list().customers.filter(c=>c.values.name.trim().toLocaleLowerCase('nl')===applicant.toLocaleLowerCase('nl'));
+      const id=randomUUID(),at=Date.now();
+      db.prepare(`INSERT INTO calculation_preparations(id,company,kind,name,customerId,applicant,received,deadline,createdAt,leadId,status)
+        VALUES(?,?,'ST',?,?,?,?,?,?,?,'wachten_op_stukken')`).run(id,company,lead.title||lead.name,matches.length===1?matches[0].id:'',applicant,today,'',at,lead.id);
+      const offerNumber=numbers.assign('prep:'+id,company,'ST',at);
+      db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,id);
+      return {id};
+    },
+    documents(p,companies){
+      const row=typeof p.id==='string'&&get.get(p.id);
+      if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
+      if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+      if(!Number.isSafeInteger(p.revision)||p.revision!==row.revision)fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
+      let serverUrl=typeof p.serverUrl==='string'?p.serverUrl.trim():'';
+      if(serverUrl){
+        let url;try{url=new URL(serverUrl);}catch{fail(400,'Vul een geldige http- of https-link naar de stukken in.');}
+        if(!['http:','https:'].includes(url.protocol)||url.username||url.password||serverUrl.length>2048)
+          fail(400,'Vul een geldige http- of https-link naar de stukken in.');
+        serverUrl=url.href;
+      }
+      const customerId=p.customerId===undefined?row.customerId:p.customerId;
+      if(typeof customerId!=='string')fail(400,'Kies een geldige aanvrager.');
+      const applicant=customerStore.linkedName(customerId);
+      if(customerId&&!applicant)fail(400,'Kies een actief bedrijf uit het klantenbestand.');
+      const deadline=p.deadline===undefined?row.deadline:p.deadline;
+      if(typeof deadline!=='string')fail(400,'Controleer de indieningsdatum.');
+      if(deadline&&(!validDay(deadline)||deadline<row.received))fail(400,'Controleer de indieningsdatum.');
+      const ready=p.ready===true;
+      if(ready&&(!serverUrl||!applicant||!deadline))fail(400,'Vul de serverlink, aanvrager en indieningsdatum in voordat je het traject klaarzet.');
+      const status=ready?'klaar_voor_calculatie':row.status==='klaar_voor_calculatie'&&(!serverUrl||!applicant||!deadline)?'wachten_op_stukken':row.status;
+      db.prepare('UPDATE calculation_preparations SET serverUrl=?,customerId=?,applicant=?,deadline=?,status=?,revision=revision+1 WHERE id=? AND revision=?')
+        .run(serverUrl,customerId,applicant||row.applicant,deadline,status,row.id,p.revision);
+      return {id:row.id,status};
+    },
     forCalculator(company, name, customerId, intake){
       if(!intake||!customerId)return null;
       if(intake.preparationId){
@@ -64,10 +109,13 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const row=typeof id==='string'&&get.get(id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+      if(row.status==='wachten_op_stukken')fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       if(!customerStore.linkedName(row.customerId))fail(409,'De aanvrager staat niet meer in het klantenbestand.');
       const nativeCompanyId=await resolveCompany(row.company);
       if(!Number.isSafeInteger(nativeCompanyId)||nativeCompanyId<=0)fail(409,'Koppel dit bedrijf eerst aan een calculatorbedrijf in Beheer.');
-      if(get.get(id)?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+      const latest=get.get(id);
+      if(latest?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+      if(latest?.revision!==row.revision||latest?.status==='wachten_op_stukken')fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
       db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
       const {kind,name,customerId,received,deadline}=row;
       return {kind,name,customerId,received,deadline,...(row.offerNumber?{offerNumber:row.offerNumber}:{}),...(row.projectType?{projectType:row.projectType}:{}),nativeCompanyId,preparationId:id};

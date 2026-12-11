@@ -408,7 +408,7 @@ class SteelWorkspace extends HTMLElement{
     this.co=co;let html='';
     const choose=companies.length>1?'<label>Bedrijf<select name="chooseCompany">'+companies.map(c=>option(c.id,c.name,this.cid)).join('')+'</select></label>':'';
     const jobs=d.jobs.filter(j=>j.company===this.cid);
-    if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Staalcalculatie aanvragen')+'</form>':'';
+    if(view==='lead')html=co?.allowed.includes('aanvragen')?'<form>'+btn('request','Naar Nieuw · wachten op stukken')+'</form>':'';
     if(view==='archive'&&this.archiveSection==='completed'){
       this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page"><header class="offers-header"><h1>Archief</h1></header>'+archiveSections('completed')+'<div class="offers-table-frame"><p class="offers-empty">Er zijn nog geen afgeronde projecten.</p></div></section>';
       return;
@@ -939,7 +939,7 @@ class SteelWorkspace extends HTMLElement{
       }
       if(action.startsWith('sender.')){this.editSender='';this.senderRoute='';}
       if(action==='plan'||action==='prepareProject')form.closest('dialog')?.close();
-      this.editing=false;draft=null;await this.load();this.msg(action==='request'?'Aangevraagd. Je vindt het dossier onder Offertes en Calculator.':action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':action==='sender.test'?'Testmail verstuurd naar '+result.to+'.':'Opgeslagen.');
+      this.editing=false;draft=null;await this.load();this.msg(action==='request'?(result.existingOffer?'Voor deze lead bestaat al een offertedossier.':'Toegevoegd aan Nieuw met de status Wachten op stukken.'):action==='send'||action==='remind'?'Bekijk de verzendstatus per inschrijver.':action==='sender.test'?'Testmail verstuurd naar '+result.to+'.':'Opgeslagen.');
     }catch(e){this.msg(e.message);}finally{this.busy=false;button.disabled=false;}
   }
 }

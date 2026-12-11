@@ -4,6 +4,48 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {preparationQueue} from '../steel/preparations.mjs';
 
+test('Leadaanvraag wacht op stukken, bewaart de serverlink en opent pas na gereedmelden',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const customers={linkedName:id=>id==='klant'?'Bouw BV':'',list:()=>({customers:[{id:'klant',values:{name:'Bouw BV'}}]})};
+    const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
+    const queue=preparationQueue(db,customers,fail,numbers),companies=[{id:'a',name:'Bedrijf A'}];
+    const lead={id:'lead',title:'Nieuwbouw',organization:'Bouw BV'};
+    const {id}=queue.requestLead(lead,'a','2026-12-11');
+    assert.equal(queue.requestLead(lead,'a','2026-12-11').id,id);
+    assert.notEqual(queue.requestLead(lead,'b','2026-12-11').id,id);
+    let row=queue.get(id);
+    assert.equal(row.status,'wachten_op_stukken');
+    assert.equal(row.customerId,'klant');
+    assert.equal(queue.list(companies).rows.length,1);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM steel_jobs').get().n,0);
+    await assert.rejects(queue.open(id,companies,()=>17),{status:409});
+    const input={id,revision:0,serverUrl:'https://server.example.test/project',deadline:'2026-12-20'};
+    assert.throws(()=>queue.documents(input,[{id:'b'}]),{status:404});
+    for(const url of ['javascript:alert(1)','file:///server/stukken','https://user:pass@example.test','ongeldig']){
+      assert.throws(()=>queue.documents({...input,serverUrl:url},companies),{status:400});
+    }
+    queue.documents(input,companies);
+    assert.equal(queue.get(id).status,'wachten_op_stukken');
+    assert.throws(()=>queue.documents({...input,ready:true},companies),{status:409});
+    assert.throws(()=>queue.documents({...input,revision:1,serverUrl:'',ready:true},companies),{status:400});
+    queue.documents({...input,revision:1,ready:true},companies);
+    row=preparationQueue(db,customers,fail,numbers).get(id);
+    assert.equal(row.status,'klaar_voor_calculatie');
+    assert.equal(row.serverUrl,input.serverUrl);
+    assert.equal((await queue.open(id,companies,()=>17)).preparationId,id);
+    queue.documents({...input,revision:2,serverUrl:''},companies);
+    await assert.rejects(queue.open(id,companies,()=>17),{status:409});
+    const missing=queue.requestLead({...lead,id:'onbekend',organization:'Onbekende klant'},'a','2026-12-11');
+    assert.equal(queue.get(missing.id).customerId,'');
+    assert.throws(()=>queue.documents({...input,id:missing.id,ready:true},companies),{status:400});
+    queue.documents({...input,id:missing.id,customerId:'klant',ready:true},companies);
+    assert.equal((await queue.open(missing.id,companies,()=>17)).customerId,'klant');
+  }finally{db.close();}
+});
+
 test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij herhalen',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
@@ -48,3 +90,4 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
     await assert.rejects(later.open(id,companies,()=>17),{status:409});
   }finally{db.close();}
 });
+
