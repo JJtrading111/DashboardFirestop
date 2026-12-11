@@ -227,8 +227,43 @@ async function preparationForm(root, viewer, companies, start, back, previews={}
 }
 
 let preparedCalculation=null;
+function canManageCompanyTerms(){return isChief()&&!hasCompanyScope(currentUser())&&canOpenRoute('settings');}
+function companyTermsButton(){return canManageCompanyTerms()?btn('Algemene voorwaarden','company-terms','secondary'):'';}
+async function openCompanyTerms(){
+ if(!canManageCompanyTerms()||document.querySelector('#company-terms-editor'))return;
+ const companyId=company().id||state.companies[0]?.id;
+ const request=(action,data={})=>api('/api/steel/action',{method:'POST',body:{action,company:companyId,...data}});
+ const dialog=document.createElement('dialog');
+ dialog.id='company-terms-editor';
+ dialog.setAttribute('aria-labelledby','company-terms-title');
+ dialog.style.cssText='max-width:min(48rem,95vw);width:100%;max-height:90vh;padding:1.5rem;border:1px solid #ccc;border-radius:12px';
+ dialog.innerHTML='<h2 id="company-terms-title">Algemene voorwaarden per bedrijf</h2><label class="field">Calculatorbedrijf<select disabled></select></label><div data-fields hidden><label class="field">Algemene voorwaarden<textarea rows="9"></textarea></label><label class="field">Eigen voorwaarden voor doorvoeringen (optioneel)<textarea rows="5"></textarea></label><p>Laat dit tweede veld leeg om voor doorvoeringen de algemene voorwaarden van dit bedrijf te gebruiken.</p></div><p role="status">Bedrijven laden…</p><div class="actions"><button type="button" class="button secondary" data-close>Sluiten</button> <button type="button" class="button primary" data-save disabled>Opslaan</button></div>';
+ document.body.append(dialog);dialog.showModal();
+ const picker=dialog.querySelector('select'),[standard,dv]=dialog.querySelectorAll('textarea'),status=dialog.querySelector('[role=status]'),save=dialog.querySelector('[data-save]'),fields=dialog.querySelector('[data-fields]');
+ let original=null,selected='',busy=false;
+ const dirty=()=>original&&(original.standard!==standard.value||original.dv!==dv.value);
+ const sync=()=>{save.disabled=busy||!dirty();picker.disabled=busy||!picker.options.length;standard.disabled=dv.disabled=busy;};
+ const discard=()=>!dirty()||window.confirm('Wil je de wijzigingen voor dit bedrijf verwerpen?');
+ const close=()=>{if(!busy&&discard())dialog.close();};
+ dialog.oncancel=e=>{e.preventDefault();close();};dialog.onclose=()=>dialog.remove();dialog.querySelector('[data-close]').onclick=close;
+ dialog.oninput=sync;
+ async function read(){
+   selected=picker.value;original=null;fields.hidden=true;busy=true;sync();status.textContent='Voorwaarden laden…';
+   try{original=await request('companyTerms',{profileId:Number(selected)});standard.value=original.standard;dv.value=original.dv;fields.hidden=false;status.textContent='';}
+   catch(e){status.textContent=e.message;}finally{busy=false;sync();}
+ }
+ picker.onchange=()=>{if(!discard()){picker.value=selected;return;}void read();};
+ save.onclick=async()=>{if(save.disabled)return;busy=true;sync();status.textContent='Opslaan…';
+   try{original=await request('companyTerms',{profileId:Number(selected),save:true,standard:standard.value,dv:dv.value,version:original.version});
+     standard.value=original.standard;dv.value=original.dv;status.textContent='Voorwaarden opgeslagen voor '+picker.selectedOptions[0].textContent+'.';
+   }catch(e){status.textContent=e.message;}finally{busy=false;sync();}
+ };
+ try{const companies=await request('catalog');for(const c of companies)picker.add(new Option(c.name,String(c.id)));
+   if(companies.length)await read();else status.textContent='Er zijn nog geen calculatorbedrijven.';
+ }catch(e){status.textContent=e.message;}
+}
 function calculatorPage(){
- return '<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>';
+ return companyTermsButton()+'<ms-calculator '+(preparedCalculation?.viewer===ui.userId?'data-preparation="'+esc(JSON.stringify(preparedCalculation.data))+'" ':'')+'viewer="'+esc(ui.userId)+'"></ms-calculator>';
 }
 const hoursEntry=location.pathname==='/uren/';
 let hoursSource='/uren/index.html'+(hoursEntry?location.search+location.hash:'');
@@ -1386,7 +1421,7 @@ async function saveNavigationSettings(form){
 }
 function settingsPage(){
  const unit=state.settings.cooldownUnit==='days'?'days':'hours',amount=state.settings.cooldownHours/(unit==='days'?24:1),disabled=!isChief()?'disabled':'';
- return heading('Instellingen','Beheer de menuvolgorde, toegang en afspraken voor het dashboard.')+navigationSettingsHTML()+(isNavigationAdmin(currentUser())?'<section data-call-list-settings data-viewer="'+esc(ui.userId)+'"></section>'+steelPanel('settings'):'')+'<div class="settings-grid"><section class="panel"><div class="panel-head"><h2>Belwachttijd tussen bedrijven</h2>'+icon('clock')+'</div><form id="cooldown-form" class="panel-body"><p>Na een belregistratie op een centrale lead wacht een ander bedrijf de ingestelde periode. Dit geldt alleen voor die lead.</p><div class="cooldown-duration"><label class="field"><span id="cooldown-amount-label">Aantal '+(unit==='days'?'dagen':'uren')+'</span><input name="duration" type="number" min="0" max="'+(unit==='days'?365:8760)+'" step="'+(unit==='days'?'any':'1')+'" required value="'+amount+'" aria-describedby="cooldown-help" '+disabled+'></label><label class="field"><span>Eenheid</span><select name="unit" data-duration-unit="'+unit+'" '+disabled+'><option value="hours" '+(unit==='hours'?'selected':'')+'>Uren</option><option value="days" '+(unit==='days'?'selected':'')+'>Dagen</option></select></label></div><p class="muted help-text" id="cooldown-help">1 dag = 24 uur. Maximaal 365 dagen.</p><div class="info-box"><strong>Uitzondering: eigen terugbelafspraak</strong><p>Is een open terugbelafspraak aan jou toegewezen en is het tijdstip bereikt? Dan kun je die lead bellen, ook als een ander bedrijf recent heeft gebeld.</p></div>'+(isChief()?'<button class="button primary" type="submit">Instelling opslaan</button>':'<p class="muted">Alleen de hoofdbeheerder kan dit wijzigen.</p>')+'</form></section><section class="panel"><div class="panel-head"><h2>Jouw werkplek</h2>'+icon('shield')+'</div><div class="panel-body"><p><strong>'+esc(company().name)+'</strong><br>'+esc(currentUser().name)+' · '+esc(currentUser().role)+'</p><p>Je wijzigingen worden op de server opgeslagen en gedeeld met je collega’s. De importinstellingen en de laatste aanlevering vind je bij Bronnen. Outlook is nog niet gekoppeld.</p>'+btn('Mijn account','account')+'<p class="muted help-text">Meldingen verschijnen in het geopende dashboard. Wijzigingen van collega’s worden iedere 30 seconden opgehaald.</p></div></section></div>';
+ return heading('Instellingen','Beheer de menuvolgorde, toegang en afspraken voor het dashboard.',companyTermsButton())+navigationSettingsHTML()+(isNavigationAdmin(currentUser())?'<section data-call-list-settings data-viewer="'+esc(ui.userId)+'"></section>'+steelPanel('settings'):'')+'<div class="settings-grid"><section class="panel"><div class="panel-head"><h2>Belwachttijd tussen bedrijven</h2>'+icon('clock')+'</div><form id="cooldown-form" class="panel-body"><p>Na een belregistratie op een centrale lead wacht een ander bedrijf de ingestelde periode. Dit geldt alleen voor die lead.</p><div class="cooldown-duration"><label class="field"><span id="cooldown-amount-label">Aantal '+(unit==='days'?'dagen':'uren')+'</span><input name="duration" type="number" min="0" max="'+(unit==='days'?365:8760)+'" step="'+(unit==='days'?'any':'1')+'" required value="'+amount+'" aria-describedby="cooldown-help" '+disabled+'></label><label class="field"><span>Eenheid</span><select name="unit" data-duration-unit="'+unit+'" '+disabled+'><option value="hours" '+(unit==='hours'?'selected':'')+'>Uren</option><option value="days" '+(unit==='days'?'selected':'')+'>Dagen</option></select></label></div><p class="muted help-text" id="cooldown-help">1 dag = 24 uur. Maximaal 365 dagen.</p><div class="info-box"><strong>Uitzondering: eigen terugbelafspraak</strong><p>Is een open terugbelafspraak aan jou toegewezen en is het tijdstip bereikt? Dan kun je die lead bellen, ook als een ander bedrijf recent heeft gebeld.</p></div>'+(isChief()?'<button class="button primary" type="submit">Instelling opslaan</button>':'<p class="muted">Alleen de hoofdbeheerder kan dit wijzigen.</p>')+'</form></section><section class="panel"><div class="panel-head"><h2>Jouw werkplek</h2>'+icon('shield')+'</div><div class="panel-body"><p><strong>'+esc(company().name)+'</strong><br>'+esc(currentUser().name)+' · '+esc(currentUser().role)+'</p><p>Je wijzigingen worden op de server opgeslagen en gedeeld met je collega’s. De importinstellingen en de laatste aanlevering vind je bij Bronnen. Outlook is nog niet gekoppeld.</p>'+btn('Mijn account','account')+'<p class="muted help-text">Meldingen verschijnen in het geopende dashboard. Wijzigingen van collega’s worden iedere 30 seconden opgehaald.</p></div></section></div>';
 }
 function changeCooldownUnit(select){
  const input=select.closest('form').querySelector('[name="duration"]'),previous=select.dataset.durationUnit,next=select.value;
@@ -1822,7 +1857,7 @@ document.addEventListener('click',async e=>{
    case'edit-company':{const c=state.companies.find(item=>item.id===id);if(!c||!canManage()||!isChief()&&c.id!==currentUser().companyId)throw Error('Je kunt dit bedrijf niet bewerken.');openModal(a,id);break;}
    case'delete-company':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bedrijven verwijderen.');if(!state.companies.some(c=>c.id===id))throw Error('Dit bedrijf is al verwijderd.');if(companyUsers(id).length)throw Error('Koppel eerst alle gebruikers aan een ander bedrijf.');openModal(a,id);break;}
    case'confirm-delete-company':{if(!isChief()||ui.modal?.type!=='delete-company'||ui.modal.id!==id)return;const wasActive=ui.companyId===id;target.disabled=true;target.setAttribute('aria-busy','true');await mutate('company.delete',{companyId:id,confirmed:true});ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;if(wasActive)resetFilters();if(ui.adminCompany===id)ui.adminCompany='all';ui.adminReturn=null;render();toast('Bedrijf verwijderd. Eerdere activiteit en rapportages blijven bewaard.');break;}
-   case'remove-company-logo':if(ui.modal?.type==='edit-company'){ui.modal.logoDraft=null;ui.modal.logoDirty=true;ui.modal.logoError='';const fileInput=$('[data-company-logo]');if(fileInput)fileInput.value='';updateCompanyLogoPreview();}break;case'new-lead':openModal(a,null,{status:target.dataset.status});break;
+   case'company-terms':void openCompanyTerms();break;case'remove-company-logo':if(ui.modal?.type==='edit-company'){ui.modal.logoDraft=null;ui.modal.logoDirty=true;ui.modal.logoError='';const fileInput=$('[data-company-logo]');if(fileInput)fileInput.value='';updateCompanyLogoPreview();}break;case'new-lead':openModal(a,null,{status:target.dataset.status});break;
    case'callback':openModal('callback',id);break;
    case'edit-callback':openModal('callback',target.dataset.leadId,{callbackId:id,companyId:target.dataset.companyId});break;
    case'lead-photo':openModal('lead-photo',id);break;
