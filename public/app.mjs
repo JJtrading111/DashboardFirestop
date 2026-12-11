@@ -341,7 +341,7 @@ async function api(path,{method='GET',body,publicRequest=false,csrfToken=session
  if(csrfToken&&method!=='GET')headers['X-CSRF-Token']=csrfToken;
  let response;try{response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',...(signal?{signal}:{})});}catch{throw Error('Geen verbinding met de server. Probeer het opnieuw.');}
  const result=await response.json().catch(()=>({error:'De server gaf geen geldig antwoord.'}));
- if(!response.ok){if(response.status===401&&!publicRequest&&!loggingOut&&requestGeneration===authGeneration&&session===requestSession){session=null;state=null;refreshVersion++;ui.modal=null;ui.drawer=null;authError='Je sessie is verlopen. Log opnieuw in.';renderAuth();}const error=Error(result.error||'De actie kon niet worden uitgevoerd.');error.status=response.status;error.details=result;throw error;}
+ if(!response.ok){if(response.status===403&&result.error==='Kies eerst een eigen wachtwoord.'&&session===requestSession){session={...session,passwordChangeRequired:true};state=null;ui.modal=null;ui.drawer=null;renderAuth();}if(response.status===401&&!publicRequest&&!loggingOut&&requestGeneration===authGeneration&&session===requestSession){session=null;state=null;refreshVersion++;ui.modal=null;ui.drawer=null;authError='Je sessie is verlopen. Log opnieuw in.';renderAuth();}const error=Error(result.error||'De actie kon niet worden uitgevoerd.');error.status=response.status;error.details=result;throw error;}
  return result;
 }
 function applyServer(result){if(!session?.authenticated)throw Error('Je sessie is verlopen. Log opnieuw in.');state=result.state;ui.userId=result.userId;ui.companyId=result.companyId;lastSync=new Date();save();markControlekamerSync();}
@@ -406,7 +406,7 @@ function activationPasswordRequirements(){
 }
 function showActivationError(form,message){const error=form.querySelector('[data-activation-password-error]');if(error){if(error.textContent!==message)error.textContent=message;error.hidden=!message;}}
 function updateActivationPasswordFeedback(form,{submitted=false,editedField=''}={}){
- if(form?.getAttribute('id')!=='activation-form')return false;
+ if(!['activation-form','password-change-form'].includes(form?.getAttribute('id')))return false;
  if(submitted)form.dataset.activationSubmitted='true';
  if(editedField==='password')form.dataset.passwordEdited='true';if(editedField==='passwordConfirm')form.dataset.confirmEdited='true';
  const password=form.querySelector('[name="password"]'),confirmation=form.querySelector('[name="passwordConfirm"]'),name=form.querySelector('[name="name"]');if(!password||!confirmation)return false;
@@ -417,13 +417,17 @@ function updateActivationPasswordFeedback(form,{submitted=false,editedField=''}=
  rule('length',lengthState,lengthState==='valid'?'Minimaal 12 en maximaal 256 tekens: in orde.':lengthState==='invalid'?'Minimaal 12 en maximaal 256 tekens: nog niet in orde.':'Minimaal 12 en maximaal 256 tekens.');
  rule('match',matchState,matchState==='valid'?'De twee wachtwoorden zijn gelijk.':matchState==='invalid'?(confirmation.value?'De twee wachtwoorden zijn niet gelijk.':'Herhaal het wachtwoord ook in het tweede veld.'):'Herhaal precies hetzelfde wachtwoord.');
  password.setAttribute('aria-invalid',String(lengthState==='invalid'));confirmation.setAttribute('aria-invalid',String(matchState==='invalid'));
- const nameOK=!!name?.value.trim()&&name.value.trim().length<=100;if(name&&attempted){name.setAttribute('aria-invalid',String(!nameOK));name.setAttribute('aria-describedby','activation-password-error');}
+ const nameOK=form.getAttribute('id')==='password-change-form'||!!name?.value.trim()&&name.value.trim().length<=100;if(name&&attempted){name.setAttribute('aria-invalid',String(!nameOK));name.setAttribute('aria-describedby','activation-password-error');}
  const message=attempted&&!nameOK?'Vul je naam in (maximaal 100 tekens).':lengthState==='invalid'?(password.value.length>256?'Je wachtwoord is te lang. Gebruik maximaal 256 tekens.':password.value?'Je wachtwoord is te kort. Gebruik minimaal 12 tekens.':'Vul een wachtwoord in van 12 tot 256 tekens.'):matchState==='invalid'?(confirmation.value.length>256?'Het herhaalde wachtwoord is te lang. Gebruik maximaal 256 tekens.':confirmation.value?'De wachtwoorden komen niet overeen. Vul in beide velden hetzelfde wachtwoord in.':'Herhaal je wachtwoord in het tweede veld.') :'';
  showActivationError(form,message);
  if(submitted&&message)(!nameOK?name:!lengthOK?password:confirmation)?.focus();
  return nameOK&&lengthOK&&matchOK;
 }
+function passwordChangeMarkup(){
+ return '<main id="main" class="auth-shell" tabindex="-1"><section class="auth-intro"><div class="brand"><span>MSGroup System</span></div></section><section class="auth-card"><span class="badge blue">Tijdelijk wachtwoord</span><h1 class="auth-title">Kies een eigen wachtwoord</h1><p>Je bent ingelogd met een tijdelijk wachtwoord. Kies eerst een eigen wachtwoord om verder te gaan.</p>'+(authError?'<div class="auth-error" role="alert">'+esc(authError)+'</div>':'')+'<form id="password-change-form" novalidate>'+passwordField('password','Nieuw wachtwoord',true)+passwordField('passwordConfirm','Herhaal je wachtwoord',true)+activationPasswordRequirements()+'<button type="submit" class="button primary auth-submit" '+(authBusy?'disabled':'')+'>Wachtwoord opslaan</button></form><button type="button" class="button secondary" data-action="reset-logout">Terug naar inloggen</button></section></main>';
+}
 function authMarkup(){
+ if(session?.authenticated&&session.passwordChangeRequired)return passwordChangeMarkup();
  const activating=!!activationToken,invalid=activating&&activationInvalid;
  const intro='<main id="main" class="auth-shell" tabindex="-1"><section class="auth-intro"><div class="brand"><span class="brand-mark">'+icon('building')+'</span><span>MSGroup System</span></div></section><section class="auth-card"><span class="badge blue">'+(activating?'Uitnodiging':'Jouw werkplek')+'</span><h1 class="auth-title">'+(activating?'Welkom bij het team':'Log in op je dashboard')+'</h1><p>'+(activating?'Activeer je account met deze persoonlijke uitnodiging.':'Gebruik het e-mailadres en wachtwoord van je geactiveerde account.')+'</p>'+(authError?'<div class="auth-error" role="alert">'+esc(authError)+'</div>':'');
  let content;
@@ -465,6 +469,7 @@ async function initialize(){
  try{
   if(activationToken){try{const response=await api('/api/invitations/preview',{method:'POST',body:{token:activationToken},publicRequest:true});activation=response.invitation;}catch(error){authError=error.message;activationInvalid=true;}renderAuth();return;}
   session=await api('/api/session',{publicRequest:true});
+  if(session.authenticated&&session.passwordChangeRequired){state=null;renderAuth();return;}
   if(session.authenticated){if(location.pathname==='/login'||location.pathname==='/login/')history.replaceState(null,'','/#'+ui.route);if(session.user?.role!=='hoofdbeheerder'||!ui.companyId)ui.companyId=session.user.companyId;await refreshState(ui.companyId,{force:true});}else renderAuth();
  }catch(error){authError=error.message;renderAuth();}
 }
@@ -477,7 +482,7 @@ async function authenticate(form,data){
  try{
   session=await api(activating?'/api/auth/activate':'/api/auth/login',{method:'POST',body:activating?{token:activationToken,name:data.name,password:data.password}:{email:data.email,password:data.password,rememberMe:authRemember},publicRequest:true});
   if(activating)form.querySelectorAll('input[type="password"],input[name="password"],input[name="passwordConfirm"]').forEach(input=>{input.value='';});
-  activationToken=null;activation=null;authBusy=false;if(location.pathname==='/login'||location.pathname==='/login/')history.replaceState(null,'','/#'+ui.route);ui.companyId=session.user?.companyId||null;ui.drawer=null;ui.modal=null;await refreshState(ui.companyId,{force:true});
+  activationToken=null;activation=null;authBusy=false;if(session.passwordChangeRequired){state=null;renderAuth();return;}if(location.pathname==='/login'||location.pathname==='/login/')history.replaceState(null,'','/#'+ui.route);ui.companyId=session.user?.companyId||null;ui.drawer=null;ui.modal=null;await refreshState(ui.companyId,{force:true});
  }catch(error){
   authBusy=false;authError=error.message;
   if(activating&&activationToken&&form.isConnected){form.querySelectorAll('[data-auth-was-disabled]').forEach(control=>{control.disabled=control.dataset.authWasDisabled==='true';delete control.dataset.authWasDisabled;});submit.textContent='Account activeren';showActivationError(form,error.message||'Je account kon niet worden geactiveerd. Probeer het opnieuw.');}
@@ -1261,7 +1266,7 @@ function usersPage(){
  return heading('Gebruikers',users.length+(users.length===1?' gebruiker':' gebruikers'),'')+
  (admin?'<div class="info-box"><strong>Bedrijfstoegang per gebruiker</strong><p>Kies welke bedrijven de gebruiker samen ziet. Je kunt nieuwe bedrijven hier toewijzen. Calculatierechten stel je apart in.</p></div>':'')+
  '<section class="panel user-permissions"><div class="table-wrap"><table><thead><tr><th>Gebruiker</th><th>Bedrijf en rol</th><th>Kan zien</th><th>Mag doen</th>'+(admin?'<th>Zichtbare bedrijven</th><th>Calculeren voor</th>':'')+(isChief()?'<th>Beheer</th>':'')+'</tr></thead><tbody>'+users.map(u=>
- '<tr><td><strong>'+esc(u.name)+'</strong>'+(u.id===ui.userId?' <span class="badge blue">Jij</span>':'')+'<div class="lead-meta">'+esc(u.email)+'</div><span class="badge '+(u.status==='actief'?'green':'amber')+'">'+esc(u.status==='actief'?'Actief':'Uitgenodigd')+'</span></td><td>'+esc(accountCompanyName(u))+'<div class="lead-meta">'+esc(u.role)+'</div></td>'+accessCells(u)+visibleCell(u)+calcCell(u)+(isChief()?'<td>'+(canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser()))?btn('Aanpassen','edit-user','ghost small','data-id="'+esc(u.id)+'"'):'')+(isNavigationAdmin(currentUser())&&!isAccessOwner(u)?btn('Menutoegang','edit-access','ghost small','data-id="'+esc(u.id)+'"'):'')+(canDeleteUser(u)?btn('Verwijderen','delete-user','danger small','data-id="'+esc(u.id)+'" aria-label="Verwijder gebruiker '+esc(u.name)+'"'):'')+'</td>':'')+'</tr>').join('')+'</tbody></table></div></section>';
+ '<tr><td><strong>'+esc(u.name)+'</strong>'+(u.id===ui.userId?' <span class="badge blue">Jij</span>':'')+'<div class="lead-meta">'+esc(u.email)+'</div><span class="badge '+(u.status==='actief'?'green':'amber')+'">'+esc(u.status==='actief'?'Actief':'Uitgenodigd')+'</span></td><td>'+esc(accountCompanyName(u))+'<div class="lead-meta">'+esc(u.role)+'</div></td>'+accessCells(u)+visibleCell(u)+calcCell(u)+(isChief()?'<td>'+(canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser()))?btn('Aanpassen','edit-user','ghost small','data-id="'+esc(u.id)+'"'):'')+(isNavigationAdmin(currentUser())&&!isAccessOwner(u)?btn('Menutoegang','edit-access','ghost small','data-id="'+esc(u.id)+'"'):'')+(canResetPassword(u)?btn('Tijdelijk wachtwoord','temporary-password','ghost small','data-id="'+esc(u.id)+'"'):'')+(canDeleteUser(u)?btn('Verwijderen','delete-user','danger small','data-id="'+esc(u.id)+'" aria-label="Verwijder gebruiker '+esc(u.name)+'"'):'')+'</td>':'')+'</tr>').join('')+'</tbody></table></div></section>';
 }
 function teamPage(){
  const cs=isChief()?state.companies:state.companies.filter(c=>c.id===company().id),invs=state.invitations.filter(i=>isChief()||cs.some(c=>c.id===i.companyId));
@@ -1631,7 +1636,14 @@ function updateAccountCompanyField(roleField){
  select.required=!global;if(!noCompany)return;
  noCompany.disabled=!global;if(!global&&!select.value)select.value=company().id;
 }
+const canResetPassword=u=>isNavigationAdmin(currentUser())&&canOpenRoute('users')&&u.status==='actief'&&u.id!==ui.userId&&(!isAccessOwner(u)||isAccessOwner(currentUser()));
 function modalHTML(){const m=ui.modal;switch(m.type){
+case'temporary-password':{
+ const u=state.users.find(u=>u.id===m.id);if(!u)return '';
+ return modalShell('Tijdelijk wachtwoord',m.password?'<p>Deel dit wachtwoord zelf met <strong>'+esc(u.name)+'</strong> ('+esc(u.email)+'). Het wordt alleen hier getoond.</p><label class="field"><span>Tijdelijk wachtwoord</span><input id="temporary-password-value" type="text" readonly autocomplete="off" spellcheck="false" value="'+esc(m.password)+'"></label><p>Geldig tot '+fmt(m.expiresAt)+'. De gebruiker moet na het inloggen een eigen wachtwoord kiezen.</p><p class="muted">Er wordt geen e-mail verstuurd.</p>':'<p>Genereer een tijdelijk wachtwoord voor <strong>'+esc(u.name)+'</strong> ('+esc(u.email)+').</p><p>Het huidige wachtwoord en bestaande sessies worden direct ongeldig. Het tijdelijke wachtwoord is 24 uur geldig.</p>',m.password?btn('Kopiëren','copy-temporary-password','secondary')+btn('Sluiten','close-modal','primary'):btn('Annuleren','close-modal')+btn(m.busy?'Genereren…':'Wachtwoord genereren','generate-temporary-password','primary',m.busy?'disabled':''));
+}
+
+
 case'delete-lead':return leadDeleteHTML(m);
 case'select-party-contact':return modalShell(m.currentEqual?'Contact voor deze lead bevestigen?':'Contact voor deze lead vervangen?',(m.currentEqual?'<p>Wil je <strong>'+esc(m.party.name)+'</strong> als vaste contact voor deze lead selecteren?</p>':'<p>Vervang <strong>'+esc(m.current.name||m.current.contact||'het huidige contact')+'</strong> door <strong>'+esc(m.party.name)+'</strong>?</p>')+'<p>Deze keuze geldt voor '+esc(companyName(m.companyId))+'.</p><p class="muted">'+[m.party.role,m.party.contact,m.party.phone,m.party.email].filter(Boolean).map(esc).join(' · ')+'</p><p class="auth-error" data-selected-contact-error role="alert" '+(m.selectionError?'':'hidden')+'>'+esc(m.selectionError||'')+'</p>',btn('Annuleren','close-modal','secondary',m.selectionBusy?'disabled':'')+btn(m.selectionBusy?'Contact opslaan…':m.currentEqual?'Contact selecteren':'Contact vervangen','confirm-select-party-contact','primary','data-id="'+esc(m.id)+'" '+(m.selectionBusy?'disabled':'')),false,'data-selected-contact-confirm');
 case'new-source':return sourceEditorHTML(null,m.sourceDraft||{});
@@ -1708,7 +1720,7 @@ case'source-import-revoke':{const s=leadSources().find(s=>s.id===m.id);return s&
 case'source-config':{const s=activeSources().find(s=>s.id===m.id);if(!s)return modalShell('Bron niet gevonden','<p>Deze bron is verwijderd. Sluit dit venster en vernieuw het overzicht.</p>',btn('Sluiten','close-modal'));if(s.id==='outlook')return modalShell('Outlook: het koppelplan','<p>De toekomstige Outlook-connector matcht e-mails met leads via het e-mailadres van het contact, de organisatie en een projectkenmerk.</p><ol><li>De gebruiker geeft zelf toestemming via Microsoft OAuth.</li><li>De connector zoekt binnen de toegestane mailbox en bewaart geheimen op de server.</li><li>Voorgestelde matches worden zichtbaar ter controle; twijfelgevallen vragen een handmatige keuze.</li><li>E-mails en matches blijven bij het eigen bedrijf.</li></ol><span class="badge amber">Nog niet aangesloten · geen toegang tot je mailbox</span>',btn('Begrepen','close-modal','primary'));return sourceEditorHTML(s);}
 
 default:return '';}}
-function closeModal(){if(loggingOut||ui.modal?.type==='select-party-contact'&&ui.modal.selectionBusy||ui.modal?.type==='delete-lead'&&ui.modal.busy)return;const scraper=ui.modal?.type==='source-scraper'||ui.modal?.type==='source-scraper-disconnect';ui.modal=null;if(scraper&&state)render();else renderOverlay();if(lastFocus?.isConnected)lastFocus.focus();else if(ui.drawer)$('#detail-title')?.focus({preventScroll:true});}
+function closeModal(){if(loggingOut||ui.modal?.type==='temporary-password'&&ui.modal.busy||ui.modal?.type==='select-party-contact'&&ui.modal.selectionBusy||ui.modal?.type==='delete-lead'&&ui.modal.busy)return;const scraper=ui.modal?.type==='source-scraper'||ui.modal?.type==='source-scraper-disconnect';ui.modal=null;if(scraper&&state)render();else renderOverlay();if(lastFocus?.isConnected)lastFocus.focus();else if(ui.drawer)$('#detail-title')?.focus({preventScroll:true});}
 function openModal(type,id=null,extra={}){captureLeadDraft();lastFocus=document.activeElement;const draft=type==='edit-company'?{logoDraft:companyLogoSource(state.companies.find(c=>c.id===id)),logoDirty:false,logoBusy:false,logoError:''}:{};ui.modal={type,id,...draft,...extra};renderOverlay();}
 function renderToasts(){if(!$('#toast-root')||!state)return;const due=callbacks().filter(c=>new Date(c.dueAt)<=Date.now()&&!ui.dismissed.includes(currentUser().id+':'+c.id)).slice(0,2);$('#toast-root').innerHTML=[...transient.map(t=>`<div class="toast ${t.tone}"><span class="toast-icon">${icon(t.tone==='amber'?'clock':'check')}</span><div><strong>${t.tone==='amber'?'Let op':'Opgeslagen'}</strong><p>${esc(t.text)}</p></div><button class="toast-close" data-action="dismiss-toast" data-id="${t.id}" aria-label="Melding sluiten">${icon('close')}</button></div>`),...due.map(c=>`<div class="toast callback-toast"><span class="toast-icon">${icon('bell')}</span><div><strong>Terugbelmoment voor ${esc(userName(c.assigneeId).split(' ')[0])}</strong><button class="text-link" data-action="open-lead" data-id="${c.lead.id}">${esc(c.lead.title)}</button><p>${fmt(c.dueAt)} · Gemaakt door ${esc(c.creatorName)}</p></div><button class="toast-close" data-action="dismiss-callback" data-id="${c.id}" aria-label="Terugbelmelding sluiten">${icon('close')}</button></div>`)].join('');}
 
@@ -1720,10 +1732,18 @@ document.addEventListener('click',async e=>{
  if(target.dataset.route){e.preventDefault();if(!state)return;const fromMenu=!!target.closest('.nav-panel,.rail-trigger[data-route]');if(['leads','calls','kanban'].includes(target.dataset.route))resetFilters();navTo(target.dataset.route);if(fromMenu)$('#main')?.focus({preventScroll:true});return;}
  e.preventDefault();
  try{
+  if(a==='reset-logout'){await api('/api/auth/logout',{method:'POST',body:{}});session=null;state=null;authError='';renderAuth();return;}
   if(a==='show-login'){activationToken=null;activation=null;activationInvalid=false;authError='';await initialize();return;}
   if(a==='toggle-password'){const input=document.getElementById(target.getAttribute('aria-controls'));if(!input||!target.closest('.password-field')?.contains(input))return;const visible=input.type==='password';input.type=visible?'text':'password';target.textContent=visible?'Verbergen':'Tonen';target.setAttribute('aria-pressed',String(visible));target.setAttribute('aria-label',document.querySelector(`label[for="${input.id}"]`).textContent+(visible?' verbergen':' tonen'));return;}
   if(!state)return;
   switch(a){
+   case'temporary-password':{const u=state.users.find(u=>u.id===id);if(!u||!canResetPassword(u))throw Error('Je kunt voor deze gebruiker geen tijdelijk wachtwoord genereren.');openModal(a,id);break;}
+   case'generate-temporary-password':{
+    const m=ui.modal;if(m?.type!=='temporary-password'||m.busy||m.password)break;m.busy=true;target.disabled=true;
+    try{const result=await api('/api/users/temporary-password',{method:'POST',body:{userId:m.id}});if(ui.modal===m){Object.assign(m,{password:result.password,expiresAt:result.expiresAt});renderOverlay();}}
+    finally{m.busy=false;if(ui.modal===m)renderOverlay();}break;
+   }
+   case'copy-temporary-password':{const m=ui.modal;if(m?.type!=='temporary-password'||!m.password)break;try{await navigator.clipboard.writeText(m.password);toast('Tijdelijk wachtwoord gekopieerd.');}catch{const input=$('#temporary-password-value');input?.focus();input?.select();toast('Kopieer het geselecteerde wachtwoord handmatig.','amber');}break;}
    case'toggle-nav-group':toggleNavigationGroup(target);break;
    case'menu-group':{
     if(!isNavigationAdmin(currentUser())||menuAccessBusy)break;
@@ -1859,7 +1879,7 @@ document.addEventListener('click',async e=>{
  }catch(error){if(loggingOut)return;if(target.isConnected){target.disabled=false;target.removeAttribute('aria-busy');}if(state)toast(error.message||'De actie is niet gelukt.','amber');else{authError=error.message;renderAuth();}}
 });
 document.addEventListener('change',async e=>{
- if(loggingOut)return;const el=e.target;const activationForm=el.closest('#activation-form');if(activationForm){updateActivationPasswordFeedback(activationForm,{editedField:el.name});return;}if(!state)return;
+ if(loggingOut)return;const el=e.target;const activationForm=el.closest('#activation-form,#password-change-form');if(activationForm){updateActivationPasswordFeedback(activationForm,{editedField:el.name});return;}if(!state)return;
  if(el.hasAttribute('data-menu-user')){if(!isNavigationAdmin(currentUser()))return;captureMenuPermissions();if(menuAccessDraft?.dirty&&!confirm('Je hebt niet-opgeslagen toegangsinstellingen. Wil je deze verlaten?')){el.value=menuAccessDraft.userId;return;}ui.menuAccessUser=el.value;menuAccessDraft=null;renderNavigationSettings();return;}
  if(el.hasAttribute('data-menu-permission')){captureMenuPermissions();return;}
  if(el.hasAttribute('data-callback-company')){if(!isChief()||!isAllCallbacks())return;if(el.value==='all'||state.companies.some(c=>c.id===el.value)){ui.callbackCompany=el.value;render();$('[data-callback-company]')?.focus();}return;}
@@ -1897,7 +1917,7 @@ function updateLeadSearch(e){
  ui.query=input.value;clearTimeout(searchTimer);if(e.isComposing)return;
  searchTimer=setTimeout(()=>{if(input.isConnected&&input===$('#lead-search')&&!ui.modal&&!ui.drawer)renderLeadSearchResults();},180);
 }
-document.addEventListener('input',e=>{if(loggingOut)return;const activationForm=e.target.closest('#activation-form');if(activationForm)updateActivationPasswordFeedback(activationForm,{editedField:e.target.name});updateLeadSearch(e);updateDeletedLeadSearch(e);if(state&&ui.drawer&&e.target.isConnected&&leadContactFields.includes(e.target.dataset.work)&&e.target.closest('.workbook-drawer')?.dataset.drawerId===ui.drawer&&!leadDraft?.saving){const draft=getLeadDraft();draftLeadField(draft,e.target.dataset.work,e.target.value);draft.error='';updateLeadSaveUI();}if(e.target.hasAttribute('data-scraper-time'))editScraperScheduleTime(e.target);if(state&&ui.drawer&&e.target.isConnected&&e.target.matches('#note-form textarea[name="text"]')&&!leadDraft?.saving)draftLeadNote(getLeadDraft(),e.target.value);});
+document.addEventListener('input',e=>{if(loggingOut)return;const activationForm=e.target.closest('#activation-form,#password-change-form');if(activationForm)updateActivationPasswordFeedback(activationForm,{editedField:e.target.name});updateLeadSearch(e);updateDeletedLeadSearch(e);if(state&&ui.drawer&&e.target.isConnected&&leadContactFields.includes(e.target.dataset.work)&&e.target.closest('.workbook-drawer')?.dataset.drawerId===ui.drawer&&!leadDraft?.saving){const draft=getLeadDraft();draftLeadField(draft,e.target.dataset.work,e.target.value);draft.error='';updateLeadSaveUI();}if(e.target.hasAttribute('data-scraper-time'))editScraperScheduleTime(e.target);if(state&&ui.drawer&&e.target.isConnected&&e.target.matches('#note-form textarea[name="text"]')&&!leadDraft?.saving)draftLeadNote(getLeadDraft(),e.target.value);});
 document.addEventListener('compositionend',updateLeadSearch);
 document.addEventListener('compositionend',updateDeletedLeadSearch);
 document.addEventListener('toggle',event=>{
@@ -1914,17 +1934,25 @@ document.addEventListener('keydown',event=>{
  destination?.click();
 });
 document.addEventListener('paste',e=>{
- const input=e.target,form=input.closest('#activation-form');if(!form||!['password','passwordConfirm'].includes(input.name)||!e.clipboardData||authBusy)return;
+ const input=e.target,form=input.closest('#activation-form,#password-change-form');if(!form||!['password','passwordConfirm'].includes(input.name)||!e.clipboardData||authBusy)return;
  const text=e.clipboardData.getData('text'),start=input.selectionStart??input.value.length,end=input.selectionEnd??start,value=input.value.slice(0,start)+text+input.value.slice(end);
  // Keep an oversized paste visible for correction instead of silently changing the chosen password.
  if(value.length>256){e.preventDefault();input.value=value;input.setSelectionRange(start+text.length,start+text.length);updateActivationPasswordFeedback(form,{editedField:input.name});}
 });
-document.addEventListener('invalid',e=>{const form=e.target.closest('#activation-form');if(form)updateActivationPasswordFeedback(form,{submitted:true});},true);
+document.addEventListener('invalid',e=>{const form=e.target.closest('#activation-form,#password-change-form');if(form)updateActivationPasswordFeedback(form,{submitted:true});},true);
 document.addEventListener('submit',async e=>{
  e.preventDefault();if(loggingOut)return;const form=e.target;
  if(['navigation-order-form','navigation-access-form'].includes(form.id)){await saveNavigationSettings(form);return;}
  if(form.hasAttribute('data-calc-companies')||form.hasAttribute('data-visible-companies')){await saveCalcCompanies(form);return;}
  const data=Object.fromEntries(new FormData(form));
+ if(form.getAttribute('id')==='password-change-form'){
+  if(authBusy)return;
+  if(!updateActivationPasswordFeedback(form,{submitted:true}))return;
+  authBusy=true;const submit=form.querySelector('[type="submit"]');submit.disabled=true;
+  try{session=await api('/api/auth/change-password',{method:'POST',body:{password:data.password,passwordConfirm:data.passwordConfirm}});authError='';authBusy=false;ui.companyId=session.user.companyId;await refreshState(ui.companyId,{force:true});}
+  catch(error){authError=error.message;authBusy=false;renderAuth();}
+  finally{delete data.password;delete data.passwordConfirm;}return;
+ }
  if(form.getAttribute('id')==='login-form'||form.getAttribute('id')==='activation-form'){try{await authenticate(form,data);}catch(error){authError=error.message;renderAuth();}return;}
  if(!state)return;
  if(form.getAttribute('id')==='note-form'&&ui.drawer){await saveLeadDraft();return;}
