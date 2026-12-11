@@ -59,7 +59,7 @@ test('chief generates a temporary password and the user must choose a permanent 
  const completed=colleague.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/change-password');
  await change.locator('[type=submit]').click();assert.equal((await completed).status(),200);
  await change.waitFor({state:'detached'});
- await colleague.page.locator('.rail').waitFor();
+ await colleague.page.locator('#dashboard-sidebar').waitFor();
  const relogin=await dispatch('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:chosen})});
  assert.equal(relogin.status,200);assert.equal(JSON.parse(relogin.bytes).passwordChangeRequired,undefined);
  const reused=await dispatch('/api/auth/login',{method:'POST',body:JSON.stringify({email,password:temporary})});assert.equal(reused.status,401);
