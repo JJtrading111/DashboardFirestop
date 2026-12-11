@@ -58,8 +58,7 @@ async function fixture(t){
   }
   /** Offerte in een bedrijf, zodat zichtbaarheid aantoonbaar is. */
   async function job(cid,title){
-    const lead=ok(await owner.action('lead.create',{title,source:'bouw',organization:'Opdrachtgever',description:'Staalwerk.',city:'Dokkum',contact:'Contact',phone:'0612345678',email:'bouw@example.test'},cid)).result.lead;
-    return ok(await owner.act(cid,'request',{lead:lead.id})).id;
+    return ok(await owner.act(cid,'createOffer',{offerType:'ST',requestType:'aanbesteding',name:title,customer:'Opdrachtgever'})).id;
   }
   return {owner,member,job,noord,zuid};
 }

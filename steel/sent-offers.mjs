@@ -93,7 +93,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     if(!companies.has(cid))return;
     const meta=one('SELECT customer_ref,intake FROM steel_sent_customer WHERE calc=?',row.calc);
     const preparation=preparations?.forCalculator(cid,row.name,meta?.customer_ref,meta?.intake?JSON.parse(meta.intake):null);
-    const knownJob=row.case_id||preparation?.offerId;
+    const knownJob=row.case_id||preparation?.offerId||(preparation?.leadId&&one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,preparation.leadId)?.id);
     const existing=knownJob?one('SELECT * FROM steel_jobs WHERE id=? AND company=?',knownJob,cid):
       one('SELECT j.* FROM steel_jobs j JOIN steel_versions v ON v.job=j.id WHERE v.calc=? AND j.company=? ORDER BY v.created DESC LIMIT 1',row.calc,cid);
     if(row.case_id&&!existing)return;
@@ -101,6 +101,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     if(one('SELECT 1 FROM steel_sent_offers WHERE job=? AND calc<>?',job,row.calc))return;
     if(!existing)run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',job,cid,row.name,row.registered);
     if(preparation){
+      if(preparation.leadId)run('UPDATE steel_jobs SET lead=? WHERE id=? AND lead IS NULL',preparation.leadId,job);
       if(!existing)run('UPDATE steel_offer_details SET kind=?,customer_ref=?,customer=? WHERE job=?',preparation.kind,preparation.customerId,preparation.applicant,job);
       preparations.link(preparation.id,job);
     }

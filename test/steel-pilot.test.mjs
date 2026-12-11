@@ -284,8 +284,19 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   await foreign.request('/uren/api/session',undefined,403);
   await admin.cmd(B,'user.menu-access',{userId:foreign.id,permissions:{calculator:true}});
   const lead=(await seller.cmd(A,'lead.create',{title:'Proefhal',source:'bouw',organization:'Opdrachtgever',description:'Staalwerk voor de integratieproef.',city:'Dokkum',contact:'Contact',phone:'0612345678',email:'bouw@example.test'})).lead;
-  const {id:job}=await seller.act(A,'request',{lead:lead.id});
-  assert.equal((await seller.act(A,'request',{lead:lead.id})).id,job);
+  const {id:preparationId}=await seller.act(A,'request',{lead:lead.id});
+  assert.equal((await seller.act(A,'request',{lead:lead.id})).id,preparationId);
+  assert.equal((await admin.state()).jobs.length,0);
+  const preparation=(await foreign.act(A,'preparationList')).rows.find(row=>row.id===preparationId);
+  assert.equal(preparation.status,'wachten_op_stukken');
+  await foreign.act(A,'preparationOpen',{id:preparationId},409);
+  await admin.act(A,'createOffer',{preparationId,requestType:'aanbesteding'},409);
+  const {customer}=await admin.request('/api/customers',{values:{name:'Opdrachtgever',streetAndNumber:'Bouwstraat 10',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test',phone:'0301234567'}});
+  await foreign.act(A,'preparationDocuments',{id:preparationId,revision:0,serverUrl:'https://server.example.test/proefhal',customerId:customer.id,deadline:'2099-12-31',ready:true});
+  const prepared=await foreign.act(A,'preparationOpen',{id:preparationId});
+  assert.equal(prepared.customerId,customer.id);
+  const {id:job}=await admin.act(A,'createOffer',{preparationId,requestType:'aanbesteding'});
+  assert.equal((await admin.state()).jobs.find(row=>row.id===job).lead,lead.id);
   await foreign.act(A,'request',{lead:lead.id},403);
   const opened=await foreign.act(A,'createCalc',{job});
   const id=await admin.request('/api/steel/identity',{code:opened.code,purpose:'open'});
@@ -432,3 +443,4 @@ test('Automatische herinnering per bedrijf, offertesoort en aanvraagtype gebruik
   }
   assert.equal(messages.at(-1).subject,'Even over Hal <0>');
 });
+

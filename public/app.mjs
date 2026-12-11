@@ -30,7 +30,7 @@ async function mountPreparation(root,viewer,start,notice=''){
   root.innerHTML=`<header class="offers-header"><h1>Nieuw</h1><button type="button" class="offers-primary" data-new disabled><span aria-hidden="true">+</span> Nieuw traject</button></header>
     <div class="offers-toolbar"><strong data-count></strong><button type="button" class="button secondary" data-refresh>Vernieuwen</button></div>
     <p role="status"></p><div class="offers-table-frame"><div class="offers-scroll" tabindex="0" aria-label="Nieuwe trajecten"><table><thead><tr>
-    ${['ST/DV','Bedrijf','Offertenummer','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
+    ${['ST/DV','Bedrijf','Offertenummer','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Stukken','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
     </tr></thead><tbody></tbody></table></div></div>`;
   const create=root.querySelector('[data-new]'),refresh=root.querySelector('[data-refresh]'),status=root.querySelector('[role=status]');
   const back=(message='')=>mountPreparation(root,viewer,start,typeof message==='string'?message:'');
@@ -40,19 +40,28 @@ async function mountPreparation(root,viewer,start,notice=''){
     const {companies,rows,today,previews={},offerCompanies=[]}=await preparationAction('preparationList');
     if(!create.isConnected)return;
     const names=new Map(companies.map(c=>[c.id,c.name]));
-    const date=value=>value.split('-').reverse().join('-');
+    const date=value=>value?value.split('-').reverse().join('-'):'–';
     root.querySelector('[data-count]').textContent=rows.length+' '+(rows.length===1?'traject':'trajecten');
     root.querySelector('tbody').innerHTML=rows.map(row=>`<tr>
       <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span>${row.projectType?'<span class="offer-request">'+(row.projectType==='opdracht'?'Opdracht':'Aanbesteding')+'</span>':''}</td>
       <td>${esc(names.get(row.company))}</td><td>${esc(row.offerNumber||'–')}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
-      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.openedAt?'Calculator geopend':'Te calculeren'}${row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
-      <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}">Calculatie starten</button>
-      ${offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}</div></td></tr>`).join('')||
-      '<tr><td colspan="9" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
+      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.status==='wachten_op_stukken'?'Wachten op stukken':row.openedAt?'Calculator geopend':row.status==='klaar_voor_calculatie'?'Klaar voor calculatie':'Te calculeren'}${row.deadline&&row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
+      <td><div class="preparation-actions">${row.serverUrl?'<a class="button secondary small" href="'+esc(row.serverUrl)+'" target="_blank" rel="noopener noreferrer">Stukken op server</a>':''}
+        <button type="button" class="button secondary small" data-documents="${esc(row.id)}">${row.serverUrl?'Link wijzigen':'Stukken op server'}</button>
+        ${row.status==='wachten_op_stukken'?'<button type="button" class="button secondary small" data-documents="'+esc(row.id)+'">Klaar voor calculatie</button>':''}</div></td>
+      <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}" ${row.status==='wachten_op_stukken'?'disabled title="Zet het traject eerst klaar voor calculatie"':''}>Calculatie openen</button>
+      ${row.status!=='wachten_op_stukken'&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}</div></td></tr>`).join('')||
+      '<tr><td colspan="10" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
     status.textContent=notice;
     create.disabled=false;
     create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews);
     root.querySelector('tbody').onclick=async event=>{
+      const documents=event.target.closest('[data-documents]');
+      if(documents){
+        const row=rows.find(item=>item.id===documents.dataset.documents);
+        if(row)void preparationDocuments(root,row,back);
+        return;
+      }
       const offer=event.target.closest('[data-prepare-offer]');
       if(offer){
         const row=rows.find(item=>item.id===offer.dataset.prepareOffer);
@@ -70,6 +79,49 @@ async function mountPreparation(root,viewer,start,notice=''){
       }catch(error){status.textContent=error.message;button.disabled=false;}
     };
   }catch(error){status.textContent=error.message;}
+}
+async function preparationDocuments(root,row,back){
+  if(root.querySelector('[data-documents-dialog]'))return;
+  const dialog=document.createElement('dialog');
+  dialog.className='offers-dialog';dialog.dataset.documentsDialog='';
+  dialog.setAttribute('aria-labelledby','documents-title');
+  dialog.innerHTML=`<header><h2 id="documents-title">Stukken op server</h2><button type="button" class="offers-dismiss" data-close aria-label="Sluiten">×</button></header>
+    <p>${esc(row.name)}</p><form>
+    <label>Link naar de stukken<input type="url" name="serverUrl" maxlength="2048" placeholder="https://" value="${esc(row.serverUrl||'')}"></label>
+    ${!row.customerId?'<label>Aanvrager<select name="customerId"><option value="">Kies een bedrijf</option></select></label>':''}
+    ${!row.deadline?'<label>Indieningsdatum<input type="date" name="deadline" min="'+esc(row.received)+'"></label>':''}
+    <p data-message role="alert"></p><div class="preparation-actions"><button type="button" class="button secondary" data-close>Annuleren</button>
+    <button type="submit" class="button secondary" value="save">Link opslaan</button>
+    <button type="submit" class="offers-primary" value="ready">Klaar voor calculatie</button></div></form>`;
+  root.append(dialog);
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.querySelectorAll('[data-close]').forEach(button=>button.onclick=()=>dialog.close());
+  dialog.showModal();
+  const customer=dialog.querySelector('[name=customerId]'),message=dialog.querySelector('[data-message]');
+  let loading=!!customer,busy=false;
+  if(customer){
+    customer.disabled=true;
+    try{
+      const applicants=await preparationAction('calculationApplicants');
+      if(!dialog.isConnected)return;
+      customer.innerHTML='<option value="">Kies een bedrijf</option>'+applicants.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('');
+      customer.disabled=false;loading=false;
+    }catch(error){message.textContent=error.message;}
+  }
+  dialog.querySelector('form').onsubmit=async event=>{
+    event.preventDefault();
+    if(busy||loading)return;
+    const values=Object.fromEntries(new FormData(event.currentTarget)),ready=event.submitter?.value==='ready';
+    if(ready&&(!values.serverUrl||(!row.customerId&&!values.customerId)||(!row.deadline&&!values.deadline))){
+      message.textContent='Vul de serverlink, aanvrager en indieningsdatum in voordat je het traject klaarzet.';return;
+    }
+    busy=true;dialog.querySelectorAll('[type=submit]').forEach(b=>b.disabled=true);
+    try{
+      await preparationAction('preparationDocuments',{id:row.id,revision:row.revision,...values,ready});
+      dialog.close();await back(ready?'Klaar voor calculatie. De stukken zijn binnen.':'Serverlink opgeslagen.');
+    }catch(error){message.textContent=error.message;}
+    finally{busy=false;dialog.querySelectorAll('[type=submit]').forEach(b=>b.disabled=false);}
+  };
 }
 async function preparationForm(root, viewer, companies, start, back, previews={}) {
   const requestId=crypto.randomUUID();
@@ -1442,7 +1494,7 @@ function workbookProjectHTML(l){
   ${l.description?`<p class="workbook-description">${esc(l.description)}</p>`:''}
   ${facts.length||website?`<details class="workbook-details" open><summary>Projectdetails</summary><dl class="project-facts">${facts.map(([key,value])=>`<dt>${key}</dt><dd>${esc(value)}</dd>`).join('')}${website?`<dt>Projectwebsite</dt><dd><a href="${esc(website)}" target="_blank" rel="noopener noreferrer">Open projectwebsite</a></dd>`:''}</dl></details>`:''}
   ${leadSourceLink(l)}
-  ${state.canSteelRequest?'<button type="button" class="button secondary small" data-action="steel-request" data-id="'+esc(l.id)+'">Staalcalculatie aanvragen</button>':''}
+  ${state.canSteelRequest?'<button type="button" class="button secondary small" data-action="steel-request" data-id="'+esc(l.id)+'">Naar Nieuw · wachten op stukken</button>':''}
  </section>`;
 }
 
@@ -1714,7 +1766,7 @@ document.addEventListener('click',async e=>{
    case'confirm-delete-lead':if(ui.modal?.type==='delete-lead'&&ui.modal.id===id)await deleteLeadCompletely(ui.modal);break;
    case'select-party-contact':await selectPartyContact(id,Number(target.dataset.partyIndex),target.dataset.partyFingerprint,target.dataset.expectedContact);break;
    case'confirm-select-party-contact':if(ui.modal?.type==='select-party-contact'&&ui.modal.id===id)await saveSelectedPartyContact(ui.modal,true);break;
-   case'steel-request':await api('/api/steel/action',{method:'POST',body:{company:ui.companyId,action:'request',lead:id}});toast('Staalcalculatie aangevraagd. Het dossier staat onder Offertes.');break;
+   case'steel-request':{if(target.disabled)break;target.disabled=true;try{const result=await api('/api/steel/action',{method:'POST',body:{company:ui.companyId,action:'request',lead:id}});toast(result.existingOffer?'Voor deze lead bestaat al een offertedossier.':'Toegevoegd aan Nieuw met de status Wachten op stukken.');}finally{target.disabled=false;}break;}
    case'save-close-lead':await saveLeadDraft({close:true});break;
    case'close-modal':closeModal();break;
    case'edit-access':if(isNavigationAdmin(currentUser())){menuAccessDraft=null;ui.menuAccessUser=id;navTo('settings');requestAnimationFrame(()=>$('#navigation-access-form')?.scrollIntoView({block:'start'}));}break;
@@ -1941,4 +1993,3 @@ function exportLeads(){csv(`bouwberichten-${ui.route==='calls'?'bellijst':'leads
 function exportReport(){const cid=isChief()?(ui.reportCompany==='current'?company().id:ui.reportCompany):company().id;const rows=reportRows(state,{companyId:cid,sellerId:ui.reportSeller,source:ui.reportSource,from:ui.reportFrom,to:ui.reportTo});csv('bouwberichten-conversierapport.csv',[['Bedrijf','Verkoper','Bron','Toegewezen leads','Gebeld','Toezeggingen','Calculaties','Conversie (%)'],...rows.map(r=>[r.companyName,r.sellerName,reportSourceLabel(r),r.total,r.contacted,r.commitments,r.calculations,Math.round(r.conversion)])]);}
 initialize();
 setInterval(tickControlekamer,1000);
-
