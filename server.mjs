@@ -185,6 +185,7 @@ export function createApp(options={}){
  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS app_state(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS credentials(user_id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS temporary_passwords(user_id TEXT PRIMARY KEY,password_hash TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,creator_id TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS invitations(id TEXT PRIMARY KEY,token_hash TEXT UNIQUE NOT NULL,email TEXT NOT NULL,name TEXT NOT NULL,company_id TEXT NOT NULL,role TEXT NOT NULL,user_id TEXT,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,status TEXT NOT NULL,creator_id TEXT);
  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,csrf TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS demo_lead_archives(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,actor_id TEXT NOT NULL,json TEXT NOT NULL);
@@ -315,7 +316,8 @@ export function createApp(options={}){
  function invitationPublic(row,s){return{id:row.id,name:row.name,email:row.email,companyId:row.company_id||null,companyName:row.company_id?[...s.companies,...(s.archivedCompanies||[])].find(c=>c.id===row.company_id)?.name||'Bedrijf':'Alle bedrijven',role:row.role,createdAt:iso(row.created_at),expiresAt:iso(row.expires_at),status:row.status==='pending'&&row.expires_at<=Date.now()?'expired':row.status,creatorId:row.creator_id};}
  function invitationByToken(raw){const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');const creator=readState().users.find(user=>user.id===row.creator_id);if(creator&&hasAccessRestrictions(creator))fail(410,'Vraag het beheeraccount om een nieuwe uitnodigingslink.');return row;}
  function cookieSession(req){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=readState().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
- function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf};}
+ function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf,...(temporaryPassword(session.user.id)?{passwordChangeRequired:true}:{})};}
+ function temporaryPassword(userId){return db.prepare('SELECT * FROM temporary_passwords WHERE user_id=?').get(userId);}
  function newSession(user,{rememberMe=false}={}){const raw=token(),csrf=token(),now=Date.now(),duration=rememberMe?REMEMBERED_SESSION_AGE:SESSION_AGE;db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);db.prepare('INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at) VALUES(?,?,?,?,?)').run(digest(raw),user.id,csrf,now,now+duration);return{raw,csrf,user,cookieMaxAge:rememberMe?duration/1000:null};}
  function setCookie(res,raw,{maxAge=null,remove=false}={}){const persistence=remove?'; Max-Age=0':maxAge===null?'':`; Max-Age=${maxAge}`;res.setHeader('Set-Cookie',`bouw_session=${raw}; Path=/; HttpOnly; SameSite=Lax${persistence}${secureCookies?'; Secure':''}`);}
  function authorized(req){const session=cookieSession(req);if(!session)fail(401,'Meld je aan om verder te gaan.');return session;}
@@ -395,6 +397,8 @@ export function createApp(options={}){
  function requireLead(s,lid){const l=s.leads.find(l=>l.id===lid);if(!l)fail(404,'Deze lead bestaat niet.');return l;}
  function requireVisibleLead(s,lid,actor,cid=actor.companyId){const lead=requireLead(s,lid);if(actor.role!=='hoofdbeheerder'&&!isLeadVisibleToCompany(s,lid,cid,actor.id))fail(404,'Deze lead is momenteel niet beschikbaar.');return lead;}
  function requireMember(s,uid,cid){const u=s.users.find(u=>u.id===uid&&u.companyId===cid&&u.status==='actief');if(!u)fail(400,'Kies een actieve gebruiker van dit bedrijf.');return u;}
+ function requirePasswordAdmin(actor){if(!isNavigationAdmin(actor)||!hasRouteAccess(actor,'users'))fail(403,'Alleen een hoofdbeheerder met volledige toegang tot Gebruikers kan een tijdelijk wachtwoord genereren.');}
+ function passwordResetTarget(actor,userId){const target=readState().users.find(u=>u.id===userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id===actor.id)fail(400,'Je kunt geen tijdelijk wachtwoord voor jezelf genereren.');if(isAccessOwner(target)&&!isAccessOwner(actor))fail(403,'Dit beheeraccount kan alleen door de eigenaar worden beheerd.');if(target.status!=='actief'||!db.prepare('SELECT user_id FROM credentials WHERE user_id=?').get(target.id))fail(409,'Dit account is nog niet actief. Gebruik een uitnodigingslink.');return target;}
  function requireChief(actor){if(actor.role!=='hoofdbeheerder')fail(403,'Alleen de hoofdbeheerder kan dit wijzigen.');}
  function requireSection(actor,section){if(!hasSectionAccess(actor,section))fail(403,'Je hebt geen toegang tot dit onderdeel.');}
  function requireNavigationAdmin(actor){if(!isNavigationAdmin(actor))fail(403,'Alleen een hoofdbeheerder met volledige toegang kan het menu instellen.');}
@@ -705,6 +709,7 @@ export function createApp(options={}){
     db.prepare('DELETE FROM steel_identity WHERE session_hash IN (SELECT token_hash FROM sessions WHERE user_id=?)').run(target.id);
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
     db.prepare('DELETE FROM credentials WHERE user_id=?').run(target.id);
+    db.prepare('DELETE FROM temporary_passwords WHERE user_id=?').run(target.id);
     db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);
     senderStore.forget('user',target.id);
     db.prepare("UPDATE invitations SET status='revoked' WHERE status='pending' AND (user_id=? OR email=? COLLATE NOCASE)").run(target.id,target.email);
@@ -780,6 +785,11 @@ export function createApp(options={}){
  async function body(req,maxBytes=65536){if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'Gebruik een JSON-verzoek.');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>maxBytes)fail(413,'Dit verzoek is te groot.');chunks.push(chunk);}let parsed;try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))||'{}');}catch{fail(400,'Het verzoek bevat ongeldige gegevens.');}if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')fail(400,'Het verzoek bevat ongeldige gegevens.');return parsed;}
  const handler=async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
+  // Temporary credentials authorize only choosing a permanent password, never app data or integrations.
+  if(url.pathname.startsWith('/api/')||url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
+   const pendingSession=cookieSession(req),pending=pendingSession&&temporaryPassword(pendingSession.user.id);
+   if(pending&&!['/api/session','/api/auth/logout','/api/auth/change-password','/api/auth/login'].includes(url.pathname))fail(403,'Kies eerst een eigen wachtwoord.');
+  }
   const steelHoursMatch=/^\/uren\/bedrijf\/([a-zA-Z0-9_-]+)\/(.*)$/.exec(url.pathname);
   if(steelHoursMatch){
     headers(res,true);const session=authorized(req),cid=steelHoursMatch[1],s=readState();
@@ -1009,12 +1019,39 @@ export function createApp(options={}){
    }
    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');checkOrigin(req);
    if(url.pathname==='/api/auth/login'){
-    rate(`login-ip:${ip}`,60);const p=await body(req);if(p.rememberMe!==undefined&&typeof p.rememberMe!=='boolean')fail(400,'Aangemeld blijven moet aan of uit staan.');const email=emailValue(p.email);rate(`login-email:${email}`,10);const credential=db.prepare('SELECT * FROM credentials WHERE email=?').get(email);const matches=await hashWork(()=>passwordMatches(p.password,credential?.password_hash));const user=credential&&readState().users.find(u=>u.id===credential.user_id&&u.status==='actief');if(!matches||!user)fail(401,'E-mailadres of wachtwoord klopt niet.');const session=newSession(user,{rememberMe:p.rememberMe===true});setCookie(res,session.raw,{maxAge:session.cookieMaxAge});return json(res,200,sessionBody(session));
+    rate(`login-ip:${ip}`,60);const p=await body(req);if(p.rememberMe!==undefined&&typeof p.rememberMe!=='boolean')fail(400,'Aangemeld blijven moet aan of uit staan.');const email=emailValue(p.email);rate(`login-email:${email}`,10);const credential=db.prepare('SELECT * FROM credentials WHERE email=?').get(email);const pending=credential&&temporaryPassword(credential.user_id),checkedHash=pending?.password_hash??credential?.password_hash;const matches=await hashWork(()=>passwordMatches(p.password,checkedHash));const user=credential&&readState().users.find(u=>u.id===credential.user_id&&u.status==='actief');if(!matches||!user||pending&&pending.expires_at<=Date.now())fail(401,'E-mailadres of wachtwoord klopt niet of het tijdelijke wachtwoord is verlopen.');if((temporaryPassword(user.id)?.password_hash??db.prepare('SELECT password_hash FROM credentials WHERE user_id=?').get(user.id)?.password_hash)!==checkedHash)fail(401,'Je wachtwoord is gewijzigd. Log opnieuw in.');const session=newSession(user,{rememberMe:!pending&&p.rememberMe===true});setCookie(res,session.raw,{maxAge:session.cookieMaxAge});return json(res,200,sessionBody(session));
    }
    if(url.pathname==='/api/invitations/preview'){rate(`preview:${ip}`,120);const p=await body(req),row=invitationByToken(p.token);return json(res,200,{invitation:invitationPublic(row,readState())});}
    if(url.pathname==='/api/auth/activate'){
     rate(`activate:${ip}`,20);const p=await body(req),initial=invitationByToken(p.token);const name=text(p.name??initial.name,'Naam',100);const hashed=await hashWork(()=>passwordHash(p.password));
     const session=transaction(()=>{const row=invitationByToken(p.token),s=readState();if(db.prepare('SELECT user_id FROM credentials WHERE email=?').get(row.email))fail(409,'Dit account is al actief. Meld je aan.');const accountCompanyId=accountCompany(s,row.role,row.company_id);let user=row.user_id?s.users.find(u=>u.id===row.user_id):null;if(!user){if(s.users.some(u=>u.email.toLowerCase()===row.email))fail(409,'Dit e-mailadres heeft al een account.');user={id:id('user'),email:row.email,companyId:accountCompanyId,role:row.role,status:'actief',name};s.users.push(user);}else{if(user.status==='actief')fail(409,'Dit account is al actief.');Object.assign(user,{name,email:row.email,companyId:accountCompanyId,role:row.role,status:'actief'});}db.prepare('INSERT INTO credentials(user_id,email,password_hash) VALUES(?,?,?)').run(user.id,user.email,hashed);db.prepare("UPDATE invitations SET status='accepted' WHERE id=?").run(row.id);writeState(s);return newSession(user);});setCookie(res,session.raw,{maxAge:session.cookieMaxAge});return json(res,200,sessionBody(session));
+   }
+   if(url.pathname==='/api/users/temporary-password'){
+    const session=authorized(req);csrf(req,session);requirePasswordAdmin(session.user);rate('password-reset:'+session.user.id,20);
+    const p=await body(req),targetId=text(p.userId,'Gebruiker',100);passwordResetTarget(session.user,targetId);
+    const raw=randomBytes(18).toString('base64url'),hashed=await hashWork(()=>passwordHash(raw));
+    const result=transaction(()=>{
+     const actor=authorized(req).user;requirePasswordAdmin(actor);const target=passwordResetTarget(actor,targetId),now=Date.now();
+     db.prepare('INSERT INTO temporary_passwords(user_id,password_hash,created_at,expires_at,creator_id) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET password_hash=excluded.password_hash,created_at=excluded.created_at,expires_at=excluded.expires_at,creator_id=excluded.creator_id').run(target.id,hashed,now,now+DAY,actor.id);
+     db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+     const s=readState();addFeed(s,actor,target.companyId,`Tijdelijk wachtwoord gegenereerd voor ${target.name}`);writeState(s);
+     return{password:raw,expiresAt:iso(now+DAY)};
+    });
+    return json(res,200,result);
+   }
+   if(url.pathname==='/api/auth/change-password'){
+    const session=authorized(req);csrf(req,session);rate('password-change:'+session.user.id,20);
+    const pending=temporaryPassword(session.user.id);if(!pending||pending.expires_at<=Date.now())fail(409,'Dit tijdelijke wachtwoord is verlopen of al gebruikt. Vraag de hoofdbeheerder om een nieuw wachtwoord.');
+    const p=await body(req);if(p.password!==p.passwordConfirm)fail(400,'De wachtwoorden komen niet overeen.');
+    const hashed=await hashWork(()=>passwordHash(p.password));
+    if(await hashWork(()=>passwordMatches(p.password,pending.password_hash)))fail(400,'Kies een eigen wachtwoord dat verschilt van het tijdelijke wachtwoord.');
+    const next=transaction(()=>{
+     const current=authorized(req),reset=temporaryPassword(current.user.id);
+     if(!reset||reset.password_hash!==pending.password_hash||reset.expires_at<=Date.now())fail(409,'Het tijdelijke wachtwoord is gewijzigd of verlopen. Log opnieuw in.');
+     db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(hashed,current.user.id);
+     db.prepare('DELETE FROM temporary_passwords WHERE user_id=?').run(current.user.id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(current.user.id);
+     return newSession(current.user);
+    });setCookie(res,next.raw,{maxAge:next.cookieMaxAge});return json(res,200,sessionBody(next));
    }
    if(url.pathname==='/api/auth/logout'){const session=cookieSession(req);if(session){csrf(req,session);db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session.token_hash);}setCookie(res,'',{remove:true});return json(res,200,{authenticated:false});}
    if(url.pathname==='/api/action'){const session=authorized(req);csrf(req,session);rate(`action:${session.user.id}`,300,60000);const p=await body(req,384*1024);if(typeof p.type!=='string'||typeof p.companyId!=='string'||!p.payload||typeof p.payload!=='object'||Array.isArray(p.payload))fail(400,'Dit verzoek bevat ongeldige gegevens.');if(p.type.startsWith('invitation.'))rate(`invite:${session.user.id}`,40);return json(res,200,action(session.user,p.type,p.companyId,p.payload,publicOrigin||`${secureCookies?'https':'http'}://${req.headers.host}`));}
