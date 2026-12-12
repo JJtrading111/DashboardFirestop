@@ -712,6 +712,16 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(!co)fail(404,'Bedrijf niet gevonden.');
     const admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
+    if(p.action==='companyTerms'){
+      if(!admin || hasCompanyScope(u) || !chief(u))fail(403,'Alleen beschikbaar voor hoofdbeheer.');
+      if(!Number.isSafeInteger(p.profileId)||p.profileId<1)fail(400,'Kies een calculatorbedrijf.');
+      const job={profileId:p.profileId};
+      if(p.save===true){
+        if(typeof p.standard!=='string'||typeof p.dv!=='string'||p.standard.length>1000000||p.dv.length>1000000||!(/^[a-f0-9]{64}$/).test(p.version||''))fail(400,'Controleer de voorwaarden.');
+        Object.assign(job,{save:true,standard:p.standard,dv:p.dv,version:p.version});
+      }
+      return remote(session,cid,'company-terms',0,job);
+    }
     if(p.action==='catalog'){if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');return remote(session,cid,'catalog');}
     if(p.action==='settings'){
       if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');
