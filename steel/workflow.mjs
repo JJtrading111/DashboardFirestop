@@ -668,8 +668,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         return settings(companyId).nativeId;
       },u,transaction);
     }
-    if(p.action==='calculationApplicants'){
+    if(p.action==='calculationApplicants'||p.action==='preparationContacts'){
       if(!hasRouteAccess(u,'nieuw')||!s.companies.some(c=>canCalculate(u,c.id)))fail(403,'Je hebt geen calculatierechten.');
+      if(p.action==='preparationContacts')return preparations.contacts(p.customerId);
       return customerStore.list().customers.map(({id,values})=>({id,name:values.name,city:values.city}));
     }
     if(p.action==='openWorkspace'){
