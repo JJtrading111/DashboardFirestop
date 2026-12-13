@@ -127,7 +127,7 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
   const key='calculation-preparation:'+viewer, requestId=crypto.randomUUID();
   let draft={};
   try { draft=JSON.parse(sessionStorage.getItem(key))||{}; } catch {}
-  const choice=(name,title,items)=>`<fieldset class="nt-group"><legend>${title}</legend><input type="hidden" name="${name}"><div class="nt-options">${items.map(([value,label,badge,description])=>`<button type="button" class="nt-choice" data-group="${name}" data-value="${esc(value)}" aria-pressed="false"><span class="nt-badge" data-badge="${esc(value)}">${badge}</span><span><strong>${esc(label)}</strong>${description?`<small>${description}</small>`:''}</span><span class="nt-radio" aria-hidden="true"></span></button>`).join('')}</div></fieldset>`;
+  const choice=(name,title,items)=>`<div class="nt-panel"><fieldset class="nt-group"><legend>${title}<small aria-hidden="true" data-choice-status="${name}"></small></legend><input type="hidden" name="${name}"><div class="nt-options">${items.map(([value,label,badge,description])=>`<button type="button" class="nt-choice" data-group="${name}" data-value="${esc(value)}" aria-pressed="false"><span class="nt-badge" data-badge="${esc(value)}">${badge}</span><span><strong>${esc(label)}</strong>${description?`<small>${description}</small>`:''}</span><span class="nt-radio" aria-hidden="true"></span></button>`).join('')}</div></fieldset></div>`;
   const logo=id=>{
     const src=companyLogoSource(state.companies.find(c=>c.id===id));
     return src?`<img src="${esc(src)}" alt="">`:'';
@@ -138,12 +138,12 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
     <form class="nt-layout">
       <div class="nt-card nt-fields">
         <section>${choice('company','Bedrijf',companies.map(c=>[c.id,c.name,logo(c.id)]))}</section>
-        <section class="nt-pair">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
-        <section><h2>Project</h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
+        <section class="nt-pair nt-choices">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
+        <section class="nt-panel"><h2>Project<small data-project-status></small></h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
           <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div></section>
-        <section><h2>Datums</h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
+        <section class="nt-panel"><h2>Datums<small>Indieningsdatum verplicht</small></h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
       </div>
-      <aside class="nt-card nt-summary" aria-label="Samenvatting"><h2>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small><dl></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
+      <aside class="nt-card nt-summary" aria-label="Samenvatting"><div class="nt-panel"><h2>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small></div><dl class="nt-panel"></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
     </form></div>`;
   const form=root.querySelector('form'), fields=form.elements;
   const find=s=>form.querySelector(s);
@@ -165,6 +165,16 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
     const v=values(), customer=applicants.find(c=>c.id===v.customerId), company=companies.find(c=>c.id===v.company);
     for(const b of form.querySelectorAll('[data-group]'))b.setAttribute('aria-pressed',String(v[b.dataset.group]===b.dataset.value));
     project.setCustomValidity(v.name.trim().length<2?'Vul minstens twee tekens in.':'');
+    const choices={company:company?.name,kind:v.kind,projectType:types[v.projectType]};
+    for(const label of form.querySelectorAll('[data-choice-status]')){
+      const value=choices[label.dataset.choiceStatus];
+      label.textContent=value?'Gekozen: '+value:'Nog kiezen';
+      label.classList.toggle('nt-pending',!value);
+    }
+    const projectStatus=find('[data-project-status]');
+    const complete=v.name.trim().length>=2&&!!customer;
+    projectStatus.textContent=complete?'Ingevuld':'Nog invullen';
+    projectStatus.classList.toggle('nt-pending',!complete);
     const number=previews[v.company]?.[v.kind];
     find('[data-number]').textContent=number||'—';
     find('[data-number]').classList.toggle('nt-empty',!number);
