@@ -19,7 +19,10 @@ function status(job){
 export function showOfferDetail(host,dialog,job,canEdit){
   const row=offerRow(job), company=host.data.companies.find(c=>c.id===job.company);
   const pdf=job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
-  const drawing=job.calc?'https://firestop-calculatie-production.up.railway.app/projects/'+encodeURIComponent(job.calc)+'/draw':null;
+  const sentVersion=Math.max(job.sentVersion??0,...(job.deliveries||[])
+    .filter(delivery=>delivery.kind==='offerte'&&delivery.status==='aangeboden')
+    .map(delivery=>delivery.v));
+  const sentPdf=sentVersion?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+sentVersion:null;
   dialog.innerHTML=`<header><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div><button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></header>
     <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><span>excl. btw</span></div></div></div>
     <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen','PDF · versie '+job.version,pdf)}<span data-drawing-slot hidden></span></nav>
@@ -44,10 +47,10 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
     <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
-  if(drawing){
+  if(job.calc&&sentPdf){
     const slot=q('[data-drawing-slot]');
     host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
-      if(slot.isConnected&&result.available&&result.calc===job.calc)slot.outerHTML=documentLink('Tekening openen','Nieuw tabblad',drawing);
+      if(slot.isConnected&&result.available&&result.calc===job.calc)slot.outerHTML=documentLink('Tekening openen','PDF · versie '+sentVersion,sentPdf);
     }).catch(()=>{ /* Toon de knop alleen bij een bevestigde tekening. */ });
   }
   const paintStatus=()=>{q('[data-status]').textContent=status(job);q('[data-status]').classList.toggle('is-lost',!!job.lossReason||!!job.closed);};
