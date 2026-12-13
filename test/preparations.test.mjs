@@ -36,7 +36,7 @@ test('Leadaanvraag wacht op stukken, bewaart de serverlink en opent pas na geree
     assert.equal(row.status,'klaar_voor_calculatie');
     assert.equal(row.serverUrl,input.serverUrl);
     assert.equal((await queue.open(id,companies,()=>17)).preparationId,id);
-    queue.documents({...input,revision:2,serverUrl:''},companies);
+    queue.documents({...input,revision:3,serverUrl:''},companies);
     await assert.rejects(queue.open(id,companies,()=>17),{status:409});
     const missing=queue.requestLead({...lead,id:'onbekend',organization:'Onbekende klant'},'a','2026-12-11');
     assert.equal(queue.get(missing.id).customerId,'');
@@ -125,5 +125,35 @@ test('Verwijderen uit Nieuw beschermt gewijzigde trajecten, offertes en bestaand
     assert.notEqual(second.id,first.id);
     queue.link(second.id,'offerte');
     assert.throws(()=>queue.remove(queue.get(second.id),companies),{status:409});
+  } finally {db.close();}
+});
+
+test('Opvolging registreert notities, toewijzing en status per traject met versiecontrole',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
+    const queue=preparationQueue(db,{linkedName:()=> 'Bouw BV'},fail,numbers);
+    const companies=[{id:'a'}],user={id:'u',name:'Eva'};
+    const {id}=queue.save({id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Noord',kind:'ST',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'},companies,user);
+    const change={id,revision:0,calculatorId:'u',status:'wachten_klant',followUp:'2026-12-16',note:'Vraag over de tekening'};
+    assert.throws(()=>queue.update(change,companies,user,[]),{status:400});
+    assert.throws(()=>queue.detail(id,[{id:'b'}]),{status:404});
+    assert.throws(()=>queue.update({...change,followUp:''},companies,user,[user]),{status:400});
+    queue.update(change,companies,user,[user]);
+    assert.throws(()=>queue.update(change,companies,user,[user]),{status:409});
+    await queue.open(id,companies,()=>17,user);
+    const {events,row}=queue.detail(id,companies);
+    assert.equal(row.status,'wachten_klant');
+    assert.equal(row.followUp,change.followUp);
+    assert.equal(events[0].author,'Eva');
+    assert.equal(events[0].note,change.note);
+    assert.deepEqual(events[0].changes.calculator,['','Eva']);
+    queue.update({...change,revision:1,followUp:'',status:'klaar_voor_calculatie',note:'Antwoord binnen'},companies,user,[user]);
+    await queue.open(id,companies,()=>17,user);
+    assert.equal(queue.get(id).status,'in_behandeling');
+    assert.equal(queue.get(id).followUp,'');
+    assert.equal(queue.detail(id,companies).events.length,4);
   } finally {db.close();}
 });
