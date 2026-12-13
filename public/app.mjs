@@ -597,7 +597,7 @@ function filteredLeads(c=company(),candidates=workspaceLeads()){
  });
  return sortLeadRows(leads,sort,workspace);
 }
-function navTo(route,{scopedKanban=false}={}){adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
+function navTo(route,{scopedKanban=false}={}){closeRailPanel();adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
 function btn(text,action,style='secondary',extra=''){return `<button type="button" class="button ${style}" data-action="${action}" ${extra}>${text}</button>`;}
 const activeSources=()=>state.sources.filter(s=>!s.deleted);
 const leadSources=()=>activeSources().filter(s=>s.id!=='outlook'&&s.kind!=='mail');
@@ -846,14 +846,46 @@ function sidebarSection(key,title,shape,items,due=0,directRoute){
  }
  const panelId='nav-panel-'+key;
  const links=items.map(([id,label,linkIcon])=>`<button type="button" class="nav-item ${ui.route===id?'active':''}" data-route="${id}" ${ui.route===id?'aria-current="page"':''}>${icon(linkIcon)}<span>${label}</span>${id==='callbacks'&&due?`<span class="nav-count">${due}</span>`:''}</button>`).join('');
- return `<div class="rail-section"><button type="button" class="rail-trigger${active?' is-current':''}" data-nav-section="${key}" popovertarget="${panelId}">${icon(shape)}<span>${title}</span></button><nav class="nav-group nav-panel" id="${panelId}" popover="auto" aria-label="${title}"><h2>${title}</h2>${links||'<p class="muted">Nog geen onderdelen.</p>'}</nav></div>`;
+ return `<div class="rail-section"><button type="button" class="rail-trigger${active?' is-current':''}" data-action="rail-panel" data-nav-section="${key}" aria-controls="${panelId}" aria-expanded="false" ${active?'aria-current="page"':''}>${icon(shape)}<span>${title}</span><span class="rail-chevron" aria-hidden="true">${icon('chevron')}</span></button><nav class="nav-panel" id="${panelId}" popover="manual" aria-label="${title}"><h2>${title}</h2><div class="nav-panel-links">${links}</div></nav></div>`;
 }
+function positionRailPanel(panel=$('.nav-panel:popover-open')){
+ if(!panel)return;
+ const triggerTop=panel.previousElementSibling.getBoundingClientRect().top;
+ const top=Number.parseInt(getComputedStyle(panel).getPropertyValue('--rail-panel-top'),10)||12;
+ const bottom=document.documentElement.clientHeight-panel.offsetHeight-12;
+ panel.style.top=Math.max(top,Math.min(triggerTop,bottom))+'px';
+}
+function closeRailPanel(restoreFocus=false){
+ const panel=$('.nav-panel:popover-open');
+ if(!panel)return false;
+ const trigger=panel.previousElementSibling;
+ panel.hidePopover();
+ trigger.setAttribute('aria-expanded','false');
+ if(restoreFocus)trigger.focus({preventScroll:true});
+ return true;
+}
+function openRailPanel(trigger,route){
+ const panel=document.getElementById(trigger.getAttribute('aria-controls'));
+ panel.showPopover();
+ trigger.setAttribute('aria-expanded','true');
+ positionRailPanel(panel);
+ if(route===null)return;
+ const links=[...panel.querySelectorAll('.nav-item')];
+ (links.find(link=>link.dataset.route===route)||links[0])?.focus();
+}
+window.addEventListener('resize',()=>positionRailPanel());
+window.addEventListener('blur',()=>setTimeout(()=>{
+ if(document.activeElement?.matches?.('iframe'))closeRailPanel();
+},0));
+document.addEventListener('scroll',event=>{
+ if(event.target.matches?.('.rail-links'))positionRailPanel();
+},true);
 function setMobileMenu(open){
  const sidebar=$('.rail-sidebar'),toggle=$('.menu-toggle');if(!sidebar||!toggle)return;
  ui.mobile=open;sidebar.classList.toggle('open',open);toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Menu sluiten':'Menu openen');
  if(open)(sidebar.querySelector('.rail-trigger.is-current')||sidebar.querySelector('.rail-trigger'))?.focus({preventScroll:true});
  else{
-  sidebar.querySelector('.nav-panel:popover-open')?.hidePopover();
+  closeRailPanel();
   toggle.focus({preventScroll:true});
  }
 }
@@ -866,10 +898,16 @@ function render(){
  const home=routes.find(([id])=>canOpenRoute(id))?.[0]??'dashboard';
  if(!requestedRoute())ui.route=home;
  const railScroll=$('.rail-links')?.scrollTop||0;
+ const openPanel=$('.nav-panel:popover-open');
+ const openSection=openPanel?.previousElementSibling.dataset.navSection;
+ const focusedMenuRoute=openPanel?.contains(document.activeElement)?document.activeElement.dataset.route:null;
  disposeControlekamerView();document.body.classList.toggle('ck-dashboard',isControlekamer());
  if(!isChief())ui.companyId=currentUser().companyId;if(!state.companies.some(c=>c.id===ui.companyId))ui.companyId=state.companies[0]?.id||null;
  const page=routes.find(r=>r[0]===ui.route)||routes[0],due=(isAllCallbacks()?allOpenCompanyCallbacks():callbacks()).filter(c=>Date.parse(c.dueAt)<=Date.now()).length;
  const section=navigationSections.find(group=>group.items.includes(page));
+ const crumb=canOpenRoute(ui.route)?page[1]:'Dashboard';
+ const sectionCrumb=!section.directRoute&&canOpenRoute(ui.route)&&section.title!==crumb
+  ?`<span>${esc(section.title)}</span><b class="breadcrumb-divider" aria-hidden="true">/</b>`:'';
  const menu=orderedNavigation(state.settings);
  const navItems=menu.flatMap(({key,title,shape,items,directRoute})=>{
   const available=items.filter(([id])=>canOpenRoute(id));
@@ -878,7 +916,7 @@ function render(){
  const allKanban=isAllKanban(),sharedDirectory=['customers','dv-products'].includes(ui.route);
  const globalWorkspace=allKanban||isAllCallbacks()||sharedDirectory||(isChief()&&['offers','archive'].includes(ui.route)),allCompanies=isAdminOverview()||globalWorkspace;
  const wideWorkspace=allKanban||['calls','leads','nieuw','offers','archive','projects','waiting-orders','customers','dv-products','calculator','uren'].includes(ui.route);
- const markup=`<div class="app-shell"><div class="rail-backdrop" data-action="menu" aria-hidden="true"></div><aside id="dashboard-sidebar" aria-label="Dashboardmenu" class="sidebar rail-sidebar ${ui.mobile?'open':''}"><a href="#${home}" class="brand" title="MSGroup System" data-route="${home}">${dashboardBrand()}</a><nav class="rail-links" aria-label="Onderdelen">${navItems}</nav><div class="sidebar-footer"><button type="button" class="profile-button" data-action="account" aria-label="Account van ${esc(currentUser().name)}, ${esc(currentUser().role)}" title="${esc(currentUser().name)} · ${esc(currentUser().role)}"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span></button></div></aside><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-controls="dashboard-sidebar" aria-expanded="${String(ui.mobile)}" aria-label="${ui.mobile?'Menu sluiten':'Menu openen'}">${icon('menu')}</button>${mobileCompanyLogo()}<div class="breadcrumbs">${section.directRoute===ui.route&&canOpenRoute(ui.route)?'<strong>'+esc(page[1])+'</strong>':`<span>${canOpenRoute(ui.route)?section.title:'Dashboard'}</span>${icon('chevron')}<strong>${isControlekamer()?'Controlekamer':isAdminOverview()?'Alle bedrijven':esc(page[1])}</strong>`}</div><div class="top-actions">${state.companies.length===1&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="${esc(company().name)}">`:''}${canSee('leads')?`<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen">${icon('bell')}${due?'<span class="notification-dot"></span>':''}</button>`:''}</div></header><main id="main" class="main${wideWorkspace?' main-full-width':''}${ui.route==='calculator'?' main-full-width main-calculator':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}</main><div class="page-footer-wrap${isControlekamer()?' ck-page-footer':''}${wideWorkspace?' page-footer-wide':''}"><footer class="page-footer"><span>${isControlekamer()?'MSGroup System · automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens':'MSGroup System'}</span><span>Gedeeld opgeslagen · ${isControlekamer()?'<span data-ck-footer-company>Alle bedrijven</span>':allCompanies?'Alle bedrijven':esc(company().name)} · tijdzone Amsterdam</span></footer></div></div></div>`;
+ const markup=`<div class="app-shell"><div class="rail-backdrop" data-action="menu" aria-hidden="true"></div><nav id="dashboard-sidebar" aria-label="Hoofdmenu" class="sidebar rail-sidebar ${ui.mobile?'open':''}"><a href="#${home}" class="brand" title="MSGroup System" data-route="${home}">${dashboardBrand()}</a><div class="rail-links">${navItems}</div><div class="sidebar-footer"><button type="button" class="profile-button" data-action="account" aria-label="Account van ${esc(currentUser().name)}, ${esc(currentUser().role)}" title="${esc(currentUser().name)} · ${esc(currentUser().role)}"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span></button></div></nav><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-controls="dashboard-sidebar" aria-expanded="${String(ui.mobile)}" aria-label="${ui.mobile?'Menu sluiten':'Menu openen'}">${icon('menu')}</button>${mobileCompanyLogo()}<nav class="breadcrumbs" aria-label="Kruimelpad">${sectionCrumb}<strong aria-current="page">${esc(crumb)}</strong></nav><div class="top-actions">${state.companies.length===1&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="${esc(company().name)}">`:''}${canSee('leads')?`<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen">${icon('bell')}${due?'<span class="notification-dot"></span>':''}</button>`:''}</div></header><main id="main" class="main${wideWorkspace?' main-full-width':''}${ui.route==='calculator'?' main-full-width main-calculator':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}</main><div class="page-footer-wrap${isControlekamer()?' ck-page-footer':''}${wideWorkspace?' page-footer-wide':''}"><footer class="page-footer"><span>${isControlekamer()?'MSGroup System · automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens':'MSGroup System'}</span><span>Gedeeld opgeslagen · ${isControlekamer()?'<span data-ck-footer-company>Alle bedrijven</span>':allCompanies?'Alle bedrijven':esc(company().name)} · tijdzone Amsterdam</span></footer></div></div></div>`;
  const retainedCalls=$('[data-call-list]'),retainedCallSettings=$('[data-call-list-settings]');
  const existing=$('ms-calculator'), existingOffers=$('steel-workspace[view="offers"],steel-workspace[view="archive"]');
  const keepCalculator=ui.route==='calculator'&&canOpenRoute('calculator')&&existing?.getAttribute('viewer')===ui.userId;
@@ -924,6 +962,10 @@ function render(){
   else{callSettingsView?.destroy();callSettingsView=mountCallListSettings(settingsSlot,callOptions);}
  }else{callSettingsView?.destroy();callSettingsView=null;}
  $('.rail-links').scrollTop=railScroll;
+ if(openSection){
+  const trigger=$('[data-action="rail-panel"][data-nav-section="'+openSection+'"]');
+  if(trigger)openRailPanel(trigger,focusedMenuRoute);
+ }
  updates.mount(ui.userId,$('.top-actions'));
  hideUnavailableRouteLinks();renderOverlay();renderToasts();save();mountControlekamerView(true);syncHoursFrame();globalThis.MSGroupBugs?.syncBugReporter({user:currentUser(),route:ui.route,api});if(ui.route==='bug-reports')globalThis.MSGroupBugs?.mountBugAdmin($('[data-bug-admin]'),api);
  if(ui.route==='logbook'&&canOpenRoute('logbook')&&!sourceLogbook.loaded&&!sourceLogbook.loading)void refreshSourceLogbook();
@@ -1760,6 +1802,7 @@ function openModal(type,id=null,extra={}){captureLeadDraft();lastFocus=document.
 function renderToasts(){if(!$('#toast-root')||!state)return;const due=callbacks().filter(c=>new Date(c.dueAt)<=Date.now()&&!ui.dismissed.includes(currentUser().id+':'+c.id)).slice(0,2);$('#toast-root').innerHTML=[...transient.map(t=>`<div class="toast ${t.tone}"><span class="toast-icon">${icon(t.tone==='amber'?'clock':'check')}</span><div><strong>${t.tone==='amber'?'Let op':'Opgeslagen'}</strong><p>${esc(t.text)}</p></div><button class="toast-close" data-action="dismiss-toast" data-id="${t.id}" aria-label="Melding sluiten">${icon('close')}</button></div>`),...due.map(c=>`<div class="toast callback-toast"><span class="toast-icon">${icon('bell')}</span><div><strong>Terugbelmoment voor ${esc(userName(c.assigneeId).split(' ')[0])}</strong><button class="text-link" data-action="open-lead" data-id="${c.lead.id}">${esc(c.lead.title)}</button><p>${fmt(c.dueAt)} · Gemaakt door ${esc(c.creatorName)}</p></div><button class="toast-close" data-action="dismiss-callback" data-id="${c.id}" aria-label="Terugbelmelding sluiten">${icon('close')}</button></div>`)].join('');}
 
 document.addEventListener('click',async e=>{
+ if(!e.target.closest('.rail-sidebar')||e.target.closest('.profile-button'))closeRailPanel();
  const target=e.target.closest('[data-action],[data-route]');if(!target||target.disabled||loggingOut)return;
  const a=target.dataset.action,id=target.dataset.id;
  if(a?.startsWith('navigation-')){e.preventDefault();handleNavigationAction(target);return;}if(target.matches('.kanban-card')&&Date.now()<suppressCardClickUntil){e.preventDefault();return;}
@@ -1772,6 +1815,12 @@ document.addEventListener('click',async e=>{
   if(a==='toggle-password'){const input=document.getElementById(target.getAttribute('aria-controls'));if(!input||!target.closest('.password-field')?.contains(input))return;const visible=input.type==='password';input.type=visible?'text':'password';target.textContent=visible?'Verbergen':'Tonen';target.setAttribute('aria-pressed',String(visible));target.setAttribute('aria-label',document.querySelector(`label[for="${input.id}"]`).textContent+(visible?' verbergen':' tonen'));return;}
   if(!state)return;
   switch(a){
+   case'rail-panel':{
+    const expanded=target.getAttribute('aria-expanded')==='true';
+    closeRailPanel(expanded);
+    if(!expanded)openRailPanel(target);
+    break;
+   }
    case'temporary-password':{const u=state.users.find(u=>u.id===id);if(!u||!canResetPassword(u))throw Error('Je kunt voor deze gebruiker geen tijdelijk wachtwoord genereren.');openModal(a,id);break;}
    case'generate-temporary-password':{
     const m=ui.modal;if(m?.type!=='temporary-password'||m.busy||m.password)break;m.busy=true;target.disabled=true;
@@ -1960,6 +2009,15 @@ document.addEventListener('toggle',event=>{
  if(isAdminOverview()&&target.matches?.('.admin-company-details'))ui.adminCompanyDetails=target.open;
 },true);
 document.addEventListener('keydown',event=>{
+ const panel=event.target.closest?.('.nav-panel:popover-open');
+ if(panel&&['ArrowUp','ArrowDown'].includes(event.key)){
+  event.preventDefault();
+  const links=[...panel.querySelectorAll('.nav-item')];
+  const index=links.indexOf(document.activeElement);
+  const step=event.key==='ArrowDown'?1:-1;
+  links[(index+step+links.length)%links.length]?.focus();
+  return;
+ }
  const tab=event.target.closest?.('[data-action="ck-offer-tab"]');
  if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
  event.preventDefault();
@@ -2043,8 +2101,8 @@ document.addEventListener('drop',async e=>{
  catch(error){if(state){render();toast(error.message,'amber');}}
 });
 document.addEventListener('dragend',()=>{suppressCardClickUntil=Date.now()+250;dragged=null;document.querySelectorAll('[data-drag-over]').forEach(e=>delete e.dataset.dragOver);});
-document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile&&!$('.nav-panel:popover-open'))setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
-window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
+document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(closeRailPanel(true)){e.preventDefault();return;}if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
+window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){closeRailPanel();adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
  loggingOut=false;authGeneration++;refreshVersion++;session=null;state=null;ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;transient=[];

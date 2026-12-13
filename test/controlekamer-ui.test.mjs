@@ -156,17 +156,20 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('the desktop navigation rail opens one panel at a time and closes on selection or Escape',async t=>{
-  const f=await fixture(t),rail=f.page.locator('.rail-sidebar'),sales=rail.getByRole('button',{name:'Leads',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
+ await t.test('Menu A opens on activation, keeps the current page marked and supports keyboard navigation',async t=>{
+  const f=await fixture(t),rail=f.page.getByRole('navigation',{name:'Hoofdmenu',exact:true}),sales=rail.getByRole('button',{name:'Leads',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
   const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
   const home=rail.getByRole('button',{name:'Controlekamer',exact:true});
   await f.page.goto(origin+'/');await f.page.reload();await f.page.locator('.controlekamer').waitFor();
   assert.equal(await rail.locator('.rail-trigger').first().getAttribute('data-route'),'dashboard');
   assert.equal(await home.getAttribute('aria-current'),'page');
-  assert.ok((await rail.boundingBox()).width<100);
+  assert.equal((await rail.boundingBox()).width,92);
   assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
-  assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(248, 250, 252)');
+  assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(255, 255, 255)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
+  assert.equal(await home.locator('.rail-chevron').count(),0);
+  assert.equal((await sales.locator('.rail-chevron svg').boundingBox()).width,10);
+  await sales.hover();assert.equal(await sales.getAttribute('aria-expanded'),'false');
   const calculator=rail.getByRole('button',{name:'Calculator',exact:true});await calculator.click();
   await f.page.waitForURL('**/#calculator');
   await f.page.locator('ms-calculator').waitFor({state:'attached'});
@@ -175,16 +178,44 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await rail.locator('.brand').click();await f.page.waitForURL('**/#dashboard');
   await f.page.locator('ms-calculator').waitFor({state:'detached'});
   await sales.press('Enter');await salesPanel.waitFor({state:'visible'});
+  assert.equal(await sales.getAttribute('aria-expanded'),'true');
   assert.equal(await salesPanel.locator('[data-route="dashboard"]').count(),0);
   const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
-  assert.ok(panelBox.x>=railBox.x+railBox.width&&panelBox.x+panelBox.width<=f.page.viewportSize().width);
+  assert.equal(panelBox.x,railBox.x+railBox.width+8);
+  assert.equal(panelBox.width,248);
+  assert.equal(panelBox.y,(await sales.boundingBox()).y);
+  assert.equal(await salesPanel.evaluate(node=>getComputedStyle(node).animationName),'none');
+  assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'leads');
+  await f.page.keyboard.press('ArrowDown');
+  assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'kanban');
+  await f.page.keyboard.press('ArrowUp');
+  assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'leads');
+  await f.page.keyboard.press('Tab');
+  assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'kanban');
+  await rail.click({position:{x:4,y:4}});assert.equal(await salesPanel.isVisible(),true);
+  await sales.click();await salesPanel.waitFor({state:'hidden'});
+  assert.equal(await sales.getAttribute('aria-expanded'),'false');
+  await sales.click();
   await management.click();await managementPanel.waitFor({state:'visible'});assert.equal(await salesPanel.isVisible(),false);
+  assert.equal(await home.getAttribute('aria-current'),'page');
   await f.page.keyboard.press('Escape');await managementPanel.waitFor({state:'hidden'});
+  assert.equal(await management.evaluate(button=>button===document.activeElement),true);
+  await sales.click();await f.page.locator('.topbar').click();await salesPanel.waitFor({state:'hidden'});
+  await f.page.waitForURL('**/#dashboard');
   await management.click();await managementPanel.locator('[data-route="team"]').click();
   await f.page.waitForURL('**/#team');assert.equal(await managementPanel.isVisible(),false);
   assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Beheer');
   assert.equal(await f.page.evaluate(()=>document.activeElement?.id),'main');
-  assert.equal(await management.evaluate(button=>button.classList.contains('is-current')),true);
+  assert.equal(await management.getAttribute('aria-current'),'page');
+  await management.click();
+  assert.equal(await managementPanel.locator('[data-route="team"]').getAttribute('aria-current'),'page');
+  await sales.click();
+  assert.equal(await management.getAttribute('aria-current'),'page');
+  assert.notEqual(await management.evaluate(button=>getComputedStyle(button).backgroundColor),await sales.evaluate(button=>getComputedStyle(button).backgroundColor));
+  await rail.getByRole('button',{name:'Projecten',exact:true}).click();
+  await rail.getByRole('navigation',{name:'Projecten',exact:true}).getByRole('button',{name:'Projecten',exact:true}).click();
+  await f.page.waitForURL('**/#projects');
+  assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Projecten');
   await home.click();
   await f.page.locator('.controlekamer').waitFor();
   assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
@@ -240,7 +271,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.deepEqual(f.errors,[]);
  });
 
- await t.test('the scrollable navigation reaches Beheer on a short viewport and opens its panel',async t=>{
+ await t.test('the rail and its long Beheer panel scroll independently on a short viewport',async t=>{
   const f=await fixture(t);
   await f.page.setViewportSize({width:1100,height:420});
   const rail=f.page.locator('.rail-links');
@@ -248,8 +279,30 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await rail.hover();await f.page.mouse.wheel(0,800);
   await f.page.waitForFunction(()=>document.querySelector('.rail-links')?.scrollTop>0);
   await rail.getByRole('button',{name:'Beheer',exact:true}).click();
-  await rail.getByRole('navigation',{name:'Beheer',exact:true}).waitFor({state:'visible'});
+  const panel=rail.getByRole('navigation',{name:'Beheer',exact:true});
+  await panel.waitFor({state:'visible'});
+  const bounds=await panel.boundingBox();
+  assert.equal(bounds.y+bounds.height,408);
+  const list=panel.locator('.nav-panel-links');
+  assert.ok(await list.evaluate(node=>node.scrollHeight>node.clientHeight));
+  await list.hover();await f.page.mouse.wheel(0,800);
+  await f.page.waitForFunction(()=>document.querySelector('#nav-panel-management .nav-panel-links').scrollTop>0);
   assert.equal(await f.page.locator('.sidebar-footer').isVisible(),true);
+ });
+
+ await t.test('Menu openen still opens and closes the rail on a phone',async t=>{
+  const f=await fixture(t,{mobile:true,reducedMotion:'no-preference'});
+  const rail=f.page.getByRole('navigation',{name:'Hoofdmenu',exact:true});
+  await f.page.getByRole('button',{name:'Menu openen',exact:true}).click();
+  const sales=rail.getByRole('button',{name:'Leads',exact:true});
+  await sales.click();
+  const panel=rail.getByRole('navigation',{name:'Leads',exact:true});
+  await panel.waitFor();
+  assert.equal(await panel.evaluate(node=>getComputedStyle(node).animationDuration),'0.16s');
+  await f.page.getByRole('button',{name:'Menu sluiten',exact:true}).click();
+  await panel.waitFor({state:'hidden'});
+  assert.equal(await rail.isVisible(),false);
+  assert.deepEqual(f.errors,[]);
  });
 
  await t.test('action buttons open the actual logbook, call report, lead planning and filtered company Kanban',async t=>{

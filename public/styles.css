@@ -500,45 +500,52 @@
 
 
 
-.app-shell{--rail-width:78px}
+.app-shell{--rail-width:92px;background:#F2F4F7}
 .rail-backdrop{display:none}
-.rail-sidebar.sidebar{width:var(--rail-width);flex-basis:var(--rail-width);padding:19px 10px 13px;gap:7px;overflow:visible;background:#f8fafc;color:#17283b;border-right:1px solid #dfe7f1}
-.rail-sidebar .brand{justify-content:center;padding:0 0 16px;flex-shrink:0}
-.rail-links{display:flex;flex-direction:column;gap:7px;min-height:0;overflow:auto;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#adbacb transparent;margin-inline:-10px;padding-inline:10px}
+.rail-sidebar.sidebar{width:var(--rail-width);flex-basis:var(--rail-width);padding:12px 8px;overflow:visible;background:#fff;color:#14181F;border-right:1px solid #E1E5EB}
+.rail-sidebar .brand{justify-content:center;margin-bottom:12px;padding:0;flex-shrink:0}
+.rail-links{display:flex;flex-direction:column;gap:4px;min-height:0;overflow:auto;overscroll-behavior-y:contain;scrollbar-width:thin;scrollbar-color:#B9C0CA transparent;margin-inline:-8px;padding-inline:8px}
 .rail-links>.rail-section{flex-shrink:0}
-.rail-sidebar .brand-mark,.rail-sidebar .brand-mark.has-company-logo{width:43px;height:43px;border-radius:12px}
-.rail-sidebar .brand-mark.has-company-logo{border:1px solid #dfe7f1}
-.rail-trigger{position:relative;display:grid;justify-items:center;place-content:center;gap:5px;width:100%;min-height:57px;padding:7px 3px;border:1px solid transparent;border-radius:12px;background:transparent;color:#4f627d;font-size:11px;font-weight:650;line-height:1.2}
-.rail-trigger svg{width:20px;height:20px}
-.rail-trigger[data-nav-section="home"]{grid-template-columns:minmax(0,1fr)}
-.rail-trigger:hover,.rail-trigger:has(+.nav-panel:popover-open){background:#eaf0f9;color:#122744}
-.rail-trigger.is-current{background:#e6eeff;color:#1748bd;border-color:#d6e3ff}
-.rail-trigger.is-current::before{content:"";position:absolute;inset:10px auto 10px -11px;width:3px;border-radius:0 4px 4px 0;background:var(--blue)}
-.rail-trigger:focus-visible,.rail-sidebar .nav-panel .nav-item:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.rail-sidebar .nav-panel{position:fixed;inset:78px auto auto calc(var(--rail-width) + 10px);box-sizing:border-box;width:min(256px,calc(100vw - var(--rail-width) - 25px));max-width:none;max-height:calc(100dvh - 94px);padding:8px;overflow:auto;margin:0;gap:2px;border:1px solid #dce5f0;border-radius:15px;background:#fff;color:#17283b;box-shadow:0 12px 32px #1a2e5029}
-.rail-sidebar .nav-panel:not(:popover-open){display:none}
-.nav-panel h2{margin:0 1px 5px;padding:9px 10px 8px;border-bottom:1px solid #e8eef5;font-size:12px;font-weight:700;color:#566b83}
-.rail-sidebar .nav-panel .nav-item{gap:10px;min-height:40px;padding:8px 10px;color:#374d67;border-radius:8px}
-.rail-sidebar .nav-panel .nav-item svg{flex:0 0 18px}
-.rail-sidebar .nav-panel .nav-item:hover{background:#f1f5fb;color:#142d57}
-.rail-sidebar .nav-panel .nav-item.active{background:#e8efff;color:#1748bd;box-shadow:none;font-weight:650}
+.rail-sidebar .brand-mark,.rail-sidebar .brand-mark.has-company-logo{width:44px;height:44px;border-radius:10px}
+.rail-sidebar .brand-mark.has-company-logo{padding:0;border:0}
+.rail-trigger{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;height:62px;padding:4px 5px;border:0;border-radius:10px;background:transparent;color:#3A4250;font-size:11.5px;font-weight:500;line-height:1.2;text-align:center;overflow-wrap:anywhere}
+.rail-sidebar svg{stroke-width:1.6}
+.rail-trigger>svg{width:20px;height:20px}
+.rail-chevron{position:absolute;top:6px;right:5px;display:grid}
+.rail-chevron svg{width:10px;height:10px}
+.rail-trigger:hover,.rail-sidebar .nav-panel .nav-item:hover{background:#EEF1F5;color:#14181F}
+.rail-trigger[aria-expanded="true"]{background:#F3F5F8;color:#3A4250}
+.rail-trigger.is-current,.rail-sidebar .nav-panel .nav-item.active{background:#E9EEFD;color:#163A9E;font-weight:600;box-shadow:none}
+.rail-sidebar :is(.brand,.profile-button,.rail-trigger,.nav-item):focus-visible{outline:2px solid #1F4FD8;outline-offset:-2px}
+.rail-sidebar .nav-panel{position:fixed;inset:var(--rail-panel-top,12px) auto auto calc(var(--rail-width) + 8px);width:min(248px,calc(100vw - var(--rail-width) - 20px));max-width:none;max-height:calc(100dvh - var(--rail-panel-top,12px) - 12px);padding:8px;margin:0;overflow:hidden;border:1px solid #E1E5EB;border-radius:12px;background:#fff;color:#14181F;box-shadow:0 16px 40px rgb(0 0 0 / 16%)}
+.rail-sidebar .nav-panel:popover-open{display:flex;flex-direction:column;animation:rail-panel-enter .16s ease-out both}
+@keyframes rail-panel-enter{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:translateX(0)}}
+.nav-panel h2{margin:0;padding:8px 12px;flex-shrink:0;letter-spacing:.04em;text-transform:uppercase;font-size:12px;font-weight:600;color:#56606E}
+.nav-panel-links{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin}
+.rail-sidebar .nav-panel .nav-item{flex-shrink:0;gap:10px;min-height:44px;padding:8px 12px;color:#3A4250;border-radius:8px}
+.rail-sidebar .nav-panel .nav-item svg{flex:0 0 18px;opacity:1}
 .rail-sidebar .nav-panel .nav-count{background:#deebff;color:#204eaf}
-.rail-sidebar .sidebar-footer{padding:10px 0 0;border-color:#dce5f0;flex-shrink:0}
+.rail-sidebar .sidebar-footer{padding:8px 0 0;border-color:#E1E5EB;flex-shrink:0}
 .rail-sidebar .profile-button{justify-content:center;padding:7px 0;border-radius:11px}
-.rail-sidebar .profile-button:hover{background:#eaf0f9}
+.rail-sidebar .profile-button:hover{background:#EEF1F5}
 .rail-sidebar .profile-button .avatar{background:#dce8fc;color:#284a7c}
 .rail-sidebar+.workspace{margin-left:var(--rail-width);width:calc(100% - var(--rail-width))}
+.breadcrumbs{color:#56606E}
+.breadcrumbs strong{color:#14181F}
+.breadcrumb-divider{font-weight:500}
 @media(max-width:700px){
  .app-shell{--rail-width:68px}
  .rail-sidebar.sidebar{visibility:hidden;padding-inline:7px}
  .rail-links{margin-inline:-7px;padding-inline:7px}
- .rail-sidebar.sidebar.open{visibility:visible}
+ .rail-sidebar.sidebar.open{visibility:visible;--rail-panel-top:62px}
  .rail-sidebar.sidebar.open+.workspace .menu-toggle{left:calc(var(--rail-width) + 8px);top:15px}
  .rail-sidebar+.workspace{margin-left:0;width:100%}
- .rail-sidebar .nav-panel{top:65px;max-height:calc(100dvh - 81px)}
  .rail-backdrop:has(+.rail-sidebar.open){display:block;position:fixed;inset:0;z-index:39;background:#14284840}
 }
-@media(prefers-reduced-motion:reduce){.rail-sidebar.sidebar{transition:none}}
+@media(prefers-reduced-motion:reduce){
+ .rail-sidebar.sidebar,.rail-sidebar button{transition:none}
+ .rail-sidebar .nav-panel:popover-open{animation:none}
+}
 
 /* FireStop Calculator (iframe) */
 .main.main-calculator{padding:0;max-width:none;margin:0}
