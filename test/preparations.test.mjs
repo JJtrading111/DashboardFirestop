@@ -137,6 +137,17 @@ test('Opvolging registreert notities, toewijzing en status per traject met versi
     const queue=preparationQueue(db,{linkedName:()=> 'Bouw BV'},fail,numbers);
     const companies=[{id:'a'}],user={id:'u',name:'Eva'};
     const {id}=queue.save({id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Noord',kind:'ST',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'},companies,user);
+    const intake={id:'b9378eb3-dd8e-444a-8c48-6d63ad75d5ef',company:'a',name:'Zuid',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11',status:'wachten_klant'};
+    assert.throws(()=>queue.save(intake,companies,user),{status:400});
+    assert.throws(()=>queue.save({...intake,status:'onbekend'},companies,user),{status:400});
+    const waiting={...intake,followUp:'2026-12-16'};
+    queue.save(waiting,companies,user);
+    queue.save(waiting,companies,user);
+    const detail=queue.detail(waiting.id,companies);
+    assert.equal(detail.row.status,waiting.status);
+    assert.equal(detail.row.followUp,waiting.followUp);
+    assert.equal(detail.events.length,1);
+    assert.deepEqual(detail.events[0].changes,{status:['',waiting.status],followUp:['',waiting.followUp]});
     const change={id,revision:0,calculatorId:'u',status:'wachten_klant',followUp:'2026-12-16',note:'Vraag over de tekening'};
     assert.throws(()=>queue.update(change,companies,user,[]),{status:400});
     assert.throws(()=>queue.detail(id,[{id:'b'}]),{status:404});
