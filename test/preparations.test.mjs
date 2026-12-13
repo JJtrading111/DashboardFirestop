@@ -4,12 +4,14 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {preparationQueue} from '../steel/preparations.mjs';
 
+const details=()=>({contacts:[{id:'persoon',values:{firstName:'Eva',lastName:'Bouw'}}]});
+
 test('Leadaanvraag wacht op stukken, bewaart de serverlink en opent pas na gereedmelden',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
     db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
     const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
-    const customers={linkedName:id=>id==='klant'?'Bouw BV':'',list:()=>({customers:[{id:'klant',values:{name:'Bouw BV'}}]})};
+    const customers={details,linkedName:id=>id==='klant'?'Bouw BV':'',list:()=>({customers:[{id:'klant',values:{name:'Bouw BV'}}]})};
     const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
     const queue=preparationQueue(db,customers,fail,numbers),companies=[{id:'a',name:'Bedrijf A'}];
     const lead={id:'lead',title:'Nieuwbouw',organization:'Bouw BV'};
@@ -49,7 +51,7 @@ test('Leadaanvraag wacht op stukken, bewaart de serverlink en opent pas na geree
 test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij herhalen',async()=>{
   const db=new DatabaseSync(':memory:');
   try{
-    const customers={linkedName:id=>id==='klant'?'Bouw BV':null};
+    const customers={details,linkedName:id=>id==='klant'?'Bouw BV':null};
     const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
     db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
     const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
@@ -57,8 +59,10 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
     numbers.save('a',{seriesKey:cfg.key,originalFormats:JSON.stringify(cfg.formats),formats:['A/{type}/{000}'],originalNext:1,next:42});
     const queue=preparationQueue(db,customers,fail,numbers);
     const companies=[{id:'a',name:'Bedrijf A'}],other=[{id:'b',name:'Bedrijf B'}];
-    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',projectType:'opdracht',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',projectType:'opdracht',customerId:'klant',contactId:'persoon',received:'2026-12-06',deadline:'2027-01-11'};
     const alternate={...entry,name:'Ander traject',id:'f2b0aa1e-b63c-46e8-aa65-b7ce65aaa021',projectType:undefined};
+    assert.throws(()=>queue.save({...alternate,contactId:''},companies),{status:400});
+    assert.throws(()=>queue.save({...alternate,contactId:'andere-klant'},companies),{status:400});
     queue.save(alternate,companies);
     assert.equal(queue.get(alternate.id).projectType,'aanbesteding');
     queue.link(alternate.id,'offerte-standaard');
@@ -97,11 +101,11 @@ test('Verwijderen uit Nieuw beschermt gewijzigde trajecten, offertes en bestaand
   try {
     db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
     const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
-    const customers={linkedName:()=> 'Bouw BV',list:()=>({customers:[]})};
+    const customers={details,linkedName:()=> 'Bouw BV',list:()=>({customers:[]})};
     const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
     const queue=preparationQueue(db,customers,fail,numbers);
     const companies=[{id:'a'}];
-    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',customerId:'klant',contactId:'persoon',received:'2026-12-06',deadline:'2027-01-11'};
     const saved=queue.save(entry,companies);
     const initial=queue.get(entry.id);
     assert.throws(()=>queue.remove(initial,[{id:'b'}]),{status:404});
@@ -134,10 +138,10 @@ test('Opvolging registreert notities, toewijzing en status per traject met versi
     db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
     const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
     const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
-    const queue=preparationQueue(db,{linkedName:()=> 'Bouw BV'},fail,numbers);
+    const queue=preparationQueue(db,{details,linkedName:()=> 'Bouw BV'},fail,numbers);
     const companies=[{id:'a'}],user={id:'u',name:'Eva'};
-    const {id}=queue.save({id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Noord',kind:'ST',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'},companies,user);
-    const intake={id:'b9378eb3-dd8e-444a-8c48-6d63ad75d5ef',company:'a',name:'Zuid',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11',status:'wachten_klant'};
+    const {id}=queue.save({id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Noord',kind:'ST',customerId:'klant',contactId:'persoon',received:'2026-12-06',deadline:'2027-01-11'},companies,user);
+    const intake={id:'b9378eb3-dd8e-444a-8c48-6d63ad75d5ef',company:'a',name:'Zuid',kind:'DV',customerId:'klant',contactId:'persoon',received:'2026-12-06',deadline:'2027-01-11',status:'wachten_klant'};
     assert.throws(()=>queue.save(intake,companies,user),{status:400});
     assert.throws(()=>queue.save({...intake,status:'onbekend'},companies,user),{status:400});
     const waiting={...intake,followUp:'2026-12-16'};
