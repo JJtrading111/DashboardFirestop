@@ -626,13 +626,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
     if(cid&&!withinCompanyScope(u,cid))fail(403,'Dit bedrijf is niet toegewezen.');
-    if(['preparationList','preparationSave','preparationOpen','preparationDocuments'].includes(p.action)){
+    if(['preparationList','preparationSave','preparationOpen','preparationDocuments','preparationDelete'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id));
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
       if(p.action==='preparationList')return {...preparations.list(companies),today:projectDay.format(ts()),
         previews:Object.fromEntries(companies.map(c=>[c.id,{ST:numbers.preview(c.id,'ST'),DV:numbers.preview(c.id,'DV')}])),
         offerCompanies:companies.filter(c=>allowed(u,c.id,'aanvragen')).map(c=>c.id)};
       if(p.action==='preparationSave')return transaction(()=>preparations.save(p,companies));
+      if(p.action==='preparationDelete')return transaction(()=>preparations.remove(p,companies));
       if(p.action==='preparationDocuments')return transaction(()=>preparations.documents(p,companies));
       return preparations.open(p.id,companies,async companyId=>{
         await ensureCalculatorCompany(session,companyId);
