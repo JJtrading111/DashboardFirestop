@@ -356,3 +356,36 @@
 }
 @media(max-width:920px) {.nt-layout {grid-template-columns:1fr}.nt-summary {width:100%;max-width:420px}}
 @media(max-width:570px) {.nt-page .offers-header {align-items:flex-start;flex-direction:column}.nt-card {padding:16px}}
+
+.prep-filters {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.prep-filters button,.prep-status,.prep-due {display:inline-block;border-radius:8px;padding:5px 9px;font-weight:600}
+.prep-filters button {background:white;border:1px solid #cdd3db;padding:9px 12px;color:#364256;cursor:pointer}
+.prep-filters button[aria-pressed=true] {background:#1b2a4a;color:white;border-color:#1b2a4a}
+.preparation-page [data-trajectory] {cursor:pointer}
+.preparation-page [data-trajectory][hidden],.prep-followups[hidden] {display:none}
+.preparation-page .prep-name {border:0;background:transparent;font-weight:650;text-align:left;padding:0;color:#14181f;cursor:pointer}
+.prep-name:hover {text-decoration:underline}
+.prep-status,.prep-due {background:#e8ebef;color:#465262;font-size:13px}
+.prep-status.wachten_op_stukken {background:#ffead6;color:#894100}
+.prep-status.wachten_klant {background:#fff5be;color:#705300}
+.prep-status.klaar_voor_calculatie,.prep-due.later {background:#e4f3ec;color:#0e5c41}
+.prep-status.in_behandeling {background:#e4edff;color:#1748bd}
+.prep-due {white-space:nowrap}
+.prep-due.today {background:#fff1d6;color:#854400}
+.prep-due.late {background:#ffe5e2;color:#a62116}
+.prep-detail {overflow-wrap:anywhere}
+.prep-detail form {display:grid;gap:14px;background:#f7f8fa;border:1px solid #dfe4ec;border-radius:12px;padding:16px}
+.prep-detail label {display:grid;gap:5px;font-weight:600}
+.prep-detail :is(input,textarea,select) {width:100%;min-width:0;background:white;color:#14181f;border:1px solid #cdd3db;border-radius:8px;padding:10px;font:400 14px/1.45 Inter,sans-serif}
+.prep-detail textarea {resize:vertical}
+.prep-detail [role=alert] {margin:0;color:#b42318}
+.prep-detail [role=alert]:empty {display:none}
+.prep-detail ol {list-style:none;padding:0;margin:0}
+.prep-detail li {padding:12px 0;border-top:1px solid #e1e5eb;color:#56606e}
+.prep-detail li p {white-space:pre-wrap;color:#14181f;margin:6px 0}
+.prep-followups {padding:16px;margin-bottom:16px}
+.prep-followups h2 {font:650 19px "Space Grotesk",sans-serif;margin:0 0 10px}
+.prep-followups>div {max-height:250px;overflow:auto}
+.prep-followups button {display:grid;width:100%;grid-template-columns:175px 1.3fr 1fr 1fr;align-items:center;justify-items:start;gap:12px;background:white;border:0;border-top:1px solid #e1e5eb;padding:10px;text-align:left;color:#344054;cursor:pointer;overflow-wrap:anywhere}
+.prep-followups button:hover {background:#f2f5fa}
+@media(max-width:760px){.prep-followups button {grid-template-columns:1fr;gap:4px}}
