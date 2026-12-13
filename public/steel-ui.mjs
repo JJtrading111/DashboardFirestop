@@ -1,3 +1,4 @@
+import {isWaitingOrder,waitingOrdersShell,waitingOrdersRows,purchaseOrderDialog} from './purchase-orders.mjs';
 import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
@@ -335,11 +336,12 @@ class SteelWorkspace extends HTMLElement{
     if(this.preparation)this.offerDialogId='new';
     this.offerView=initialOfferView();
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
-    const projects=this.view==='projects',inControlekamer=this.getAttribute('layout')==='controlekamer';
+    const projects=['projects','waiting-orders'].includes(this.view),inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
+    this.orderFilters={company:'',query:''};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
-    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
-    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-order-upload]')){void this.savePurchaseOrder(e.target);return;}if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='orderCompany'){this.orderFilters.company=e.target.value;this.filterWaitingOrders();return;}if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
       const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
         if(input.type==='checkbox')input.checked=values.getAll(input.name).includes(input.value);
@@ -350,13 +352,19 @@ class SteelWorkspace extends HTMLElement{
       if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
+      if(e.target.name==='orderQuery'){this.orderFilters.query=e.target.value;this.filterWaitingOrders();return;}
       if(e.target.form?.matches('[data-project-info-form]')&&['street','houseNumber','zip','city'].includes(e.target.name)){e.target.form.elements.lat.value='';e.target.form.elements.lng.value='';}
       if(e.target.closest('.project-plan-dialog')&&['street','number','zip','city'].includes(e.target.name)){e.target.form.elements.lat.value='';e.target.form.elements.lng.value='';}
       if(e.target.name==='projectQuery'){this.projectFilters.query=e.target.value;this.filterProjects();return;}
       if(this.isOfferPage&&e.target.name==='offerQuery'){this.offerView.query=e.target.value;this.drawOfferResults();}
       else this.editing=true;
     });
-    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('[data-project-info-dialog]').showModal();return;}
+    this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();
+    const orderOpen=e.target.closest('[data-order-open]');if(orderOpen){void this.openPurchaseOrder(orderOpen.dataset.orderOpen);return;}
+    if(e.target.closest('[data-order-close]')){if(!this.orderBusy)this.shadowRoot.querySelector('[data-order-dialog]').close();return;}
+    if(e.target.closest('[data-order-ready]')){void this.readyPurchaseOrder();return;}
+    if(e.target.closest('[data-orders-refresh]')){if(!this.orderBusy)void this.load();return;}
+if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('[data-project-info-dialog]').showModal();return;}
     if(e.target.closest('[data-extra-new]')){this.openExtra();return;}
     const extraEdit=e.target.closest('[data-extra-edit]');if(extraEdit){this.openExtra(extraEdit.dataset.extraEdit);return;}
     if(e.target.closest('[data-extra-close]')){this.shadowRoot.querySelector('[data-extra-dialog]').close();return;}
@@ -424,6 +432,7 @@ class SteelWorkspace extends HTMLElement{
       this.drawOffers(companies);
       return;
     }
+    if(view==='waiting-orders'){this.drawWaitingOrders(companies);return;}
     if(view==='projects'){
       this.drawProjects(companies);
       return;
@@ -498,9 +507,9 @@ class SteelWorkspace extends HTMLElement{
     }
     const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
     const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!job.sentVersion||job.sentAmountCents==null?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
-    dialog.innerHTML='<h2 id="'+(parentDialog?'acceptance-title':'offer-dialog-title')+'">Maak project aan</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
+    dialog.innerHTML='<h2 id="'+(parentDialog?'acceptance-title':'offer-dialog-title')+'">Offerte akkoord</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
       (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
-      '<p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
+      '<p>Na akkoord staat deze offerte bij Projecten → Wachten op order. Voeg daar de inkooporder toe om door te zetten naar de planning.</p><p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
     if(!parentDialog)this.acceptanceOpened=true;
     let outcome='';
     const finish=dialog.querySelector('[data-finish]');
@@ -523,7 +532,7 @@ class SteelWorkspace extends HTMLElement{
       const status=dialog.querySelector('[data-status]');
       try{
         const result=await this.api('steel/action',{action:'acceptSentOffer',company:job.company,job:job.id,calc,version:job.sentVersion,cents:Math.round(form.elements.price.valueAsNumber*100)});
-        outcome='Geaccepteerd voor '+money(result.cents)+'. Het project staat in Nog uit te voeren en bij Projecten.';
+        outcome='Geaccepteerd voor '+money(result.cents)+'. De offerte staat bij Projecten → Wachten op order.';
         dialog.close();
         if(!parentDialog)window.close();
       }catch(error){
@@ -770,11 +779,77 @@ class SteelWorkspace extends HTMLElement{
       this.renderProjectDetail();
     }catch(error){this.msg(error.message);}finally{this.busy=false;}
   }
+
+  drawWaitingOrders(companies){
+    const allowed=new Set(companies.map(c=>c.id));
+    if(!allowed.has(this.orderFilters.company))this.orderFilters.company='';
+    this.orderCompanies=companies;
+    this.orderRows=this.data.jobs.filter(j=>isWaitingOrder(j)&&allowed.has(j.company));
+    this.shadowRoot.querySelector('#body').innerHTML=waitingOrdersShell(companies,this.orderFilters);
+    this.filterWaitingOrders();
+  }
+  filterWaitingOrders(){
+    const f=this.orderFilters,names=new Map(this.orderCompanies.map(c=>[c.id,c.name])),q=f.query.trim().toLocaleLowerCase('nl');
+    const rows=this.orderRows.filter(j=>(!f.company||j.company===f.company)&&[j.name,j.customer||j.winner||'',names.get(j.company),j.offerNumber||''].some(v=>String(v).toLocaleLowerCase('nl').includes(q))).sort((a,b)=>a.name.localeCompare(b.name,'nl',{numeric:true}));
+    this.shadowRoot.querySelector('[data-orders-list]').innerHTML=waitingOrdersRows(rows,this.orderCompanies);
+    this.shadowRoot.querySelector('[data-orders-count]').textContent=rows.length+' '+(rows.length===1?'offerte':'offertes');
+    this.shadowRoot.querySelector('[data-orders-total]').textContent=money(rows.reduce((n,j)=>n+(j.acceptedCents??j.sentAmountCents??j.cents??0),0));
+  }
+  async openPurchaseOrder(id){
+    if(this.orderBusy)return;
+    const job=this.orderRows.find(j=>j.id===id);if(!job)return;
+    const dialog=this.shadowRoot.querySelector('[data-order-dialog]');
+    this.orderJob=job;
+    dialog.innerHTML='<p role="status">Inkooporder laden…</p><button type="button" class="button secondary" data-order-close>Sluiten</button>';
+    dialog.oncancel=e=>{if(this.orderBusy)e.preventDefault();};
+    dialog.showModal();
+    try{
+      const data=await this.api('steel/action',{action:'purchaseOrderDetail',company:job.company,job:id});
+      if(!dialog.open||this.orderJob?.id!==id)return;
+      this.orderDetail=data;this.renderPurchaseOrder();
+    }catch(error){dialog.querySelector('[role=status]').textContent=error.message;}
+  }
+  renderPurchaseOrder(message=''){
+    const dialog=this.shadowRoot.querySelector('[data-order-dialog]');if(!dialog?.open)return;
+    dialog.innerHTML=purchaseOrderDialog(this.orderDetail,this.orderCompanies.find(c=>c.id===this.orderJob.company)?.name||'');
+    dialog.querySelector('[data-order-message]').textContent=message;
+  }
+  async savePurchaseOrder(form){
+    if(this.orderBusy||!this.orderDetail?.canManage)return;
+    const job=this.orderJob,file=form.elements.file.files[0];if(!file)return;
+    if(file.size===0||file.size>10000000){this.shadowRoot.querySelector('[data-order-message]').textContent='Kies een bestand van 1 byte tot maximaal 10 MB.';return;}
+    const dialog=form.closest('dialog');this.orderBusy=true;
+    for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+    try{
+      const content=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Het bestand kon niet worden gelezen.'));reader.readAsDataURL(file);});
+      const key=file.name+'|'+file.size+'|'+file.lastModified;
+      if(form.dataset.uploadKey!==key){form.dataset.uploadKey=key;form.dataset.fileId=crypto.randomUUID();}
+      this.orderDetail=await this.api('steel/purchase-order',{company:job.company,job:job.id,fileId:form.dataset.fileId,name:file.name,content});
+      this.renderPurchaseOrder('Inkooporder opgeslagen. Je kunt het project nu klaarzetten voor planning.');
+    }catch(error){dialog.querySelector('[data-order-message]').textContent=error.message;}
+    finally{
+      this.orderBusy=false;
+      for(const button of dialog.querySelectorAll('button'))button.disabled=false;
+      const ready=dialog.querySelector('[data-order-ready]');if(ready)ready.disabled=!this.orderDetail?.files.length||!isWaitingOrder(this.orderDetail.job);
+    }
+  }
+  async readyPurchaseOrder(){
+    if(this.orderBusy||!this.orderDetail?.canManage||!this.orderDetail.files.length)return;
+    const job=this.orderJob,dialog=this.shadowRoot.querySelector('[data-order-dialog]');
+    this.orderBusy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+    try{
+      await this.api('steel/action',{action:'purchaseOrderReady',company:job.company,job:job.id});
+      dialog.close();this.orderDetail=null;this.orderJob=null;
+      location.hash='projects';
+    }catch(error){dialog.querySelector('[data-order-message]').textContent=error.message;}
+    finally{this.orderBusy=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;}
+  }
+
   drawProjects(companies){
     this.projectCompanies=new Map(companies.map(c=>[c.id,c]));
     const f=this.projectFilters;
     if(!this.projectCompanies.has(f.company))f.company='';
-    this.projectRows=this.data.jobs.filter(j=>j.won&&this.projectCompanies.has(j.company));
+    this.projectRows=this.data.jobs.filter(j=>j.won&&!isWaitingOrder(j)&&this.projectCompanies.has(j.company));
     const tabs=[['all','Alle'],['pending','Aan te maken'],['planned','Ingepland'],['running','In uitvoering'],['finished','Afgerond']];
     this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page projects-page"><header class="offers-header"><div><h1>Projecten</h1><p>Alle projecten met opdrachtgever, uren, opdrachtbedrag en planning.</p></div></header>'+
       '<div class="offers-stats" data-project-stats></div><div class="offers-toolbar"><div class="offers-tabs" role="group" aria-label="Projectstatus">'+

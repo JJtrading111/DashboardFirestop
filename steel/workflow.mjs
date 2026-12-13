@@ -1,3 +1,4 @@
+import {createPurchaseOrders} from './purchase-orders.mjs';
 import {geocode} from '../uren/db/clock.mjs';
 import {mailImages} from './mail-images.mjs';
 import {offerNumbering} from './offer-numbers.mjs';
@@ -620,6 +621,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           run('INSERT INTO steel_upsell_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET days=excluded.days',n);
         }
   }
+  const purchaseOrders=createPurchaseOrders({db,transaction,fail,state,allowed,context,event});
   const accepting=new Set();
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
@@ -795,6 +797,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const j=one('SELECT * FROM steel_jobs WHERE id=? AND company=?',String(p.job||''),cid);
     if(!j)fail(404,'Dossier niet gevonden.');
     if(accepting.has(j.id))fail(409,'De acceptatie van deze offerte wordt verwerkt.');
+    if(['purchaseOrderDetail','purchaseOrderUpload','purchaseOrderReady'].includes(p.action))return purchaseOrders.action(u,j,p);
+    if(one('SELECT status FROM steel_project_status WHERE job=?',j.id)?.status==='Wachten op order'&&
+      ['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState','projectExtraSave','projectExtraState','projectFileSave','plan','prepareProject','scheduleProject'].includes(p.action))
+      fail(409,'Voeg eerst de inkooporder toe en kies Klaar voor planning in Wachten op order.');
     if(['projectDetail','projectStatus','projectNote','projectInfoSave','projectInvoiceSave','projectInvoiceState','projectExtraSave','projectExtraState','projectFileSave'].includes(p.action)){
       if(p.action==='projectDetail'&&hasCompanyScope(u)){if(!hasRouteAccess(u,'projects')||!withinCompanyScope(u,cid))fail(403,'Geen toegang tot dit project.');}
       else context(u,cid,'projects');
@@ -962,7 +968,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch(error){calculationError=error.status?error.message:'De Calculator is tijdelijk niet bereikbaar. Probeer opnieuw te laden.';console.warn('Projectcalculatie niet geladen',{job:j.id,calc:source.calc,status:error.status||502});}}
-      return {job,extras:query('SELECT * FROM steel_project_extras WHERE job=? ORDER BY created,id',j.id),projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,purchaseOrders:purchaseOrders.files(j.id),extras:query('SELECT * FROM steel_project_extras WHERE job=? ORDER BY created,id',j.id),projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
     }
     if(p.action==='acceptSentOffer'){
       context(u,cid,'offers');need(u,cid,'gunnen');
@@ -1094,7 +1100,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(!one('SELECT 1 FROM steel_contacts WHERE job=? AND email=? AND closed=0',j.id,recipient)||j.won)fail(409,'Dit traject is afgesloten.');
       transaction(()=>{if(p.action==='award'){
         if(!(marked?.version===j.version&&j.version>0)&&!one("SELECT 1 FROM steel_mail WHERE job=? AND email=? AND v=? AND kind='offerte' AND status='aangeboden'",j.id,recipient,j.version))fail(409,'De actuele offerteversie is nog niet verzonden aan deze inschrijver.');
-        const at=ts();run('UPDATE steel_jobs SET won=?,winner=? WHERE id=?',at,recipient,j.id);createDvUpsell(j.id,at,recipient);run('UPDATE steel_contacts SET due=NULL WHERE job=?',j.id);
+        const at=ts();run('UPDATE steel_jobs SET won=?,winner=? WHERE id=?',at,recipient,j.id);run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',j.id,'Wachten op order');createDvUpsell(j.id,at,recipient);run('UPDATE steel_contacts SET due=NULL WHERE job=?',j.id);
       }else {
         run('UPDATE steel_contacts SET closed=?,due=NULL WHERE job=? AND email=?',Number(p.action==='lost'),j.id,recipient);
         run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND email=? AND kind='herinnering' AND status='wacht'",j.id,recipient);
@@ -1166,5 +1172,5 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(run('INSERT OR IGNORE INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',job,companyId,lead.id,lead.title||lead.name,at).changes)numbers.assign(job,companyId,'ST',at);
     return one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,lead.id).id;
   }
-  return {state,act,identity,attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
+  return {state,act,identity,attachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
 }

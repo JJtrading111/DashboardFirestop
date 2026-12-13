@@ -102,6 +102,48 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const result=(await read()).jobs.filter(j=>j.sentCalc===7);
   assert.equal(result.length,1);assert.equal(result[0].acceptedCents,120010);
   assert.ok(result[0].won);assert.equal(result[0].sentAmountCents,123450);
+
+  assert.equal(result[0].projectStatus,'Wachten op order');
+  const pendingOrder=await u.act('c-noord','purchaseOrderDetail',{job:job.id});
+  assert.equal(pendingOrder.files.length,0);assert.equal(pendingOrder.canManage,true);
+  await u.act('c-noord','purchaseOrderReady',{job:job.id},409);
+  await u.act('c-noord','projectStatus',{job:job.id,status:'Ingepland'},409);
+  await u.act('c-noord','projectInfoSave',{job:job.id,status:'Ingepland'},409);
+  await u.act('c-noord','prepareProject',{job:job.id},409);
+  await u.act('c-noord','plan',{job:job.id},409);
+  await u.act('c-noord','scheduleProject',{job:job.id},409);
+  for(const prefix of ['/uren','/uren/bedrijf/c-noord']){
+    const planning=await u.request(prefix+'/api/planning?week=2027-01-04');
+    assert.ok(!planning.projects.some(row=>row.id===job.id));
+  }
+  const invite=await u.cmd('c-noord','invitation.create',{name:'Orderverwerker',email:'orders@example.test',companyId:'c-noord',role:'verkoper'});
+  const seller=browser(app);await seller.request('/api/auth/activate',{token:invite.token,name:'Orderverwerker',password});
+  const other=(await u.cmd('c-noord','company.create',{name:'Ander orderbedrijf'})).company;
+  const foreignInvite=await u.cmd(other.id,'invitation.create',{name:'Buitenstaander',email:'foreign-order@example.test',companyId:other.id,role:'verkoper'});
+  const foreign=browser(app);await foreign.request('/api/auth/activate',{token:foreignInvite.token,name:'Buitenstaander',password});
+  await foreign.act('c-noord','purchaseOrderDetail',{job:job.id},403);
+  const upload={job:job.id,company:'c-noord',fileId:randomUUID(),name:'Inkooporder Groningen.pdf',content:Buffer.from('%PDF-bestelbon').toString('base64')};
+  await foreign.request('/api/steel/purchase-order',upload,403);
+  await u.request('/api/steel/purchase-order',{...upload,content:''},400);
+  await u.request('/api/steel/purchase-order',{...upload,content:'geen geldig base64'},400);
+  let uploaded=await seller.request('/api/steel/purchase-order',upload);
+  assert.equal(uploaded.files.length,1);assert.equal(uploaded.files[0].name,upload.name);assert.equal(uploaded.files[0].actor,'Orderverwerker');
+  assert.equal(uploaded.job.projectStatus,'Wachten op order');
+  assert.ok(!('bytes' in uploaded.files[0]));
+  assert.equal((await seller.request('/api/steel/purchase-order',upload)).files.length,1);
+  await seller.request('/api/steel/purchase-order',{...upload,name:'Wijziging.pdf'},409);
+  const fileUrl='/api/steel/purchase-order?job='+job.id+'&id='+upload.fileId;
+  assert.equal((await seller.request(fileUrl)).toString(),'%PDF-bestelbon');
+  await foreign.request(fileUrl,undefined,403);
+  await seller.request('/api/steel/purchase-order?job='+job.id+'&id='+randomUUID(),undefined,404);
+  const doc={...upload,fileId:randomUUID(),name:'Inkooporder.docx',content:Buffer.from('DOCX-bestelbon').toString('base64')};
+  uploaded=await seller.request('/api/steel/purchase-order',doc);assert.equal(uploaded.files.length,2);
+  const ready=await seller.act('c-noord','purchaseOrderReady',{job:job.id});
+  assert.equal(ready.job.projectStatus,'Aan te maken');
+  await seller.act('c-noord','purchaseOrderReady',{job:job.id});
+  assert.equal((await read()).jobs.find(row=>row.id===job.id).projectStatus,'Aan te maken');
+  await seller.request('/api/steel/purchase-order',{...doc,fileId:randomUUID()},409);
+
   await u.act('c-noord','prepareProject',{job:job.id,street:'Werkstraat',number:'14',zip:'1234AB',city:'Dokkum',lat:53,lng:6});
   const withoutDates=await u.request('/uren/api/planning?week=2027-01-04');
   assert.ok(withoutDates.projects.some(p=>p.id===job.id&&p.to_day===null));
@@ -110,6 +152,9 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   assert.equal(detail.calculation.number,'26000001');
   assert.equal(detail.hours.minutes,0);
   assert.equal(detail.invoices.length,0);
+  assert.equal(detail.purchaseOrders.length,2);
+  assert.equal(detail.logbook.filter(row=>row.event.includes('klaar voor planning')).length,1);
+  assert.equal(detail.logbook.filter(row=>row.event.includes('Inkooporder toegevoegd')).length,2);
   const invoice={job:job.id,invoiceId:randomUUID(),revision:0,number:'F-2026-001',day:'2026-12-09',amount:'400,25',note:'Eerste termijn'};
   const registered=await u.act('c-noord','projectInvoiceSave',invoice);
   assert.equal(registered.invoices[0].cents,40025);
@@ -315,6 +360,9 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   await admin.act(A,'remind',{job,version:1,to:[recipients[1]]});assert.equal(sent.length,3);
   await seller.act(A,'award',{job,to:recipients[1]});
   assert.equal((await admin.state()).reports.find(r=>r.company===A).won,1);
+  assert.equal((await admin.state()).jobs.find(j=>j.id===job).projectStatus,'Wachten op order');
+  await admin.request('/api/steel/purchase-order',{company:A,job,fileId:randomUUID(),name:'Order.eml',content:Buffer.from('Orderbevestiging').toString('base64')});
+  await seller.act(A,'purchaseOrderReady',{job});
   await worker.request('/uren/api/dashboard',undefined,403);
   await foreign.act(A,'projectDetail',{job},403);
   await admin.act(A,'remind',{job,version:1,to:[recipients[0]]},409);

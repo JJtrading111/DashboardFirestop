@@ -70,6 +70,7 @@ function projectTab(data,company,tab){
       item('Projectnummer',(j.projectNumber??data.calculation?.number)||null)+item('Projectnaam',j.name)+item('Bedrijf',company)+
       item('Opdrachtgever',j.customer||j.winner)+item('Status',j.projectStatus||(j.planned?'Ingepland':'Aan te maken'))+item('Startdatum werk',date(hours?.start))+
       item('Werkadres',[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||null)+item('Omschrijving',(j.projectDescription??data.calculation?.description)||null)+'</dl>'+
+      ((data.purchaseOrders||[]).length?'<section class="pd-note"><h3>Inkooporder</h3><ul>'+data.purchaseOrders.map(file=>'<li><a href="/api/steel/purchase-order?job='+encodeURIComponent(j.id)+'&amp;id='+encodeURIComponent(file.id)+'">'+h(file.name)+'</a> · '+h(file.actor)+'</li>').join('')+'</ul></section>':'')+
       (data.canHours?'<div class="pd-info-footer"><a href="/uren/?tab=planning&amp;project='+encodeURIComponent(j.id)+'">Planning openen in Uren</a></div>':'')+
       (data.canPlan?projectInfoForm(data):'')+'</section>';
   }

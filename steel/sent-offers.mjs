@@ -125,11 +125,12 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
   function applyAcceptance(calc,nativeId,amount,acceptedAt,actor){
     const cents=Number(amount),at=Date.parse(acceptedAt);
     if(!Number.isSafeInteger(cents)||cents<=0||!Number.isFinite(at))return false;
-    const offer=one(`SELECT x.job,x.customer FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job
+    const offer=one(`SELECT x.job,x.customer,j.won FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job
       JOIN steel_settings s ON s.company=j.company AND s.native_id=x.native_id WHERE x.calc=? AND x.native_id=?`,calc,nativeId);
     if(!offer)return false;
     if(run('INSERT OR IGNORE INTO steel_accepted_offers(job,cents) VALUES(?,?)',offer.job,cents).changes){
       run('UPDATE steel_jobs SET won=coalesce(won,?),winner=coalesce(winner,?) WHERE id=?',at,offer.customer,offer.job);
+      if(!offer.won)run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',offer.job,'Wachten op order');
       createDvUpsell(offer.job,at);
       run('UPDATE steel_contacts SET due=NULL WHERE job=?',offer.job);
       run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND kind='herinnering' AND status='wacht'",offer.job);

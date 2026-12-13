@@ -11,7 +11,7 @@ export const navigationSections=[
  {key:'nieuw',access:'calculator',title:'Nieuw',shape:'plus',directRoute:'nieuw',items:[['nieuw','Nieuw','plus']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
- {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
+ {key:'projects',title:'Projecten',shape:'building',items:[['projects','Projecten','building'],['waiting-orders','Wachten op order','clock']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
 export const accessAreas=[
@@ -52,6 +52,7 @@ export function hasRouteAccess(user,route){
  if(!user||!section)return false;
  if(route==='bug-reports'&&user.role!=='hoofdbeheerder')return false;
  if(isAccessOwner(user))return true;
+ if(route==='waiting-orders')return hasRouteAccess(user,'projects')&&user.menuAccess?.['waiting-orders']!==false;
  if(route==='nieuw')return hasRouteAccess(user,'calculator')&&user.menuAccess?.nieuw!==false;
  if(route==='archive'&&!hasRouteAccess(user,'offers'))return false;
  if(route==='archive')return user.menuAccess?.archive!==false;

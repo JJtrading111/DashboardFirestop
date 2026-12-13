@@ -735,7 +735,7 @@ export function createApp(options={}){
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  function scheduledProjects(company=null){
-  return db.prepare(`SELECT j.id,coalesce(info.name,j.name) AS name,coalesce(d.start_date,date(j.created/1000,'unixepoch')) AS start_date,d.end_date,site.street,site.number,site.zip,site.city,site.lat,site.lng FROM steel_jobs j LEFT JOIN steel_project_info info ON info.job=j.id LEFT JOIN steel_project_dates d ON d.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.won IS NOT NULL AND (site.job IS NOT NULL OR d.job IS NOT NULL) AND (? IS NULL OR j.company=?)`).all(company,company);
+  return db.prepare(`SELECT j.id,coalesce(info.name,j.name) AS name,coalesce(d.start_date,date(j.created/1000,'unixepoch')) AS start_date,d.end_date,site.street,site.number,site.zip,site.city,site.lat,site.lng FROM steel_jobs j LEFT JOIN steel_project_info info ON info.job=j.id LEFT JOIN steel_project_dates d ON d.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.won IS NOT NULL AND NOT EXISTS(SELECT 1 FROM steel_project_status ps WHERE ps.job=j.id AND ps.status='Wachten op order') AND (site.job IS NOT NULL OR d.job IS NOT NULL) AND (? IS NULL OR j.company=?)`).all(company,company);
  }
  function drawingAccess(company=null){return {source:job=>steel.sentOffers.drawingSource(job,company),read:source=>steel.sentOffers.workDrawing(source)};}
  const bugs=createBugReports({db,fail});
@@ -753,7 +753,7 @@ export function createApp(options={}){
  function budgetForCompany(company){
   return project=>{
    const job=db.prepare(`SELECT j.name,j.company,v.minutes FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
-     WHERE j.id=? AND (? IS NULL OR j.company=?)`).get(project,company,company);
+     WHERE j.id=? AND NOT EXISTS(SELECT 1 FROM steel_project_status ps WHERE ps.job=j.id AND ps.status='Wachten op order') AND (? IS NULL OR j.company=?)`).get(project,company,company);
    if(!job)return null;
    const cfg=steel.settings(job.company);
    return {name:job.name,budget:job.minutes,hoursPerDay:cfg.hoursPerDay,percent:cfg.planningPercent,
@@ -768,7 +768,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['call-list-rules.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+  ...['call-list-rules.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -943,6 +943,16 @@ export function createApp(options={}){
      return json(res,200,steel.state(session.user));
     }
     if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req,4000000)));}
+    if(url.pathname==='/api/steel/purchase-order'&&req.method==='POST'){
+      csrf(req,session);rate('steel:'+session.user.id,120,60000);
+      return json(res,200,await steel.act(session,{...await body(req,14000000),action:'purchaseOrderUpload'}));
+    }
+    if(url.pathname==='/api/steel/purchase-order'&&req.method==='GET'){
+      const file=steel.purchaseOrderFile(session.user,url.searchParams.get('job'),url.searchParams.get('id'));
+      const encoded=encodeURIComponent(file.name).replace(/['()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase());
+      res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename=\"Inkooporder\"; filename*=UTF-8''"+encoded,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      res.end(file.bytes);return;
+    }
     if(url.pathname==='/api/steel/project-file'&&req.method==='GET'){
       const pdf=steel.projectFile(session.user,url.searchParams.get('job'),url.searchParams.get('id'));
       res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Meerwerk.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(pdf);return;
