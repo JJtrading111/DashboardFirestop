@@ -34,6 +34,19 @@ const preparationStatuses={
   in_behandeling:'Calculatie in behandeling',
   on_hold:'On hold'
 };
+function preparationStatusSelect(){
+  return `<select name="status">${Object.entries(preparationStatuses).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select>`;
+}
+function bindPreparationStatus(fields,today,onChange){
+  fields.followUp.required=fields.status.value==='wachten_klant';
+  fields.status.onchange=()=>{
+    const waiting=fields.status.value==='wachten_klant';
+    if(waiting&&!fields.followUp.value)fields.followUp.value=suggestedFollowUp(today);
+    if(!waiting&&fields.followUp.required)fields.followUp.value='';
+    fields.followUp.required=waiting;
+    onChange?.();
+  };
+}
 function preparationBlocked(row){
   return row.status==='wachten_op_stukken'||(row.leadId&&(!row.serverUrl||!row.customerId||!row.deadline));
 }
@@ -83,7 +96,7 @@ async function preparationDetails(root,id,today,back){
     dialog.querySelector('h2').textContent=row.name;
     message.textContent=[row.offerNumber,row.applicant].filter(Boolean).join(' · ');
     dialog.insertAdjacentHTML('beforeend',`<form>
-      <label>Status<select name="status">${Object.entries(preparationStatuses).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label>Status${preparationStatusSelect()}</label>
       <label>Verantwoordelijke calculator<select name="calculatorId"><option value="">Niet toegewezen</option>${members.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
       <label>Opvolgdatum<input name="followUp" type="date" value="${esc(row.followUp)}"></label>
       <label>Interne notitie<textarea name="note" rows="4" maxlength="4000" placeholder="Welke vraag is gesteld of welke afspraak is gemaakt?"></textarea></label>
@@ -94,13 +107,7 @@ async function preparationDetails(root,id,today,back){
     if(row.calculatorId&&!members.some(c=>c.id===row.calculatorId))
       fields.calculatorId.add(new Option('Niet meer beschikbaar',row.calculatorId));
     fields.calculatorId.value=row.calculatorId;
-    fields.followUp.required=current==='wachten_klant';
-    fields.status.onchange=()=>{
-      const waiting=fields.status.value==='wachten_klant';
-      if(waiting&&!fields.followUp.value)fields.followUp.value=suggestedFollowUp(today);
-      if(!waiting&&fields.followUp.required)fields.followUp.value='';
-      fields.followUp.required=waiting;
-    };
+    bindPreparationStatus(fields,today);
     fields.note.oninput=()=>{submit.textContent=fields.note.value.trim()?'Notitie toevoegen en opslaan':'Opslaan';};
     form.querySelector('[data-cancel]').onclick=()=>dialog.close();
     form.onsubmit=async event=>{
@@ -196,7 +203,7 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
       void preparationDetails(root,id,today,back);
     }
     create.disabled=false;
-    create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews);
+    create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews,today);
     root.querySelector('tbody').onclick=async event=>{
       const tr=event.target.closest('[data-trajectory]');
       if(tr&&(!event.target.closest('button,a')||event.target.closest('[data-detail]'))){
@@ -289,7 +296,7 @@ async function preparationDocuments(root,row,back){
     finally{busy=false;dialog.querySelectorAll('[type=submit]').forEach(b=>b.disabled=false);}
   };
 }
-function preparationForm(root,viewer,companies,start,back,previews={}) {
+function preparationForm(root,viewer,companies,start,back,previews={},today) {
   const key='calculation-preparation:'+viewer, requestId=crypto.randomUUID();
   let draft={};
   try { draft=JSON.parse(sessionStorage.getItem(key))||{}; } catch {}
@@ -307,6 +314,12 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
         <section class="nt-pair nt-choices">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
         <section class="nt-panel"><h2>Project<small data-project-status></small></h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
           <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div></section>
+        <section class="nt-panel"><h2>Opvolging</h2>
+          <div class="nt-pair">
+            <label>Status${preparationStatusSelect()}<small data-status-help></small></label>
+            <label>Opvolgdatum<input type="date" name="followUp"><small data-follow-help></small></label>
+          </div>
+        </section>
         <section class="nt-panel"><h2>Datums<small>Indieningsdatum verplicht</small></h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
       </div>
       <aside class="nt-card nt-summary" aria-label="Samenvatting"><div class="nt-panel"><h2>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small></div><dl class="nt-panel"></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
@@ -325,6 +338,9 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
   project.value=draft.name||'';
   fields.received.value=draft.received||new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date());
   fields.deadline.value=draft.deadline||'';
+  fields.status.value=Object.hasOwn(preparationStatuses,draft.status)?draft.status:'klaar_voor_calculatie';
+  fields.followUp.value=draft.followUp||'';
+  bindPreparationStatus(fields,today,changed);
   fields.customerId.value=draft.customerId||'';
   const values=()=>Object.fromEntries(new FormData(form));
   function refresh(){
@@ -350,14 +366,18 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
     help.textContent=!v.deadline?'Verplicht. De uiterste dag waarop de offerte binnen moet zijn.':!v.received?'Vul de datum van binnenkomst in.':days<0?'Let op: deze datum ligt vóór de datum van binnenkomst.':days===0?'Dezelfde dag als binnenkomst.':`${days} ${days===1?'dag':'dagen'} na binnenkomst.`;
     help.classList.toggle('nt-error',days<0);
     fields.deadline.min=v.received;
-    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
+    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
+    if(v.followUp)rows.push(['Opvolging',printDay(v.followUp)]);
+    const blocked=preparationBlocked(v);
+    find('[data-status-help]').textContent=blocked?'Sla het traject op en zet het via Stukken op server klaar voor calculatie.':'';
+    find('[data-follow-help]').textContent=fields.followUp.required?'Verplicht bij wachten op reactie van de klant.':'Optioneel';
     find('dl').innerHTML=rows.map(([label,value,empty],i)=>`<div><dt>${label}</dt><dd class="${value?'':'nt-empty'}">${i===0&&value?logo(v.company):''}${esc(value||empty)}</dd></div>`).join('');
-    const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum'].filter(Boolean);
+    const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum',fields.followUp.required&&!v.followUp&&'opvolgdatum'].filter(Boolean);
     const problem=missing.length?'Nog nodig: '+new Intl.ListFormat('nl').format(missing)+'.':v.name.trim().length<2?'Vul minstens twee tekens in bij projectnaam.':days<0?'Controleer de indieningsdatum.':'';
     const ready=find('[data-ready]');
     ready.textContent=problem||'Alles is ingevuld.';
     ready.classList.toggle('nt-ready',!problem);
-    for(const b of buttons)b.disabled=busy||!!problem;
+    for(const b of buttons)b.disabled=busy||!!problem||(b.value==='start'&&blocked);
   }
   function changed(){
     refresh();
@@ -391,7 +411,7 @@ function preparationForm(root,viewer,companies,start,back,previews={}) {
   find('[data-change]').onclick=()=>{showApplicant('');changed();search.focus();};
   search.oninput=showMatches;
   search.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='Enter'){e.preventDefault();results.querySelector('button')?.focus();}};
-  form.oninput=e=>{if(e.target!==search)changed();};
+  form.oninput=e=>{if(e.target!==search&&e.target!==fields.status)changed();};
   form.onsubmit=async e=>{
     e.preventDefault();e.stopPropagation();
     if(busy||buttons[0].disabled||!form.reportValidity())return;
