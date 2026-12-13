@@ -50,12 +50,32 @@ async function mountPreparation(root,viewer,start,notice=''){
         <button type="button" class="button secondary small" data-documents="${esc(row.id)}">${row.serverUrl?'Link wijzigen':'Stukken op server'}</button>
         ${row.status==='wachten_op_stukken'?'<button type="button" class="button secondary small" data-documents="'+esc(row.id)+'">Klaar voor calculatie</button>':''}</div></td>
       <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}" ${row.status==='wachten_op_stukken'?'disabled title="Zet het traject eerst klaar voor calculatie"':''}>Calculatie openen</button>
-      ${row.status!=='wachten_op_stukken'&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}</div></td></tr>`).join('')||
+      ${row.status!=='wachten_op_stukken'&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}
+      <button type="button" class="button secondary small" data-remove-preparation="${esc(row.id)}" aria-label="Traject ${esc(row.name)} verwijderen">Verwijderen</button></div></td></tr>`).join('')||
       '<tr><td colspan="10" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
     status.textContent=notice;
     create.disabled=false;
     create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews);
     root.querySelector('tbody').onclick=async event=>{
+      const remove=event.target.closest('[data-remove-preparation]');
+      if(remove){
+        const row=rows.find(item=>item.id===remove.dataset.removePreparation);
+        if(!row||remove.disabled)return;
+        const label=row.name+(row.offerNumber?' ('+row.offerNumber+')':'');
+        if(!window.confirm('Traject “'+label+'” verwijderen uit Nieuw?\n\nEen bestaande calculatie en de bestanden op de server blijven bewaard.'))return;
+        const actions=remove.closest('tr');
+        actions.inert=true;
+        remove.disabled=true;
+        try{
+          await preparationAction('preparationDelete',{id:row.id,revision:row.revision,openedAt:row.openedAt});
+          if(remove.isConnected)await back('Traject “'+label+'” verwijderd.');
+        }catch(error){
+          actions.inert=false;
+          remove.disabled=false;
+          status.textContent=error.message;
+        }
+        return;
+      }
       const documents=event.target.closest('[data-documents]');
       if(documents){
         const row=rows.find(item=>item.id===documents.dataset.documents);
