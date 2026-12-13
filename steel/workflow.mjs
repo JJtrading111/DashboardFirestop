@@ -60,6 +60,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       ORDER BY created,id;`);
   if(!query('PRAGMA table_info(steel_offer_details)').some(column=>column.name==='customer_ref'))db.exec('ALTER TABLE steel_offer_details ADD COLUMN customer_ref TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_sent_drawings(company TEXT NOT NULL,calc INTEGER NOT NULL,pdf BLOB NOT NULL,PRIMARY KEY(company,calc))');
   const images=mailImages(db,fail);
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
   db.exec('CREATE TABLE IF NOT EXISTS steel_reminder_profiles(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
@@ -565,9 +566,19 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(input.sender&&!gekozen)fail(403,'Deze afzender hoort niet bij jouw bedrijf.');
     if(!gekozen&&!(oud&&(mail.graphReady?.()??false)))fail(409,'Stel eerst een afzender in bij Beheer → Offertes → Afzenders voor e-mail.');
     const afzender=gekozen?.id||'';
+    const projectId=input.projectId;
+    const drawing=Number.isSafeInteger(projectId)&&projectId>0&&bijlagen.find(file=>/^werkplan_.*\.pdf$/i.test(file.filename));
+    const pdf=drawing?Buffer.from(drawing.content,'base64'):null;
     try{
-      for(const ontvanger of to)await mail.send({sender:afzender,from:gekozen?.email||oud,to:ontvanger,subject,text:bericht,
-        attachments:bijlagen,pdf:bijlagen[0]?.content,filename:bijlagen[0]?.filename});
+      for(const ontvanger of to){
+        await mail.send({sender:afzender,from:gekozen?.email||oud,to:ontvanger,subject,text:bericht,
+          attachments:bijlagen,pdf:bijlagen[0]?.content,filename:bijlagen[0]?.filename});
+        if(Number.isSafeInteger(projectId)&&projectId>0)try{
+          if(pdf?.subarray(0,5).toString('ascii')==='%PDF-'){
+            run('INSERT INTO steel_sent_drawings VALUES(?,?,?) ON CONFLICT(company,calc) DO UPDATE SET pdf=excluded.pdf',company.id,projectId,pdf);
+          }else run('DELETE FROM steel_sent_drawings WHERE company=? AND calc=?',company.id,projectId);
+        }catch(error){console.error('Verzonden tekening kon niet worden opgeslagen:',error.message);}
+      }
     }catch(error){
       if(afzender)senders?.markTested(afzender,error.message);
       fail(error.uncertain?202:502,error.message);
@@ -980,19 +991,17 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       try{return await sentOffers.accept(row.calc,row.native_id,p.cents,u.name);}
       finally{accepting.delete(j.id);}
     }
-    if(p.action==='checkDrawing'||p.action==='openOfferCalculation'){
+    if(p.action==='checkDrawing'){
+      if(!hasRouteAccess(u,'offers')||!assigned(u,cid))fail(404,'Tekening niet gevonden.');
+      return {available:!!sentDrawing(j.id,cid,false)};
+    }
+    if(p.action==='openOfferCalculation'){
       context(u,cid,'offers');
       const project=one('SELECT coalesce(v.calc,x.calc) AS calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.id=?',j.id);
-      if(p.action==='openOfferCalculation'){
-        need(u,cid,'calculeren');
-        if(!Number.isSafeInteger(project?.calc)||project.calc<1)fail(404,'Er is geen calculatie aan deze offerte gekoppeld.');
-        await ensureCalculatorCompany(session,cid);
-        return {url:calculator+'/api/dashboard/embedded-open',code:identity.issue(session,'','open',project.calc)};
-      }
-      const nativeId=settings(cid).nativeId;
-      if(!project?.calc||!nativeId)return {available:false};
-      const result=await sentOffers.checkDrawing(project.calc,nativeId);
-      return {available:result?.available===true,calc:project.calc};
+      need(u,cid,'calculeren');
+      if(!Number.isSafeInteger(project?.calc)||project.calc<1)fail(404,'Er is geen calculatie aan deze offerte gekoppeld.');
+      await ensureCalculatorCompany(session,cid);
+      return {url:calculator+'/api/dashboard/embedded-open',code:identity.issue(session,'','open',project.calc)};
     }
     if(p.action==='updateOffer'){
       need(u,cid,'aanvragen');
@@ -1156,6 +1165,20 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     fail(400,'Onbekende actie.');
   }
+  function sentDrawing(job,company,read){
+    return one(`SELECT ${read?'d.pdf':'1 AS available'} FROM steel_jobs j
+      LEFT JOIN steel_sent_offers x ON x.job=j.id
+      LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
+      JOIN steel_sent_drawings d ON d.company=j.company AND d.calc=coalesce(x.calc,v.calc)
+      WHERE j.id=? AND j.company=?`,job,company);
+  }
+  function drawingAttachment(u,id){
+    const job=one('SELECT company FROM steel_jobs WHERE id=?',id);
+    if(!job||!hasRouteAccess(u,'offers')||!assigned(u,job.company))fail(404,'Tekening niet gevonden.');
+    const drawing=sentDrawing(id,job.company,true);
+    if(!drawing)fail(404,'Er is geen verzonden tekening opgeslagen.');
+    return Buffer.from(drawing.pdf);
+  }
   function attachment(u,id,v){
     const j=one('SELECT * FROM steel_jobs WHERE id=?',id);
     if(!j||!assigned(u,j.company)||!canCalculate(u,j.company)&&!hasRouteAccess(u,'offers'))fail(404,'Offerte niet gevonden.');
@@ -1178,5 +1201,5 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(run('INSERT OR IGNORE INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',job,companyId,lead.id,lead.title||lead.name,at).changes)numbers.assign(job,companyId,'ST',at);
     return one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,lead.id).id;
   }
-  return {state,act,identity,attachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
 }

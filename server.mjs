@@ -866,7 +866,7 @@ export function createApp(options={}){
    if(url.pathname==='/api/steel/offer-mail'&&req.method==='POST'){
     // De Calculator laat offertes versturen vanaf het ingestelde afzenderadres.
     rate('calculator-mail:'+ip,60,60000);
-    return json(res,200,await steel.calculatorMail(await body(req,26*1024*1024)));
+    return json(res,200,await steel.calculatorMail(await body(req,28*1024*1024)));
    }
    if(url.pathname==='/api/steel/customers'&&req.method==='POST'){
     rate('calculator-customers:'+ip,240,60000);
@@ -956,6 +956,11 @@ export function createApp(options={}){
     if(url.pathname==='/api/steel/project-file'&&req.method==='GET'){
       const pdf=steel.projectFile(session.user,url.searchParams.get('job'),url.searchParams.get('id'));
       res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Meerwerk.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(pdf);return;
+    }
+    if(url.pathname==='/api/steel/sent-drawing'&&req.method==='GET'){
+     const pdf=steel.drawingAttachment(session.user,url.searchParams.get('job'));
+     res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="Tekening.pdf"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+     res.end(pdf);return;
     }
     if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}
     fail(404,'Onderdeel niet gevonden.');
