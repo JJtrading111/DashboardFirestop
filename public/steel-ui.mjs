@@ -1037,7 +1037,10 @@ class EmbeddedCalculator extends HTMLElement {
     try{
       const session=await (await fetch('/api/session',{cache:'no-store'})).json();
       if(session.user?.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan bij MSGroup System.');
-      const response=await fetch('/api/steel/action',{method:'POST',headers:{'content-type':'application/json','x-csrf-token':session.csrfToken},body:JSON.stringify({action:'openWorkspace'}),cache:'no-store'});
+      const params=new URLSearchParams(location.search);
+      const job=params.get('offerteCalculatie'),company=params.get('offerteBedrijf');
+      const action=job&&company?{action:'openOfferCalculation',job,company}:{action:'openWorkspace'};
+      const response=await fetch('/api/steel/action',{method:'POST',headers:{'content-type':'application/json','x-csrf-token':session.csrfToken},body:JSON.stringify(action),cache:'no-store'});
       const result=await response.json();
       if(!response.ok)throw Error(result.error||'Openen van de calculator is mislukt.');
       if(this.isConnected)this.open(result);

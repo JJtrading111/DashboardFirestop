@@ -92,6 +92,10 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const read=()=>u.request('/api/steel/state?view=offers');
   const job=(await read()).jobs.find(j=>j.sentCalc===7);
   assert.equal(job.sentAmountCents,123450);
+  const launch=await u.act('c-noord','openOfferCalculation',{job:job.id,calc:999});
+  assert.match(launch.url,/\/api\/dashboard\/embedded-open$/);
+  const target=await u.request('/api/steel/identity',{code:launch.code,purpose:'open'});
+  assert.equal(target.projectId,7);
   assert.equal((await u.state()).upsellDays,14);
   await u.act('c-noord','firstFollowup',{aanbesteding:'',opdracht:'',upsellDays:'10'});
   await u.act('c-noord','updateOffer',{job:job.id,customer:'Testklant',contactName:'Testpersoon',email:'test@example.test',phone:'0612345678',note:'Bestaande offertenotitie'});

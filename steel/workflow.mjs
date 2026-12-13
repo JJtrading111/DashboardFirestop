@@ -980,9 +980,15 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       try{return await sentOffers.accept(row.calc,row.native_id,p.cents,u.name);}
       finally{accepting.delete(j.id);}
     }
-    if(p.action==='checkDrawing'){
+    if(p.action==='checkDrawing'||p.action==='openOfferCalculation'){
       context(u,cid,'offers');
       const project=one('SELECT coalesce(v.calc,x.calc) AS calc FROM steel_jobs j LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.id=?',j.id);
+      if(p.action==='openOfferCalculation'){
+        need(u,cid,'calculeren');
+        if(!Number.isSafeInteger(project?.calc)||project.calc<1)fail(404,'Er is geen calculatie aan deze offerte gekoppeld.');
+        await ensureCalculatorCompany(session,cid);
+        return {url:calculator+'/api/dashboard/embedded-open',code:identity.issue(session,'','open',project.calc)};
+      }
       const nativeId=settings(cid).nativeId;
       if(!project?.calc||!nativeId)return {available:false};
       const result=await sentOffers.checkDrawing(project.calc,nativeId);
