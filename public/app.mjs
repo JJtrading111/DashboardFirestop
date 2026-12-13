@@ -26,37 +26,183 @@ function steelPanel(view,lead="",layout=''){
  return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(view==="dashboard"&&isChief()?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}" layout="${esc(layout)}"${preparation}></steel-workspace>`;
 }
 const preparationAction=(action,body={})=>api('/api/steel/action',{method:'POST',body:{action,...body}});
-async function mountPreparation(root,viewer,start,notice=''){
+let linkedPreparation=null;
+const preparationStatuses={
+  wachten_op_stukken:'Wachten op stukken',
+  wachten_klant:'Wachten op reactie klant',
+  klaar_voor_calculatie:'Klaar voor calculatie',
+  in_behandeling:'Calculatie in behandeling',
+  on_hold:'On hold'
+};
+function preparationBlocked(row){
+  return row.status==='wachten_op_stukken'||(row.leadId&&(!row.serverUrl||!row.customerId||!row.deadline));
+}
+function preparationStatusOf(row){
+  return row.status==='te_calculeren'?'klaar_voor_calculatie':row.status;
+}
+function preparationDue(date,today){
+  if(!date)return '–';
+  const timing=date<today?'late':date===today?'today':'later';
+  const label=timing==='late'?'Te laat · ':timing==='today'?'Vandaag · ':'';
+  return `<span class="prep-due ${timing}">${label}${esc(date.split('-').reverse().join('-'))}</span>`;
+}
+function suggestedFollowUp(today){
+  const day=new Date(today+'T12:00:00Z');
+  for(let left=3;left>0;){
+    day.setUTCDate(day.getUTCDate()+1);
+    if(day.getUTCDay()%6!==0)left--;
+  }
+  return day.toISOString().slice(0,10);
+}
+async function preparationDetails(root,id,today,back){
+  if(root.querySelector('dialog'))return;
+  const dialog=document.createElement('dialog');
+  dialog.className='offers-dialog prep-detail';
+  dialog.setAttribute('aria-label','Traject opvolgen');
+  dialog.innerHTML='<header><h2>Traject opvolgen</h2><button class="offers-dismiss" type="button" aria-label="Sluiten">×</button></header><p role="status">Traject laden…</p>';
+  root.append(dialog);
+  dialog.onclose=()=>dialog.remove();
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.showModal();
+  const message=dialog.querySelector('p');
+  try{
+    const {row,members,events}=await preparationAction('preparationDetail',{id});
+    if(!dialog.open)return;
+    const current=preparationStatusOf(row);
+    const changeNames={status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
+    function describe(key,value){
+      if(!value)return 'Geen';
+      if(key==='status')return preparationStatuses[value==='te_calculeren'?'klaar_voor_calculatie':value];
+      return key==='followUp'?value.split('-').reverse().join('-'):value;
+    }
+    function history(event){
+      const changes=Object.entries(event.changes).map(([key,[before,after]])=>
+        `<div>${changeNames[key]} · ${esc(describe(key,before))} → ${esc(describe(key,after))}</div>`).join('');
+      return `<li><strong>${esc(event.author)}</strong> · ${esc(new Date(event.created).toLocaleString('nl-NL',{timeZone:'Europe/Amsterdam',dateStyle:'short',timeStyle:'short'}))}${changes}${event.note?`<p>${esc(event.note)}</p>`:''}</li>`;
+    }
+    dialog.querySelector('h2').textContent=row.name;
+    message.textContent=[row.offerNumber,row.applicant].filter(Boolean).join(' · ');
+    dialog.insertAdjacentHTML('beforeend',`<form>
+      <label>Status<select name="status">${Object.entries(preparationStatuses).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
+      <label>Verantwoordelijke calculator<select name="calculatorId"><option value="">Niet toegewezen</option>${members.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Opvolgdatum<input name="followUp" type="date" value="${esc(row.followUp)}"></label>
+      <label>Interne notitie<textarea name="note" rows="4" maxlength="4000" placeholder="Welke vraag is gesteld of welke afspraak is gemaakt?"></textarea></label>
+      <p role="alert"></p><div class="preparation-actions"><button type="submit" class="offers-primary">Opslaan</button><button type="button" class="button secondary" data-cancel>Annuleren</button></div>
+      </form><h3>Geschiedenis</h3><ol>${events.map(history).join('')||'<li>Nog geen notities of wijzigingen.</li>'}</ol>`);
+    const form=dialog.querySelector('form'),fields=form.elements,submit=form.querySelector('[type=submit]');
+    fields.status.value=current;
+    if(row.calculatorId&&!members.some(c=>c.id===row.calculatorId))
+      fields.calculatorId.add(new Option('Niet meer beschikbaar',row.calculatorId));
+    fields.calculatorId.value=row.calculatorId;
+    fields.followUp.required=current==='wachten_klant';
+    fields.status.onchange=()=>{
+      const waiting=fields.status.value==='wachten_klant';
+      if(waiting&&!fields.followUp.value)fields.followUp.value=suggestedFollowUp(today);
+      if(!waiting&&fields.followUp.required)fields.followUp.value='';
+      fields.followUp.required=waiting;
+    };
+    fields.note.oninput=()=>{submit.textContent=fields.note.value.trim()?'Notitie toevoegen en opslaan':'Opslaan';};
+    form.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(submit.disabled)return;
+      const data=Object.fromEntries(new FormData(form));
+      submit.disabled=true;
+      dialog.oncancel=e=>e.preventDefault();
+      dialog.querySelectorAll('button').forEach(button=>button.disabled=true);
+      try{
+        await preparationAction('preparationUpdate',{id,revision:row.revision,...data});
+        dialog.close();
+        if(root.isConnected)await back('Traject bijgewerkt.');
+      }catch(error){
+        form.querySelector('[role=alert]').textContent=error.message;
+        dialog.oncancel=null;
+        dialog.querySelectorAll('button').forEach(button=>button.disabled=false);
+      }
+    };
+  }catch(error){message.textContent=error.message;}
+}
+async function showPreparationFollowUps(){
+  const slot=document.querySelector('[data-prep-followups]');
+  if(!slot)return;
+  try{
+    const {rows,today}=await preparationAction('preparationFollowUps');
+    if(!slot.isConnected)return;
+    const visible=rows.filter(row=>!isChief()||controlekamerState.companyId==='all'||row.company===controlekamerState.companyId);
+    slot.hidden=!visible.length;
+    slot.innerHTML=`<h2>Trajecten opvolgen (${visible.length})</h2><div>${visible.map(row=>`<button type="button" data-follow="${esc(row.id)}">${preparationDue(row.followUp,today)}<strong>${esc(row.name)}</strong><span>${esc(state.companies.find(c=>c.id===row.company)?.name)} · ${esc(row.offerNumber)}</span><span>${esc(row.calculator||'Niet toegewezen')}</span></button>`).join('')}</div>`;
+    slot.onclick=event=>{
+      const button=event.target.closest('[data-follow]');
+      if(button){linkedPreparation=button.dataset.follow;navTo('nieuw');}
+    };
+  }catch(error){
+    if(slot.isConnected&&error.status!==403){slot.hidden=false;slot.textContent=error.message;}
+  }
+}
+async function mountPreparation(root,viewer,start,notice='',filter='all'){
   root.innerHTML=`<header class="offers-header"><h1>Nieuw</h1><button type="button" class="offers-primary" data-new disabled><span aria-hidden="true">+</span> Nieuw traject</button></header>
     <div class="offers-toolbar"><strong data-count></strong><button type="button" class="button secondary" data-refresh>Vernieuwen</button></div>
-    <p role="status"></p><div class="offers-table-frame"><div class="offers-scroll" tabindex="0" aria-label="Nieuwe trajecten"><table><thead><tr>
-    ${['ST/DV','Bedrijf','Offertenummer','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Stukken','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
+    <div class="prep-filters" aria-label="Filter op status"></div><p role="status"></p><div class="offers-table-frame"><div class="offers-scroll" tabindex="0" aria-label="Nieuwe trajecten"><table><thead><tr>
+    ${['ST/DV','Bedrijf','Offertenummer','Projectnaam','Aanvrager','Datum binnenkomst','Indieningsdatum','Status','Opvolgdatum','Calculator','Stukken','Actie'].map(label=>'<th scope="col">'+label+'</th>').join('')}
     </tr></thead><tbody></tbody></table></div></div>`;
   const create=root.querySelector('[data-new]'),refresh=root.querySelector('[data-refresh]'),status=root.querySelector('[role=status]');
-  const back=(message='')=>mountPreparation(root,viewer,start,typeof message==='string'?message:'');
+  const back=(message='')=>mountPreparation(root,viewer,start,typeof message==='string'?message:'',filter);
   refresh.onclick=()=>back();
   status.textContent='Trajecten laden…';
   try{
-    const {companies,rows,today,previews={},offerCompanies=[]}=await preparationAction('preparationList');
+    const {companies,rows,today,previews={},offerCompanies=[],calculators={}}=await preparationAction('preparationList');
     if(!create.isConnected)return;
     const names=new Map(companies.map(c=>[c.id,c.name]));
     const date=value=>value?value.split('-').reverse().join('-'):'–';
     root.querySelector('[data-count]').textContent=rows.length+' '+(rows.length===1?'traject':'trajecten');
-    root.querySelector('tbody').innerHTML=rows.map(row=>`<tr>
+    root.querySelector('tbody').innerHTML=rows.map(row=>`<tr data-trajectory="${esc(row.id)}">
       <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span>${row.projectType?'<span class="offer-request">'+(row.projectType==='opdracht'?'Opdracht':'Aanbesteding')+'</span>':''}</td>
-      <td>${esc(names.get(row.company))}</td><td>${esc(row.offerNumber||'–')}</td><td><strong>${esc(row.name)}</strong></td><td>${esc(row.applicant)}</td>
-      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td>${row.status==='wachten_op_stukken'?'Wachten op stukken':row.openedAt?'Calculator geopend':row.status==='klaar_voor_calculatie'?'Klaar voor calculatie':'Te calculeren'}${row.deadline&&row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
+      <td>${esc(names.get(row.company))}</td><td>${esc(row.offerNumber||'–')}</td><td><button type="button" class="prep-name" data-detail>${esc(row.name)}</button></td><td>${esc(row.applicant)}</td>
+      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td><span class="prep-status ${preparationStatusOf(row)}">${preparationStatuses[preparationStatusOf(row)]}</span>${row.deadline&&row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
+      <td>${preparationDue(row.followUp,today)}</td><td>${esc(calculators[row.company]?.find(c=>c.id===row.calculatorId)?.name||'Niet toegewezen')}</td>
       <td><div class="preparation-actions">${row.serverUrl?'<a class="button secondary small" href="'+esc(row.serverUrl)+'" target="_blank" rel="noopener noreferrer">Stukken op server</a>':''}
         <button type="button" class="button secondary small" data-documents="${esc(row.id)}">${row.serverUrl?'Link wijzigen':'Stukken op server'}</button>
         ${row.status==='wachten_op_stukken'?'<button type="button" class="button secondary small" data-documents="'+esc(row.id)+'">Klaar voor calculatie</button>':''}</div></td>
-      <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}" ${row.status==='wachten_op_stukken'?'disabled title="Zet het traject eerst klaar voor calculatie"':''}>Calculatie openen</button>
-      ${row.status!=='wachten_op_stukken'&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}
+      <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}" ${preparationBlocked(row)?'disabled title="Zet het traject eerst klaar voor calculatie"':''}>Calculatie openen</button>
+      ${!preparationBlocked(row)&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}
       <button type="button" class="button secondary small" data-remove-preparation="${esc(row.id)}" aria-label="Traject ${esc(row.name)} verwijderen">Verwijderen</button></div></td></tr>`).join('')||
-      '<tr><td colspan="10" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
-    status.textContent=notice;
+      '<tr><td colspan="12" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
+    const filters=root.querySelector('.prep-filters');
+    const groups={all:'Alle trajecten',...preparationStatuses};
+    filters.innerHTML=Object.entries(groups).map(([key,label])=>{
+      const count=rows.filter(row=>key==='all'||preparationStatusOf(row)===key).length;
+      return `<button type="button" data-filter="${key}">${label} (${count})</button>`;
+    }).join('');
+    function applyFilter(key){
+      filter=key;
+      for(const button of filters.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.filter===key));
+      const trs=root.querySelectorAll('[data-trajectory]');
+      let shown=0;
+      rows.forEach((row,index)=>{
+        trs[index].hidden=key!=='all'&&preparationStatusOf(row)!==key;
+        if(!trs[index].hidden)shown++;
+      });
+      status.textContent=rows.length&&!shown?'Geen trajecten met deze status.':'';
+    }
+    filters.onclick=event=>{
+      const button=event.target.closest('button');
+      if(button)applyFilter(button.dataset.filter);
+    };
+    applyFilter(filter);
+    if(notice)status.textContent=notice;
+    if(linkedPreparation){
+      const id=linkedPreparation;
+      linkedPreparation=null;
+      void preparationDetails(root,id,today,back);
+    }
     create.disabled=false;
     create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews);
     root.querySelector('tbody').onclick=async event=>{
+      const tr=event.target.closest('[data-trajectory]');
+      if(tr&&(!event.target.closest('button,a')||event.target.closest('[data-detail]'))){
+        void preparationDetails(root,tr.dataset.trajectory,today,back);
+        return;
+      }
       const remove=event.target.closest('[data-remove-preparation]');
       if(remove){
         const row=rows.find(item=>item.id===remove.dataset.removePreparation);
@@ -1005,6 +1151,7 @@ function render(){
    if(!Number.isSafeInteger(data.nativeCompanyId)||data.nativeCompanyId<=0)throw Error('Het gekozen bedrijf kon niet worden overgenomen. Open het traject opnieuw.');
    preparedCalculation={viewer:ui.userId,data};navTo('calculator');
   });
+  if(ui.route==='dashboard')void showPreparationFollowUps();
   const crm=$('[data-crm-view]');
   directoryView=crm?.dataset.crmView==='customers'?mountCustomers(crm,{api}):
    crm?.dataset.crmView==='dv-products'?mountDvProducts(crm,{api}):undefined;
@@ -1035,7 +1182,10 @@ function render(){
 }
 function renderPage(){if(hasCompanyScope(currentUser())&&!state.companies.length&&!['customers','dv-products'].includes(ui.route))return heading('Geen bedrijven toegewezen','Je beheerder kan bedrijven toewijzen onder Beheer → Gebruikers.');if(!canOpenRoute(ui.route))return heading('Geen toegang','Kies een beschikbaar onderdeel in het menu.');if(!state.companies.length&&['leads','kanban','calls','callbacks','feed'].includes(ui.route))return heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om leads op te volgen.',btn('Bedrijf toevoegen','new-company','primary'));switch(ui.route){case'seller-overview':return !company().id?heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om het verkopersoverzicht te bekijken.',btn('Bedrijf toevoegen','new-company','primary')):sellerDashboardPage();case'leads':return leadsPage();case'kanban':return kanbanPage();case'calls':return callsPage();case'callbacks':return callbacksPage();case'feed':return feedPage();case'reports':return reportsPage();case'sources':return sourcesPage();case'logbook':return sourceLogbookPage();case'deleted-leads':return deletedLeadsPage();case'all-companies':return adminOverviewPage();case'team':return teamPage();case'users':return usersPage();case'settings':return settingsPage();case'bug-reports':return heading('Bugmeldingen','Verzamel en behandel meldingen uit alle bedrijven.')+'<section data-bug-admin></section>';case'offer-settings':return steelPanel('offer-settings');case'archive':return steelPanel('archive');case'offers':return steelPanel('offers');case'customers':case'customer-fields':case'dv-products':return '<section data-crm-view="'+esc(ui.route)+'" data-viewer="'+esc(ui.userId)+'" data-company="'+esc(ui.companyId)+'"></section>';case'projects':return steelPanel('projects');case'waiting-orders':return steelPanel('waiting-orders');case'uren':if(!isAccessOwner(currentUser())&&!currentUser().urenRole)return heading('Uren','Vraag de hoofdbeheerder om je een urenrol te geven.');if(hasCompanyScope(currentUser())&&state.companies.length>1)return heading('Uren','Urenwerkplekken van je toegewezen bedrijven.')+state.companies.map(c=>'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(c.id)+'/index.html" target="_blank" rel="noopener">'+esc(c.name)+'</a>').join(' ');return (isChief()?steelPanel('hours'):'')+'<div data-hours-slot></div>';case'nieuw':return '<section class="offers-page preparation-page" data-preparation-view data-viewer="'+esc(ui.userId)+'"></section>';case'calculator':return calculatorPage();default:return dashboardPage();}}
 function myCallCounter(){const counts=state.myCallList;return counts&&canOpenRoute('calls')?'<section class="cl-counter" data-call-counter><div><strong>Mijn bellijst · '+counts.total+'</strong><p>'+counts.overdue+' achterstallig · '+counts.new+' nieuwe leads beschikbaar</p></div><a class="button primary" href="#calls" data-route="calls">Open mijn bellijst</a></section>':'';}
-function dashboardPage(){return myCallCounter()+dashboardPageBase();}
+function dashboardPage(){
+ const followUps=canOpenRoute('nieuw')&&canOpenRoute('calculator')?'<section class="panel prep-followups" data-prep-followups hidden></section>':'';
+ return myCallCounter()+followUps+dashboardPageBase();
+}
 function dashboardPageBase(){if(hasCompanyScope(currentUser())&&state.companies.length>1&&!isChief())return heading('Overzicht','Opvolging bij je toegewezen bedrijven.')+state.companies.map(c=>{const leads=state.leads.filter(l=>isLeadVisibleToCompany(state,l.id,c.id,currentUser().id)),open=allOpenCompanyCallbacks().filter(cb=>cb.companyId===c.id);return '<section class="panel"><div class="panel-head"><h2>'+esc(c.name)+'</h2><span>'+open.length+' open terugbelafspraken</span></div>'+leadTable(filteredLeads(c,leads).slice(0,8),true,c)+'</section>';}).join('')+steelPanel('dashboard');return isChief()?controlekamerPage():sellerDashboardPage()+steelPanel('dashboard');}
 function sellerDashboardPage(){const all=workspaceLeads(),available=all.filter(l=>eligible(l).allowed),todo=callbacks(),due=todo.filter(c=>new Date(c.dueAt)<=Date.now()),commitments=all.filter(l=>work(l).commitment).length,calc=all.filter(l=>work(l).calculation).length;return `${heading('Elke kans in beeld.','Van eerste signaal naar een goed gesprek. Dit is je werkvoorraad voor vandaag.',btn(`${icon('plus')} Nieuwe lead`,'new-lead','primary'))}<div class="stats-grid">${stat('Centrale leads',all.length,`${leadSources().length} bronnen`,'layers','blue')}${stat('Nu te bellen',available.length,`${all.length-available.length} binnen de belwachttijd`,'phone','green')}${stat('Terugbelafspraken',todo.length,`${due.length} vragen nu aandacht`,'calendar','amber')}${stat('Toezeggingen',commitments,`${calc} klaar voor calculatie`,'chart','blue')}</div><div class="content-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">AAN DE SLAG</div><h2>Kansen om op te pakken</h2></div><button class="button ghost small" data-route="leads">Alle leads bekijken</button></div><div class="filter-row dashboard-filters"><div class="tabs"><button class="tab ${ui.availability==='all'?'active':''}" data-action="dash-filter" data-value="all">Alle kansen</button><button class="tab ${ui.availability==='available'?'active':''}" data-action="dash-filter" data-value="available">Nu belbaar</button><button class="tab ${ui.owner==='me'?'active':''}" data-action="dash-filter" data-value="me">Mijn leads</button></div></div>${leadTable(filteredLeads().slice(0,6),true)}<div class="panel-bottom"><span>${filteredLeads().length} kansen in je selectie</span><button class="button secondary small" data-route="calls">${icon('phone')} Open mijn bellijst</button></div></section><div class="dashboard-right"><section class="panel"><div class="panel-head"><h2>Je terugbelmomenten</h2><span class="badge amber">${due.length} openstaand</span></div><div class="panel-body callback-list">${todo.slice(0,3).map(c=>callbackCard(c)).join('')||'<p class="muted">Je planning is helemaal bij.</p>'}</div><button class="panel-link" data-route="callbacks">Bekijk de volledige planning</button></section><section class="panel"><div class="panel-head"><h2>Laatste signalen</h2>${icon('activity')}</div><div class="news-list">${feedItems().slice(0,3).map(newsItem).join('')}</div><button class="panel-link" data-route="feed">Open de nieuwsfeed</button></section></div></div><section class="sources-strip"><div>${icon('link')}<strong>Je bronnen, op één plek</strong><span class="muted">Beheer de importinstellingen per bron.</span></div><div>${leadSources().map(s=>`${sourceBadge(s.id)}<span class="muted source-demo">${sourceImportStatus(s).label}</span>`).join('')}${canSee('sources')?'<button class="button ghost small" data-route="sources">Beheer bronnen</button>':''}</div></section>`;}
 const adminActivityNames={call:'Belmoment',note:'Notitie',status:'Statuswijziging',followup:'Terugbelafspraak',update:'Wijziging',source:'Bronupdate',result:'Resultaat'};
@@ -1900,7 +2050,7 @@ document.addEventListener('click',async e=>{
    }
    case'ck-company':if(isControlekamer()&&(target.dataset.companyId==='all'||state.companies.some(c=>c.id===target.dataset.companyId))){
     const companyId=target.hasAttribute('data-toggle-company')&&controlekamerState.companyId===target.dataset.companyId?'all':target.dataset.companyId;
-    if(companyId!==controlekamerState.companyId){controlekamerState.companyId=companyId;controlekamerState.showAll=false;renderControlekamerContent(target,{replay:true});}
+    if(companyId!==controlekamerState.companyId){controlekamerState.companyId=companyId;void showPreparationFollowUps();controlekamerState.showAll=false;renderControlekamerContent(target,{replay:true});}
    }break;
    case'ck-sales':if(isControlekamer()){
     controlekamerState.salesExpanded=!controlekamerState.salesExpanded;
