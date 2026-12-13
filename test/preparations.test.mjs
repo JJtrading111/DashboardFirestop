@@ -91,3 +91,39 @@ test('Opgeslagen traject is overdraagbaar binnen het bedrijf en blijft uniek bij
   }finally{db.close();}
 });
 
+
+test('Verwijderen uit Nieuw beschermt gewijzigde trajecten, offertes en bestaande calculaties',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const customers={linkedName:()=> 'Bouw BV',list:()=>({customers:[]})};
+    const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
+    const queue=preparationQueue(db,customers,fail,numbers);
+    const companies=[{id:'a'}];
+    const entry={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Project Noord',kind:'DV',customerId:'klant',received:'2026-12-06',deadline:'2027-01-11'};
+    const saved=queue.save(entry,companies);
+    const initial=queue.get(entry.id);
+    assert.throws(()=>queue.remove(initial,[{id:'b'}]),{status:404});
+    const intake=await queue.open(entry.id,companies,()=>17);
+    assert.throws(()=>queue.remove(initial,companies),{status:409});
+    const opened=queue.get(entry.id);
+    assert.throws(()=>queue.remove({...opened,revision:99},companies),{status:409});
+    queue.remove(opened,companies);
+    queue.remove(opened,companies);
+    assert.deepEqual(queue.list(companies).rows,[]);
+    assert.equal(queue.get(entry.id),undefined);
+    assert.throws(()=>queue.save(entry,companies),{status:409});
+    assert.throws(()=>queue.documents(opened,companies),{status:404});
+    await assert.rejects(queue.open(entry.id,companies,()=>17),{status:404});
+    assert.equal(queue.forCalculator('a',entry.name,'klant',intake).offerNumber,saved.offerNumber);
+    assert.notEqual(numbers.preview('a','DV'),saved.offerNumber);
+    const lead={id:'lead',title:'Nieuwbouw',organization:'Bouw BV'};
+    const first=queue.requestLead(lead,'a',entry.received);
+    queue.remove(queue.get(first.id),companies);
+    const second=queue.requestLead(lead,'a',entry.received);
+    assert.notEqual(second.id,first.id);
+    queue.link(second.id,'offerte');
+    assert.throws(()=>queue.remove(queue.get(second.id),companies),{status:409});
+  } finally {db.close();}
+});
