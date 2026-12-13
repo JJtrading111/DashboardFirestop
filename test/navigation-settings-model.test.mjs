@@ -8,7 +8,7 @@ const user=(role='verkoper',extra={})=>({id:'person',companyId:'c-noord',role,..
 test('menu order is deterministic, non-mutating and appends sections and items missing from saved preferences',()=>{
  const original=JSON.stringify(navigationSections),settings={navigationOrder:{sections:['calculator','management'],items:{sales:['reports','dashboard','calls'],management:['settings','team']}}};
  const result=orderedNavigation(settings);
- assert.deepEqual(result.map(section=>section.key),['home','calculator','management','calls','sales','nieuw','offers','archive','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['home','calculator','management','calls','sales','nieuw','offers','projects','uren']);
  assert.equal(result[0].directRoute,'dashboard');
  assert.deepEqual(result.find(section=>section.key==='sales').items.map(([route])=>route),['reports','leads','kanban','callbacks','feed']);
  assert.equal(result.find(section=>section.key==='calls').directRoute,'calls');
@@ -23,7 +23,7 @@ test('menu order is deterministic, non-mutating and appends sections and items m
 test('old, malformed or partially stale stored menu order safely falls back to known routes',()=>{
  for(const settings of [undefined,null,{}, {navigationOrder:null},{navigationOrder:{sections:'invalid',items:[]}}])assert.deepEqual(orderedNavigation(settings).map(section=>section.key),navigationSections.map(section=>section.key));
  const result=orderedNavigation({navigationOrder:{sections:['unknown','management','home','management',null],items:{sales:['calls','unknown','calls',3],management:['calculator','settings']}}});
- assert.deepEqual(result.map(section=>section.key),['home','management','calls','sales','nieuw','calculator','offers','archive','customers','dv-products','projects','uren']);
+ assert.deepEqual(result.map(section=>section.key),['home','management','calls','sales','nieuw','calculator','offers','projects','uren']);
  assert.equal(result[2].items[0][0],'calls');assert.equal(result[1].items[0][0],'settings');
  assert.equal(new Set(result.flatMap(section=>section.items.map(([route])=>route))).size,routes.length);
 });
@@ -70,4 +70,18 @@ test('the original administrator keeps access even when old or injected preferen
  const owner=user('hoofdbeheerder',{id:'u-admin',sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,customers:false,'dv-products':false,uren:false},menuAccess:Object.fromEntries(routes.map(route=>[route,false]))});
  assert.equal(isAccessOwner(owner),true);assert.equal(isNavigationAdmin(owner),true);assert.equal(hasAccessRestrictions(owner),false);
  for(const route of routes)assert.equal(hasRouteAccess(owner,route),true,route);
+});
+
+test('saved standalone links move into Beheer once and keep their original permissions',()=>{
+ const moved=['customers','dv-products','archive'];
+ const groups=orderedNavigation({navigationOrder:{sections:[...moved,'management'],items:{management:['users']}}});
+ const management=groups.find(group=>group.key==='management');
+ for(const route of moved){
+  assert.equal(groups.some(group=>group.key===route),false);
+  assert.equal(management.items.filter(([id])=>id===route).length,1);
+ }
+ const seller=user('verkoper',{sectionAccess:{settings:false,customers:true,'dv-products':true,offers:false}});
+ assert.equal(hasRouteAccess(seller,'customers'),true);
+ assert.equal(hasRouteAccess(seller,'dv-products'),true);
+ assert.equal(hasRouteAccess(seller,'archive'),false);
 });

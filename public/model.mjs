@@ -7,13 +7,10 @@ export const navigationSections=[
  {key:'home',access:'leads',title:'Controlekamer',shape:'grid',directRoute:'dashboard',items:[['dashboard','Controlekamer','grid']]},
  {key:'calls',access:'leads',title:'Mijn bellijst',shape:'phone',directRoute:'calls',items:[['calls','Mijn bellijst','phone']]},
  {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
- {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customer-fields','Klantvelden','settings'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]},
+ {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]},
  {key:'nieuw',access:'calculator',title:'Nieuw',shape:'plus',directRoute:'nieuw',items:[['nieuw','Nieuw','plus']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
- {key:'archive',access:'offers',title:'Archief',shape:'layers',directRoute:'archive',items:[['archive','Archief','layers']]},
- {key:'customers',title:'Klanten bestand',shape:'users',directRoute:'customers',items:[['customers','Klanten bestand','users']]},
- {key:'dv-products',title:'Producten DV',shape:'layers',directRoute:'dv-products',items:[['dv-products','Producten DV','layers']]},
  {key:'projects',title:'Projecten',shape:'building',directRoute:'projects',items:[['projects','Projecten','building']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]}
 ];
@@ -22,10 +19,13 @@ export const accessAreas=[
  {key:'sources',title:'Bronnen en logboek',description:'Bronkoppelingen, importbeheer en het logboek.',enabled:true},
  {key:'people',title:'Bedrijven en gebruikers',description:'Bedrijfsbeheer, gebruikersgegevens en uitnodigingen.',enabled:true},
  {key:'settings',title:'Instellingen',description:'De pagina voor dashboardinstellingen.',enabled:true},
- ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:['offers','projects','customers'].includes(key)}))
+ {key:'customers',title:'Klantenbestand',enabled:true},
+ {key:'dv-products',title:'Producten DV',enabled:false},
+ ...navigationSections.filter(section=>section.access===undefined).map(({key,title,chiefOnly})=>({key,title,chiefOnly,enabled:['offers','projects'].includes(key)}))
 ];
 
 const routeAccess={
+ customers:'customers','dv-products':'dv-products',archive:'offers',
  'seller-overview':'leads','all-companies':'leads','deleted-leads':'leads',
  sources:'sources',logbook:'sources',team:'people',users:'people',settings:'settings','customer-fields':'settings','offer-settings':'settings','bug-reports':'settings'
 };
