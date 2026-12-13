@@ -19,6 +19,8 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       db.exec('ALTER TABLE calculation_preparations ADD COLUMN '+name+' '+type);
   }
   const columns=db.prepare('PRAGMA table_info(calculation_preparations)').all();
+  if(!columns.some(c=>c.name==='contactId'))
+    db.exec('ALTER TABLE calculation_preparations ADD COLUMN contactId TEXT');
   if(!columns.some(c=>c.name==='calculatorId'))
     db.exec("ALTER TABLE calculation_preparations ADD COLUMN calculatorId TEXT NOT NULL DEFAULT ''");
   if(!columns.some(c=>c.name==='followUp')){
@@ -45,6 +47,12 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
+  function contacts(customerId){
+    if(typeof customerId!=='string'||!customerStore.linkedName(customerId))fail(400,'Kies een actieve aanvrager.');
+    return customerStore.details(customerId).contacts.map(({id,values})=>({
+      id,name:[values.firstName,values.lastName].filter(Boolean).join(' ').trim(),email:values.email||''
+    })).filter(person=>person.name).sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+  }
   function validateStatus(status,followUp){
     if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
       fail(400,'Kies een geldige status.');
@@ -58,6 +66,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     return row;
   }
   return {
+    contacts,
     detail(id,companies){
       const row=accessible(id,companies);
       const events=db.prepare('SELECT created,author,note,changes FROM preparation_events WHERE preparation=? ORDER BY eventId DESC').all(id);
@@ -171,12 +180,14 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(typeof p.id!=='string'||!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(p.id))fail(400,'Ongeldig trajectnummer.');
       const applicant=typeof p.customerId==='string'&&customerStore.linkedName(p.customerId);
       if(!applicant)fail(400,'Kies een actief bedrijf uit het klantenbestand.');
+      if(!p.contactId||!contacts(p.customerId).some(person=>person.id===p.contactId))
+        fail(400,'Kies een contactpersoon van de geselecteerde aanvrager.');
       const projectType=p.projectType===undefined?'aanbesteding':p.projectType;
       if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
       const {status='klaar_voor_calculatie',followUp=''}=p;
       validateStatus(status,followUp);
-      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType,status,followUp};
-      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,status,followUp,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,projectType,status,followUp};
+      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,projectType,status,followUp,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
       if(inserted.changes){
         const changes={status:['',status]};
         if(followUp)changes.followUp=['',followUp];
@@ -207,7 +218,8 @@ export function preparationQueue(db, customerStore, fail, numbers) {
         if(starting)record(id,user,{status:['klaar_voor_calculatie','in_behandeling']});
       });
       const {kind,name,customerId,received,deadline}=row;
-      return {kind,name,customerId,received,deadline,...(row.offerNumber?{offerNumber:row.offerNumber}:{}),...(row.projectType?{projectType:row.projectType}:{}),nativeCompanyId,preparationId:id};
+      const contactId=row.contactId&&contacts(customerId).find(person=>person.id===row.contactId)?.id;
+      return {kind,name,customerId,received,deadline,...(contactId?{contactId}:{}),...(row.offerNumber?{offerNumber:row.offerNumber}:{}),...(row.projectType?{projectType:row.projectType}:{}),nativeCompanyId,preparationId:id};
     }
   };
 }
