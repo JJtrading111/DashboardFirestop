@@ -45,6 +45,12 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
+  function validateStatus(status,followUp){
+    if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
+      fail(400,'Kies een geldige status.');
+    if(typeof followUp!=='string'||(followUp&&!validDay(followUp))||(status==='wachten_klant'&&!followUp))
+      fail(400,'Vul een geldige opvolgdatum in.');
+  }
   function accessible(id,companies){
     const row=typeof id==='string'&&active.get(id);
     if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
@@ -61,10 +67,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const row=accessible(p.id,companies);
       if(row.revision!==p.revision)fail(409,'Dit traject is gewijzigd. Open het opnieuw om de laatste gegevens te zien.');
       const {status,calculatorId,followUp}=p;
-      if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
-        fail(400,'Kies een geldige status.');
-      if(typeof followUp!=='string'||(followUp&&!validDay(followUp))||(status==='wachten_klant'&&!followUp))
-        fail(400,'Vul een geldige opvolgdatum in.');
+      validateStatus(status,followUp);
       if(typeof p.note!=='string'||p.note.length>4000)fail(400,'Een notitie mag maximaal 4000 tekens bevatten.');
       const assignee=calculators.find(c=>c.id===calculatorId);
       if(typeof calculatorId!=='string'||(calculatorId&&calculatorId!==row.calculatorId&&!assignee))
@@ -170,9 +173,15 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(!applicant)fail(400,'Kies een actief bedrijf uit het klantenbestand.');
       const projectType=p.projectType===undefined?'aanbesteding':p.projectType;
       if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
-      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType};
-      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
-      if(inserted.changes)record(p.id,user,{status:['','klaar_voor_calculatie']});
+      const {status='klaar_voor_calculatie',followUp=''}=p;
+      validateStatus(status,followUp);
+      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType,status,followUp};
+      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,status,followUp,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      if(inserted.changes){
+        const changes={status:['',status]};
+        if(followUp)changes.followUp=['',followUp];
+        record(p.id,user,changes);
+      }
       const saved=active.get(p.id);
       if(!saved)fail(409,'Dit traject is verwijderd. Open het overzicht opnieuw.');
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
