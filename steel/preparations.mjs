@@ -18,6 +18,22 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(c=>c.name===name))
       db.exec('ALTER TABLE calculation_preparations ADD COLUMN '+name+' '+type);
   }
+  const columns=db.prepare('PRAGMA table_info(calculation_preparations)').all();
+  if(!columns.some(c=>c.name==='calculatorId'))
+    db.exec("ALTER TABLE calculation_preparations ADD COLUMN calculatorId TEXT NOT NULL DEFAULT ''");
+  if(!columns.some(c=>c.name==='followUp')){
+    db.exec("UPDATE calculation_preparations SET status='in_behandeling' WHERE openedAt IS NOT NULL AND status!='wachten_op_stukken'");
+    db.exec("ALTER TABLE calculation_preparations ADD COLUMN followUp TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS preparation_events (
+    eventId INTEGER PRIMARY KEY, preparation TEXT NOT NULL, created INTEGER NOT NULL,
+    actor TEXT NOT NULL, author TEXT NOT NULL, note TEXT NOT NULL, changes TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS preparation_history ON preparation_events(preparation,eventId);`);
+  const log=db.prepare('INSERT INTO preparation_events(preparation,created,actor,author,note,changes) VALUES(?,?,?,?,?,?)');
+  function record(id,user,changes,note=''){
+    log.run(id,Date.now(),user?.id||'',user?.name||'Systeem',note,JSON.stringify(changes));
+  }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS preparation_lead ON calculation_preparations(company,leadId) WHERE leadId IS NOT NULL');
   const get = db.prepare('SELECT * FROM calculation_preparations WHERE id=?');
   const active = db.prepare('SELECT * FROM calculation_preparations WHERE id=? AND deletedAt IS NULL');
@@ -29,9 +45,47 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
+  function accessible(id,companies){
+    const row=typeof id==='string'&&active.get(id);
+    if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
+    if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+    return row;
+  }
   return {
+    detail(id,companies){
+      const row=accessible(id,companies);
+      const events=db.prepare('SELECT created,author,note,changes FROM preparation_events WHERE preparation=? ORDER BY eventId DESC').all(id);
+      return {row,events:events.map(event=>({...event,changes:JSON.parse(event.changes)}))};
+    },
+    update(p,companies,user,calculators){
+      const row=accessible(p.id,companies);
+      if(row.revision!==p.revision)fail(409,'Dit traject is gewijzigd. Open het opnieuw om de laatste gegevens te zien.');
+      const {status,calculatorId,followUp}=p;
+      if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
+        fail(400,'Kies een geldige status.');
+      if(typeof followUp!=='string'||(followUp&&!validDay(followUp))||(status==='wachten_klant'&&!followUp))
+        fail(400,'Vul een geldige opvolgdatum in.');
+      if(typeof p.note!=='string'||p.note.length>4000)fail(400,'Een notitie mag maximaal 4000 tekens bevatten.');
+      const assignee=calculators.find(c=>c.id===calculatorId);
+      if(typeof calculatorId!=='string'||(calculatorId&&calculatorId!==row.calculatorId&&!assignee))
+        fail(400,'Kies een beschikbare calculator voor dit bedrijf.');
+      const previous=row.status==='te_calculeren'?'klaar_voor_calculatie':row.status;
+      if(['klaar_voor_calculatie','in_behandeling'].includes(status)&&status!==previous&&
+        (!row.customerId||!row.deadline||((row.leadId||previous==='wachten_op_stukken')&&!row.serverUrl)))
+        fail(409,'Vul eerst de gegevens aan via Stukken op server.');
+      const changes={};
+      if(previous!==status)changes.status=[previous,status];
+      if(row.followUp!==followUp)changes.followUp=[row.followUp,followUp];
+      if(row.calculatorId!==calculatorId)changes.calculator=[calculators.find(c=>c.id===row.calculatorId)?.name||'',assignee?.name||''];
+      const note=p.note.trim();
+      if(!note&&!Object.keys(changes).length)return {id:row.id};
+      db.prepare('UPDATE calculation_preparations SET status=?,followUp=?,calculatorId=?,revision=revision+1 WHERE id=?')
+        .run(status,followUp,calculatorId,row.id);
+      record(row.id,user,changes,note);
+      return {id:row.id};
+    },
     get:id=>active.get(id),
-    requestLead(lead,company,today){
+    requestLead(lead,company,today,user){
       const existing=db.prepare('SELECT id FROM calculation_preparations WHERE company=? AND leadId=?').get(company,lead.id);
       if(existing)return {id:existing.id};
       const applicant=String(lead.organization||'').trim();
@@ -41,6 +95,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
         VALUES(?,?,'ST',?,?,?,?,?,?,?,'wachten_op_stukken')`).run(id,company,lead.title||lead.name,matches.length===1?matches[0].id:'',applicant,today,'',at,lead.id);
       const offerNumber=numbers.assign('prep:'+id,company,'ST',at);
       db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,id);
+      record(id,user,{status:['','wachten_op_stukken']});
       return {id};
     },
     remove(p,companies){
@@ -54,7 +109,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       db.prepare('UPDATE calculation_preparations SET deletedAt=?,leadId=NULL,revision=revision+1 WHERE id=?').run(Date.now(),row.id);
       return {id:row.id};
     },
-    documents(p,companies){
+    documents(p,companies,user){
       const row=typeof p.id==='string'&&active.get(p.id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
@@ -75,9 +130,15 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(deadline&&(!validDay(deadline)||deadline<row.received))fail(400,'Controleer de indieningsdatum.');
       const ready=p.ready===true;
       if(ready&&(!serverUrl||!applicant||!deadline))fail(400,'Vul de serverlink, aanvrager en indieningsdatum in voordat je het traject klaarzet.');
-      const status=ready?'klaar_voor_calculatie':row.status==='klaar_voor_calculatie'&&(!serverUrl||!applicant||!deadline)?'wachten_op_stukken':row.status;
-      db.prepare('UPDATE calculation_preparations SET serverUrl=?,customerId=?,applicant=?,deadline=?,status=?,revision=revision+1 WHERE id=? AND revision=?')
-        .run(serverUrl,customerId,applicant||row.applicant,deadline,status,row.id,p.revision);
+      const missing=(!serverUrl&&(row.leadId||row.serverUrl))||!applicant||!deadline;
+      const needsDocuments=['klaar_voor_calculatie','in_behandeling'].includes(row.status)&&missing;
+      const status=ready?'klaar_voor_calculatie':needsDocuments?'wachten_op_stukken':row.status;
+      db.prepare('UPDATE calculation_preparations SET serverUrl=?,customerId=?,applicant=?,deadline=?,status=?,followUp=?,revision=revision+1 WHERE id=? AND revision=?')
+        .run(serverUrl,customerId,applicant||row.applicant,deadline,status,ready?'':row.followUp,row.id,p.revision);
+      const changes={};
+      if(status!==row.status)changes.status=[row.status,status];
+      if(ready&&row.followUp)changes.followUp=[row.followUp,''];
+      if(Object.keys(changes).length)record(row.id,user,changes);
       return {id:row.id,status};
     },
     forCalculator(company, name, customerId, intake){
@@ -100,7 +161,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const rows=pending.all(JSON.stringify(ids));
       return {companies:companies.map(({id,name})=>({id,name})),rows};
     },
-    save(p,companies){
+    save(p,companies,user){
       if(!companies.some(c=>c.id===p.company))fail(403,'Kies een bedrijf waarvoor je mag calculeren.');
       const name=typeof p.name==='string'?p.name.trim():'';
       if(!['ST','DV'].includes(p.kind)||name.length<2||name.length>254||!validDay(p.received)||!validDay(p.deadline)||p.deadline<p.received)fail(400,'Controleer de soort, projectnaam en datums.');
@@ -110,7 +171,8 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const projectType=p.projectType===undefined?'aanbesteding':p.projectType;
       if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
       const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType};
-      db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      if(inserted.changes)record(p.id,user,{status:['','klaar_voor_calculatie']});
       const saved=active.get(p.id);
       if(!saved)fail(409,'Dit traject is verwijderd. Open het overzicht opnieuw.');
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
@@ -118,18 +180,23 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(!saved.offerNumber)db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,saved.id);
       return {id:saved.id,offerNumber};
     },
-    async open(id,companies,resolveCompany){
+    async open(id,companies,resolveCompany,user,transaction=fn=>fn()){
       const row=typeof id==='string'&&active.get(id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
-      if(row.status==='wachten_op_stukken')fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
+      if(row.status==='wachten_op_stukken'||(row.leadId&&(!row.serverUrl||!row.customerId||!row.deadline)))fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       if(!customerStore.linkedName(row.customerId))fail(409,'De aanvrager staat niet meer in het klantenbestand.');
       const nativeCompanyId=await resolveCompany(row.company);
       if(!Number.isSafeInteger(nativeCompanyId)||nativeCompanyId<=0)fail(409,'Koppel dit bedrijf eerst aan een calculatorbedrijf in Beheer.');
       const latest=active.get(id);
       if(latest?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(latest?.revision!==row.revision||latest?.status==='wachten_op_stukken')fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
-      db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
+      transaction(()=>{
+        const starting=['te_calculeren','klaar_voor_calculatie'].includes(row.status);
+        db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?),status=?,revision=revision+? WHERE id=?')
+          .run(Date.now(),starting?'in_behandeling':row.status,starting?1:0,id);
+        if(starting)record(id,user,{status:['klaar_voor_calculatie','in_behandeling']});
+      });
       const {kind,name,customerId,received,deadline}=row;
       return {kind,name,customerId,received,deadline,...(row.offerNumber?{offerNumber:row.offerNumber}:{}),...(row.projectType?{projectType:row.projectType}:{}),nativeCompanyId,preparationId:id};
     }
