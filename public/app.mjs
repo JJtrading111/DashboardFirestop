@@ -313,7 +313,14 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
         <section>${choice('company','Bedrijf',companies.map(c=>[c.id,c.name,logo(c.id)]))}</section>
         <section class="nt-pair nt-choices">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
         <section class="nt-panel"><h2>Project<small data-project-status></small></h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
-          <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div></section>
+          <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div>
+          <div class="nt-contact">
+            <label for="nt-person">Contactpersoon <small>Verplicht</small></label>
+            <select id="nt-person" name="contactId" required disabled aria-describedby="nt-person-help"><option value="">Kies eerst een aanvrager</option></select>
+            <small id="nt-person-help" role="status"></small>
+            <button type="button" class="button secondary" data-retry-contacts hidden>Opnieuw laden</button>
+          </div>
+        </section>
         <section class="nt-panel"><h2>Opvolging</h2>
           <div class="nt-pair">
             <label>Status${preparationStatusSelect()}<small data-status-help></small></label>
@@ -329,6 +336,8 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   const project=fields.namedItem('name'), search=find('#applicant-search'), results=find('#applicant-list'), buttons=[...form.querySelectorAll('[type=submit]')];
   const message=find('[data-message]'), selected=find('[data-selected]'), retry=find('[data-retry]');
   let applicants=[], busy=false;
+  const personSelect=fields.contactId, personHelp=find('#nt-person-help'), retryContacts=find('[data-retry-contacts]');
+  let people=[], contactRequest=0;
   const dateFormat=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   const printDay=v=>v?dateFormat.format(new Date(v+'T12:00:00Z')).replaceAll('.',''):'';
   const normalize=v=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
@@ -354,7 +363,8 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
       label.classList.toggle('nt-pending',!value);
     }
     const projectStatus=find('[data-project-status]');
-    const complete=v.name.trim().length>=2&&!!customer;
+    const person=people.find(c=>c.id===v.contactId);
+    const complete=v.name.trim().length>=2&&!!customer&&!!person;
     projectStatus.textContent=complete?'Ingevuld':'Nog invullen';
     projectStatus.classList.toggle('nt-pending',!complete);
     const number=previews[v.company]?.[v.kind];
@@ -366,13 +376,13 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     help.textContent=!v.deadline?'Verplicht. De uiterste dag waarop de offerte binnen moet zijn.':!v.received?'Vul de datum van binnenkomst in.':days<0?'Let op: deze datum ligt vóór de datum van binnenkomst.':days===0?'Dezelfde dag als binnenkomst.':`${days} ${days===1?'dag':'dagen'} na binnenkomst.`;
     help.classList.toggle('nt-error',days<0);
     fields.deadline.min=v.received;
-    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
+    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Contactpersoon',person?.name,customer?'nog kiezen':'eerst aanvrager kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
     if(v.followUp)rows.push(['Opvolging',printDay(v.followUp)]);
     const blocked=preparationBlocked(v);
     find('[data-status-help]').textContent=blocked?'Sla het traject op en zet het via Stukken op server klaar voor calculatie.':'';
     find('[data-follow-help]').textContent=fields.followUp.required?'Verplicht bij wachten op reactie van de klant.':'Optioneel';
     find('dl').innerHTML=rows.map(([label,value,empty],i)=>`<div><dt>${label}</dt><dd class="${value?'':'nt-empty'}">${i===0&&value?logo(v.company):''}${esc(value||empty)}</dd></div>`).join('');
-    const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum',fields.followUp.required&&!v.followUp&&'opvolgdatum'].filter(Boolean);
+    const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!person&&'contactpersoon',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum',fields.followUp.required&&!v.followUp&&'opvolgdatum'].filter(Boolean);
     const problem=missing.length?'Nog nodig: '+new Intl.ListFormat('nl').format(missing)+'.':v.name.trim().length<2?'Vul minstens twee tekens in bij projectnaam.':days<0?'Controleer de indieningsdatum.':'';
     const ready=find('[data-ready]');
     ready.textContent=problem||'Alles is ingevuld.';
@@ -389,9 +399,39 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     results.innerHTML=matches.map(c=>`<button type="button" data-applicant="${esc(c.id)}"><strong>${esc(c.name)}</strong><span>${esc(c.city)}</span></button>`).join('');
     find('[data-search-status]').textContent=!terms.length?'Typ een paar letters om in het klantenbestand te zoeken.':!matches.length?'Geen aanvrager gevonden met deze zoekterm.':`${matches.length} ${matches.length===1?'resultaat':'resultaten'}. Klik om te kiezen.`;
   }
-  function showApplicant(id){
+  async function loadContacts(customerId,preferredId){
+    const request=++contactRequest;
+    people=[];
+    retryContacts.hidden=true;
+    personSelect.disabled=true;
+    personSelect.replaceChildren(new Option(customerId?'Contactpersonen laden…':'Kies eerst een aanvrager',''));
+    personHelp.textContent='';
+    if(!customerId)return;
+    try{
+      const contacts=await preparationAction('preparationContacts',{customerId});
+      if(request!==contactRequest||!form.isConnected)return;
+      people=contacts;
+      personSelect.replaceChildren(new Option(people.length?'Kies een contactpersoon':'Geen contactpersonen beschikbaar',''));
+      for(const person of people){
+        personSelect.add(new Option([person.name,person.email].filter(Boolean).join(' · '),person.id));
+      }
+      personSelect.disabled=!people.length;
+      if(people.some(person=>person.id===preferredId))personSelect.value=preferredId;
+      if(!people.length)personHelp.textContent='Voeg eerst een contactpersoon toe bij deze aanvrager in het klantenbestand.';
+      retryContacts.hidden=!!people.length;
+      refresh();
+    }catch(error){
+      if(request!==contactRequest||!form.isConnected)return;
+      personSelect.replaceChildren(new Option('Laden mislukt',''));
+      personHelp.textContent=error.message;
+      retryContacts.hidden=false;
+    }
+  }
+  retryContacts.onclick=()=>loadContacts(fields.customerId.value,draft.contactId);
+  function showApplicant(id,preferredId){
     const c=applicants.find(item=>item.id===id);
     fields.customerId.value=c?.id||'';
+    void loadContacts(fields.customerId.value,preferredId);
     selected.hidden=!c;
     find('[data-lookup]').hidden=!!c;
     selected.querySelector('span').innerHTML=c?`<strong>${esc(c.name)}</strong><small>${esc(c.city)}</small>`:'';
@@ -448,7 +488,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
       applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=>({...c,searchText:normalize(c.name+' '+(c.city||''))}));
       search.disabled=!customers.length;
       message.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
-      showApplicant(fields.customerId.value);refresh();
+      showApplicant(fields.customerId.value,draft.contactId);refresh();
     } catch(error){message.textContent=error.message;retry.hidden=false;}
   }
   retry.onclick=load;
