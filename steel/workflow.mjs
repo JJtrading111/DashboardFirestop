@@ -637,19 +637,36 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
     if(cid&&!withinCompanyScope(u,cid))fail(403,'Dit bedrijf is niet toegewezen.');
-    if(['preparationList','preparationSave','preparationOpen','preparationDocuments','preparationDelete'].includes(p.action)){
+    if(['preparationList','preparationSave','preparationOpen','preparationDocuments','preparationDelete','preparationDetail','preparationUpdate','preparationFollowUps'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id));
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
+      const calculators=company=>s.users.filter(member=>member.status==='actief'&&canCalculate(member,company)&&hasRouteAccess(member,'nieuw'))
+        .map(({id,name})=>({id,name}));
+      if(p.action==='preparationDetail'||p.action==='preparationUpdate'){
+        const row=typeof p.id==='string'&&preparations.get(p.id);
+        if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
+        const members=calculators(row.company);
+        if(p.action==='preparationDetail')return {...preparations.detail(p.id,companies),members};
+        return transaction(()=>preparations.update(p,companies,u,members));
+      }
+      if(p.action==='preparationFollowUps'){
+        const names=new Map(s.users.map(member=>[member.id,member.name]));
+        const rows=preparations.list(companies).rows.filter(row=>row.followUp)
+          .map(({id,name,company,followUp,calculatorId,offerNumber})=>({id,name,company,followUp,calculator:names.get(calculatorId)||'',offerNumber}))
+          .sort((a,b)=>a.followUp.localeCompare(b.followUp));
+        return {today:projectDay.format(ts()),rows};
+      }
       if(p.action==='preparationList')return {...preparations.list(companies),today:projectDay.format(ts()),
+        calculators:Object.fromEntries(companies.map(c=>[c.id,calculators(c.id)])),
         previews:Object.fromEntries(companies.map(c=>[c.id,{ST:numbers.preview(c.id,'ST'),DV:numbers.preview(c.id,'DV')}])),
         offerCompanies:companies.filter(c=>allowed(u,c.id,'aanvragen')).map(c=>c.id)};
-      if(p.action==='preparationSave')return transaction(()=>preparations.save(p,companies));
+      if(p.action==='preparationSave')return transaction(()=>preparations.save(p,companies,u));
       if(p.action==='preparationDelete')return transaction(()=>preparations.remove(p,companies));
-      if(p.action==='preparationDocuments')return transaction(()=>preparations.documents(p,companies));
+      if(p.action==='preparationDocuments')return transaction(()=>preparations.documents(p,companies,u));
       return preparations.open(p.id,companies,async companyId=>{
         await ensureCalculatorCompany(session,companyId);
         return settings(companyId).nativeId;
-      });
+      },u,transaction);
     }
     if(p.action==='calculationApplicants'){
       if(!hasRouteAccess(u,'nieuw')||!s.companies.some(c=>canCalculate(u,c.id)))fail(403,'Je hebt geen calculatierechten.');
@@ -777,14 +794,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return transaction(()=>{
         const existing=one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,lead.id);
         if(existing)return {id:existing.id,existingOffer:true};
-        return preparations.requestLead(lead,cid,projectDay.format(ts()));
+        return preparations.requestLead(lead,cid,projectDay.format(ts()),u);
       });
     }
     if(p.action==='createOffer'){
       need(u,cid,'aanvragen');
       const preparation=typeof p.preparationId==='string'&&p.preparationId?preparations.get(p.preparationId):null;
       if(p.preparationId&&(!hasRouteAccess(u,'nieuw')||!canCalculate(u,cid)||preparation?.company!==cid))fail(404,'Traject niet gevonden.');
-      if(preparation?.status==='wachten_op_stukken')fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
+      if(preparation?.status==='wachten_op_stukken'||(preparation?.leadId&&(!preparation.serverUrl||!preparation.customerId||!preparation.deadline)))fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       const kind=preparation?.kind??p.offerType;
       if(!['ST','DV'].includes(kind))fail(400,'Kies offertesoort ST of DV.');
       if(!p.requestType)fail(400,'Kies Aanbesteding of Opdracht.');
