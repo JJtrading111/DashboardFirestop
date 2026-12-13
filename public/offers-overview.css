@@ -281,7 +281,24 @@
 .nt-page .nt-summary [value=start]:enabled {background:white;border:1px solid #cdd3db;color:#14181f}
 .nt-page .nt-summary [value=save]:enabled {background:#1f4fd8;color:white}
 .nt-page .nt-summary button:disabled {opacity:1;box-shadow:none}
-.nt-fields section+section {border-top:1px solid #e1e5eb;padding-top:21px;margin-top:21px}
+.nt-fields section+section {margin-top:24px}
+.nt-page .nt-panel {
+  background:#f7f8fa;
+  border:1px solid #dfe4ec;
+  border-radius:12px;
+  padding:18px;
+  min-width:0;
+}
+.nt-fields .nt-choices {gap:24px}
+.nt-fields .nt-panel :is(legend,h2) {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 12px;
+  width:100%;
+}
+.nt-fields .nt-panel small.nt-pending {color:#6b4400;font-weight:600}
 .nt-page h2,.nt-page legend {font:650 18px/1.3 "Space Grotesk",sans-serif;margin:0 0 12px;padding:0}
 .nt-group {min-width:0;border:0;margin:0;padding:0}
 .nt-pair,.nt-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -289,7 +306,7 @@
 .nt-page .nt-choice {min-width:0;min-height:68px;display:grid;grid-template-columns:40px minmax(0,1fr) 20px;align-items:center;gap:8px;text-align:left;padding:8px;border:1px solid #cdd3db;border-radius:10px;background:white;color:#14181f;transition:transform .12s}
 .nt-choice strong {font-size:15px;font-weight:600;overflow-wrap:anywhere}
 .nt-page .nt-choice:hover {border-color:#14181f;transform:translateY(-1px)}
-.nt-page .nt-choice[aria-pressed=true],.nt-selected {border:1px solid #14181f;box-shadow:inset 0 0 0 1px #14181f;background:#f3f5f8}
+.nt-page .nt-choice[aria-pressed=true],.nt-selected {border:1px solid #14181f;box-shadow:inset 0 0 0 1px #14181f;background:#fff}
 .nt-badge,.nt-radio {display:grid;place-items:center}
 .nt-badge {width:40px;height:40px;border-radius:8px;background:#eef1f5;font-weight:700}
 .nt-choice[data-group=company] .nt-badge {background:#fff}
@@ -315,8 +332,9 @@
 .nt-summary h2 {font:600 12px Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:#56606e;margin:0}
 .nt-summary output {display:block;font:700 32px/1.3 "Space Grotesk",sans-serif;overflow-wrap:anywhere;margin:6px 0}
 .nt-summary output.nt-empty,.nt-summary dd.nt-empty {color:#56606e;font-weight:400}
-.nt-summary dl {padding:14px 0;margin:18px 0;border-block:1px solid #e1e5eb}
-.nt-summary dl div {display:flex;justify-content:space-between;gap:12px;padding:5px 0}
+.nt-summary dl.nt-panel {padding:4px 18px;margin:16px 0}
+.nt-summary dl div+div {border-top:1px solid #dfe4ec}
+.nt-summary dl div {display:flex;justify-content:space-between;gap:12px;padding:12px 0}
 .nt-summary dt {color:#56606e}
 .nt-summary dd {margin:0;text-align:right;font-weight:650;overflow-wrap:anywhere}
 .nt-summary dd img {width:25px;height:22px;object-fit:contain;vertical-align:middle;margin-right:6px}
@@ -326,9 +344,15 @@
 .nt-summary button:disabled {background:#e4e8ee;color:#56606e;border:1px solid #e1e5eb;cursor:not-allowed}
 .nt-summary [data-message]:empty {display:none}
 .nt-page .nt-error {color:#b42318}
-@container (min-width:410px) and (max-width:830px) {
+@container (min-width:448px) and (max-width:920px) {
   .nt-fields .nt-options {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@container (max-width:830px) {.nt-fields .nt-pair {grid-template-columns:1fr}}
+@container (max-width:920px) {.nt-fields .nt-choices {grid-template-columns:1fr}}
+@container (max-width:620px) {
+  .nt-fields .nt-pair {grid-template-columns:1fr}
+  .nt-fields .nt-panel {padding:14px}
+  .nt-fields section+section {margin-top:16px}
+  .nt-fields .nt-choices {gap:16px}
+}
 @media(max-width:920px) {.nt-layout {grid-template-columns:1fr}.nt-summary {width:100%;max-width:420px}}
 @media(max-width:570px) {.nt-page .offers-header {align-items:flex-start;flex-direction:column}.nt-card {padding:16px}}
