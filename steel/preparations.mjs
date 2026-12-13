@@ -14,22 +14,23 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     db.exec("ALTER TABLE calculation_preparations ADD COLUMN projectType TEXT CHECK(projectType IN ('aanbesteding','opdracht'))");
   if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(c=>c.name==='offerNumber'))
     db.exec('ALTER TABLE calculation_preparations ADD COLUMN offerNumber TEXT');
-  for(const [name,type] of [['leadId','TEXT'],['status',"TEXT NOT NULL DEFAULT 'te_calculeren'"],['serverUrl',"TEXT NOT NULL DEFAULT ''"],['revision','INTEGER NOT NULL DEFAULT 0']]){
+  for(const [name,type] of [['deletedAt','INTEGER'],['leadId','TEXT'],['status',"TEXT NOT NULL DEFAULT 'te_calculeren'"],['serverUrl',"TEXT NOT NULL DEFAULT ''"],['revision','INTEGER NOT NULL DEFAULT 0']]){
     if(!db.prepare('PRAGMA table_info(calculation_preparations)').all().some(c=>c.name===name))
       db.exec('ALTER TABLE calculation_preparations ADD COLUMN '+name+' '+type);
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS preparation_lead ON calculation_preparations(company,leadId) WHERE leadId IS NOT NULL');
   const get = db.prepare('SELECT * FROM calculation_preparations WHERE id=?');
-  const pending = db.prepare('SELECT * FROM calculation_preparations WHERE offerId IS NULL AND company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id');
+  const active = db.prepare('SELECT * FROM calculation_preparations WHERE id=? AND deletedAt IS NULL');
+  const pending = db.prepare('SELECT * FROM calculation_preparations WHERE deletedAt IS NULL AND offerId IS NULL AND company IN (SELECT value FROM json_each(?)) ORDER BY deadline, createdAt, id');
   const oldMatch = db.prepare(`SELECT * FROM calculation_preparations
-    WHERE company=? AND kind=? AND customerId=? AND name=? AND received=? AND deadline=? LIMIT 2`);
+    WHERE deletedAt IS NULL AND company=? AND kind=? AND customerId=? AND name=? AND received=? AND deadline=? LIMIT 2`);
   const validDay = value => {
     if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
   return {
-    get:id=>get.get(id),
+    get:id=>active.get(id),
     requestLead(lead,company,today){
       const existing=db.prepare('SELECT id FROM calculation_preparations WHERE company=? AND leadId=?').get(company,lead.id);
       if(existing)return {id:existing.id};
@@ -42,8 +43,19 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,id);
       return {id};
     },
-    documents(p,companies){
+    remove(p,companies){
       const row=typeof p.id==='string'&&get.get(p.id);
+      if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
+      if(row.deletedAt!=null)return {id:row.id};
+      if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
+      if(p.revision!==row.revision||p.openedAt!==row.openedAt)
+        fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
+      // Release the lead for a new request. Keep the number for an existing calculator intake.
+      db.prepare('UPDATE calculation_preparations SET deletedAt=?,leadId=NULL,revision=revision+1 WHERE id=?').run(Date.now(),row.id);
+      return {id:row.id};
+    },
+    documents(p,companies){
+      const row=typeof p.id==='string'&&active.get(p.id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(!Number.isSafeInteger(p.revision)||p.revision!==row.revision)fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
@@ -99,21 +111,22 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
       const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,received:p.received,deadline:p.deadline,projectType};
       db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,received,deadline,projectType,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
-      const saved=get.get(p.id);
+      const saved=active.get(p.id);
+      if(!saved)fail(409,'Dit traject is verwijderd. Open het overzicht opnieuw.');
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
       const offerNumber=saved.offerNumber||numbers.assign('prep:'+saved.id,saved.company,saved.kind,saved.createdAt);
       if(!saved.offerNumber)db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,saved.id);
       return {id:saved.id,offerNumber};
     },
     async open(id,companies,resolveCompany){
-      const row=typeof id==='string'&&get.get(id);
+      const row=typeof id==='string'&&active.get(id);
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(row.status==='wachten_op_stukken')fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       if(!customerStore.linkedName(row.customerId))fail(409,'De aanvrager staat niet meer in het klantenbestand.');
       const nativeCompanyId=await resolveCompany(row.company);
       if(!Number.isSafeInteger(nativeCompanyId)||nativeCompanyId<=0)fail(409,'Koppel dit bedrijf eerst aan een calculatorbedrijf in Beheer.');
-      const latest=get.get(id);
+      const latest=active.get(id);
       if(latest?.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(latest?.revision!==row.revision||latest?.status==='wachten_op_stukken')fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
       db.prepare('UPDATE calculation_preparations SET openedAt=coalesce(openedAt,?) WHERE id=?').run(Date.now(),id);
