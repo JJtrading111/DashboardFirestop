@@ -1,5 +1,5 @@
 import {buildLeadActivity,getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,hasCompanyScope,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin} from './model.mjs';
-import {mountCustomers,mountCustomerFields} from './customers-ui.mjs';
+import {mountCustomers,mountCustomerFields,openNewCustomerDialog,openNewContactDialog} from './customers-ui.mjs';
 import {mountDvProducts} from './dv-products-ui.mjs';
 import {dashboardUpdates} from './dashboard-updates.mjs';
 import {mountCallList,mountCallListSettings} from './call-list-ui.mjs';
@@ -313,11 +313,14 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
         <section>${choice('company','Bedrijf',companies.map(c=>[c.id,c.name,logo(c.id)]))}</section>
         <section class="nt-pair nt-choices">${choice('kind','Soort',Object.entries(kinds).map(([value,label])=>[value,value,value,label]))}${choice('projectType','Projecttype',Object.entries(types).map(([value,label])=>[value,label,icon(value==='opdracht'?'check':'building')]))}</section>
         <section class="nt-panel"><h2>Project<small data-project-status></small></h2><div class="nt-pair"><label>Projectnaam<input name="name" required minlength="2" maxlength="254" placeholder="Bijvoorbeeld: Distributiecentrum Heerenveen-Zuid"></label>
-          <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small></div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div>
+          <div><label for="applicant-search">Aanvrager</label><input type="hidden" name="customerId"><div data-lookup><div class="nt-search">${icon('search')}<input id="applicant-search" type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off" aria-controls="applicant-list" disabled></div><div id="applicant-list"></div><small data-search-status role="status"></small>
+            <button type="button" class="button secondary small" data-add-applicant aria-haspopup="dialog" hidden>+ Nieuwe klant toevoegen</button>
+          </div><div class="nt-selected" data-selected hidden><span></span><button type="button" class="button secondary" data-change>Wijzigen</button></div></div></div>
           <div class="nt-contact">
             <label for="nt-person">Contactpersoon <small>Verplicht</small></label>
             <select id="nt-person" name="contactId" required disabled aria-describedby="nt-person-help"><option value="">Kies eerst een aanvrager</option></select>
             <small id="nt-person-help" role="status"></small>
+            <button type="button" class="button secondary small" data-add-person aria-haspopup="dialog" hidden>+ Nieuwe contactpersoon</button>
             <button type="button" class="button secondary" data-retry-contacts hidden>Opnieuw laden</button>
           </div>
         </section>
@@ -338,6 +341,52 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   let applicants=[], busy=false;
   const personSelect=fields.contactId, personHelp=find('#nt-person-help'), retryContacts=find('[data-retry-contacts]');
   let people=[], contactRequest=0;
+  const addApplicant=find('[data-add-applicant]'),addPerson=find('[data-add-person]');
+  const canCreate=canOpenRoute('customers');
+  const directoryApi=(path,body)=>api('/api/'+path,body?{method:'POST',body}:{method:'GET'});
+  const searchable=c=>({...c,searchText:normalize(c.name+' '+(c.city||''))});
+  let definitions;
+  async function createInDirectory(button){
+    if(button.disabled||!canCreate)return;
+    const customerId=fields.customerId.value;
+    button.disabled=true;
+    try{
+      definitions??=(await directoryApi('customers')).definitions;
+      if(!form.isConnected||customerId!==fields.customerId.value||busy)return;
+      if(button===addApplicant){
+        openNewCustomerDialog(root,{
+          fields:definitions.customer,name:search.value.trim(),api:directoryApi,
+          onSelect:customer=>{
+            if(!form.isConnected)return;
+            const {id,values}=customer;
+            applicants=applicants.filter(c=>c.id!==id);
+            applicants.push(searchable({id,name:values.name,city:values.city}));
+            applicants.sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+            search.disabled=false;
+            message.textContent='';
+            showApplicant(id);
+            changed();
+            addPerson.focus();
+          }
+        });
+      }else{
+        openNewContactDialog(root,{
+          fields:definitions.contact,customer:{id:customerId},api:directoryApi,
+          onSelect:async result=>{
+            if(!form.isConnected||fields.customerId.value!==customerId)return;
+            await loadContacts(customerId,result.contactId);
+            if(!form.isConnected||fields.customerId.value!==customerId)return;
+            changed();
+            personSelect.focus();
+          }
+        });
+      }
+    }catch(error){
+      (button===addApplicant?find('[data-search-status]'):personHelp).textContent=error.message;
+    }finally{button.disabled=false;}
+  }
+  addApplicant.onclick=()=>createInDirectory(addApplicant);
+  addPerson.onclick=()=>createInDirectory(addPerson);
   const dateFormat=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   const printDay=v=>v?dateFormat.format(new Date(v+'T12:00:00Z')).replaceAll('.',''):'';
   const normalize=v=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
@@ -406,6 +455,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     personSelect.disabled=true;
     personSelect.replaceChildren(new Option(customerId?'Contactpersonen laden…':'Kies eerst een aanvrager',''));
     personHelp.textContent='';
+    addPerson.hidden=!customerId||!canCreate;
     if(!customerId)return;
     try{
       const contacts=await preparationAction('preparationContacts',{customerId});
@@ -417,7 +467,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
       }
       personSelect.disabled=!people.length;
       if(people.some(person=>person.id===preferredId))personSelect.value=preferredId;
-      if(!people.length)personHelp.textContent='Voeg eerst een contactpersoon toe bij deze aanvrager in het klantenbestand.';
+      if(!people.length)personHelp.textContent=canCreate?'Voeg een contactpersoon toe voor deze aanvrager.':'Voeg eerst een contactpersoon toe bij deze aanvrager in het klantenbestand.';
       retryContacts.hidden=!!people.length;
       refresh();
     }catch(error){
@@ -485,8 +535,9 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     try{
       const customers=await preparationAction('calculationApplicants');
       if(!form.isConnected)return;
-      applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(c=>({...c,searchText:normalize(c.name+' '+(c.city||''))}));
-      search.disabled=!customers.length;
+      applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(searchable);
+      addApplicant.hidden=!canCreate;
+      search.disabled=!customers.length&&!canCreate;
       message.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
       showApplicant(fields.customerId.value,draft.contactId);refresh();
     } catch(error){message.textContent=error.message;retry.hidden=false;}
