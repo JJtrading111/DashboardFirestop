@@ -1,3 +1,4 @@
+import {openNewCustomerDialog} from './customers-ui.mjs';
 import {offerRow, offerToday, relativeContact} from './offers-overview.mjs';
 
 const esc = value => String(value ?? '').replace(/[<>&"']/g, c => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[c]));
@@ -36,7 +37,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
       <h2 id="offer-picker-title">Klantenbestand</h2>
       <label>Zoek een klant<input type="search" data-customer-search placeholder="Bedrijfsnaam, plaats of postcode"></label>
       <div data-customer-results></div>
-      <footer><button type="button" data-manual>Handmatig invullen</button><button type="button" data-picker-cancel>Annuleren</button></footer>
+      <footer><button type="button" data-create-customer>Nieuwe klant</button><button type="button" data-manual>Handmatig invullen</button><button type="button" data-picker-cancel>Annuleren</button></footer>
     </dialog>
     <dialog class="offer-loss" aria-labelledby="loss-title"><h2 id="loss-title">Offerte niet gekregen</h2><p>${esc(row.number)} · ${esc(job.name)}</p>
     ${job.calc?'<p>Na bevestiging gaat de gekoppelde offerte ook naar Archief in de Calculator.</p>':''}
@@ -131,6 +132,14 @@ export function showOfferDetail(host,dialog,job,canEdit){
         q('[data-book]').onclick=()=>{search.value='';renderList();picker.showModal();search.focus();};
         search.oninput=renderList;
         results.onclick=e=>{const button=e.target.closest('[data-pick]');if(button)choose(button.dataset.pick);};
+        q('[data-create-customer]').onclick=()=>{
+          picker.close();
+          openNewCustomerDialog(dialog,{fields:data.definitions.customer,name:search.value.trim()||el.customer.value,
+            api:host.api.bind(host),onSelect:customer=>{
+              if(!customers.some(item=>item.id===customer.id))customers.push(customer);
+              if(select.value!==customer.id){select.value=customer.id;select.onchange();}
+            }});
+        };
         q('[data-manual]').onclick=()=>choose('');
         q('[data-picker-cancel]').onclick=()=>picker.close();
       }

@@ -1,6 +1,7 @@
 import {isWaitingOrder,waitingOrdersShell,waitingOrdersRows,purchaseOrderDialog} from './purchase-orders.mjs';
 import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
+import {openNewCustomerDialog} from './customers-ui.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
 
@@ -393,7 +394,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
   }
   async api(path,body){
     const r=await fetch('/api/'+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:body?{'content-type':'application/json','x-csrf-token':this.csrf}:{},body:body?JSON.stringify(body):undefined});
-    const result=await r.json();if(!r.ok)throw Error(result.error||'Verzoek mislukt.');return result;
+    const result=await r.json();if(!r.ok)throw Object.assign(Error(result.error||'Verzoek mislukt.'),{status:r.status,details:result});return result;
   }
   msg(s){(this.shadowRoot.querySelector('dialog[open] [data-offers-message]')||this.shadowRoot.querySelector('#message')).textContent=s;}
   async load(){
@@ -603,7 +604,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const customers=[...directory.customers].sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
       const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLocaleLowerCase('nl');
       const searchable=customers.map(customer=>({customer,key:normalize(customer.values.name)}));
-      placeholder.innerHTML='<input type="hidden" name="customerId"><ul class="new-offer-customer-results" aria-label="Voorgestelde bedrijven" hidden></ul><p data-customer-search-status role="status" hidden></p><div data-offer-crm-values></div><div data-offer-contacts></div>';
+      placeholder.innerHTML='<input type="hidden" name="customerId"><ul class="new-offer-customer-results" aria-label="Voorgestelde bedrijven" hidden></ul><p data-customer-search-status role="status" hidden></p><div data-offer-crm-values></div><div data-offer-contacts></div><button type="button" class="button secondary" data-create-customer aria-haspopup="dialog">Nieuwe klant</button>';
       const id=placeholder.querySelector('[name="customerId"]'), list=placeholder.querySelector('ul');
       const status=placeholder.querySelector('[data-customer-search-status]'), detail=placeholder.querySelector('[data-offer-crm-values]');
       const contactBox=placeholder.querySelector('[data-offer-contacts]');
@@ -625,10 +626,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       name.addEventListener('input',()=>{
         id.value='';detail.replaceChildren();contactRequest++;contactBox.replaceChildren();suggest();
       });
-      list.addEventListener('click',async event=>{
-        const choice=event.target.closest('[data-customer-result]');
-        const customer=customers.find(item=>item.id===choice?.dataset.customerResult);
-        if(!customer)return;
+      const chooseCustomer=async customer=>{
         id.value=customer.id;
         name.value=customer.values.name;
         detail.innerHTML='<details><summary>Klantgegevens</summary><dl>'+directory.definitions.customer.filter(field=>field.key!=='name'&&customer.values[field.key])
@@ -642,6 +640,21 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
           contactBox.innerHTML='<label>Contactpersoon<select name="customerContactId">'+option('','Kies een contactpersoon')+
             contacts.map(person=>option(person.id,[person.values.firstName,person.values.lastName].filter(Boolean).join(' '))).join('')+'</select></label>';
         }catch{if(token===contactRequest)contactBox.textContent='Contactpersonen konden niet worden geladen.';}
+      };
+      list.addEventListener('click',event=>{
+        const choice=event.target.closest('[data-customer-result]');
+        const customer=customers.find(item=>item.id===choice?.dataset.customerResult);
+        if(customer)void chooseCustomer(customer);
+      });
+      placeholder.querySelector('[data-create-customer]').onclick=()=>openNewCustomerDialog(dialog,{
+        fields:directory.definitions.customer,name:name.value.trim(),api:this.api.bind(this),
+        onSelect:customer=>{
+          if(!customers.some(item=>item.id===customer.id)){
+            customers.push(customer);
+            searchable.push({customer,key:normalize(customer.values.name)});
+          }
+          void chooseCustomer(customer);
+        }
       });
       const section=placeholder.closest('.new-offer-client');
       section.addEventListener('focusout',event=>{if(!section.contains(event.relatedTarget))close();});

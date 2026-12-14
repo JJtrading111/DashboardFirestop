@@ -40,6 +40,59 @@ function customerTableColumns(fields) {
   return columns;
 }
 
+export function openNewCustomerDialog(parent,{fields,name,api,onSelect}){
+  const dialog=document.createElement('dialog');
+  dialog.className='offers-dialog';
+  dialog.setAttribute('aria-labelledby','offer-new-customer-title');
+  dialog.innerHTML=`<header><h2 id="offer-new-customer-title">Nieuwe klant</h2></header>
+    <form><div class="grid">${fields.map(field=>fieldControl(field,field.key==='name'?name:undefined,'offer-customer')).join('')}</div>
+    <p role="status"></p><div data-match-list></div>
+    <div class="actions"><button type="button" class="button secondary" data-cancel>Annuleren</button>
+    <button class="offers-primary" type="submit">Klant opslaan</button></div></form>`;
+  parent.append(dialog);
+  const form=dialog.querySelector('form'), save=form.querySelector('[type=submit]'), cancel=form.querySelector('[data-cancel]');
+  const message=form.querySelector('[role=status]'), matches=form.querySelector('[data-match-list]');
+  let busy=false;
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('cancel',event=>{event.stopPropagation();if(busy)event.preventDefault();});
+  cancel.onclick=()=>dialog.close();
+  form.addEventListener('input',()=>{matches.replaceChildren();message.textContent='';});
+  function select(result){
+    if(!parent.isConnected)return;
+    dialog.close();
+    onSelect(result.customer);
+  }
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    event.stopPropagation();
+    if(busy)return;
+    const values=Object.fromEntries(new FormData(form));
+    busy=true;save.disabled=cancel.disabled=true;
+    matches.replaceChildren();message.textContent='';
+    try{
+      select(await api('customers',{values}));
+    }catch(error){
+      message.textContent=error.message;
+      if(error.status===409&&error.details?.duplicate==='customer'){
+        for(const match of error.details.matches||[]){
+          const button=document.createElement('button');
+          button.type='button';button.className='button secondary';
+          button.textContent='Kies bestaande klant: '+match.values.name;
+          button.onclick=async()=>{
+            if(busy)return;
+            busy=true;button.disabled=save.disabled=cancel.disabled=true;
+            try{select(await api('customers/'+encodeURIComponent(match.id)));}
+            catch(error){message.textContent=error.message;}
+            finally{busy=false;button.disabled=save.disabled=cancel.disabled=false;}
+          };
+          matches.append(button);
+        }
+      }
+    }finally{busy=false;save.disabled=cancel.disabled=false;}
+  });
+  dialog.showModal();
+}
+
 export function mountCustomers(root, {api}) {
   let data, selected, editingContact, busy = false, loading = false;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klanten bestand</h1><p>Beheer klantbedrijven en hun contactpersonen.</p></div>
