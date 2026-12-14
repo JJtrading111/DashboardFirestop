@@ -201,6 +201,18 @@ export function showOfferDetail(host,dialog,job,canEdit){
       const entry=document.createElement('p');entry.textContent=dateTime.format(Date.now())+' · Niet gekregen · '+selected+(explanation?' · '+explanation:'');q('[data-history]').prepend(entry);loss.close();
     }catch(e){q('[data-loss-error]').textContent=e.message;}finally{reason.disabled=detail.disabled=q('[data-cancel]').disabled=false;loss.oncancel=null;validate();}};
   dialog.addEventListener('close',e=>{if(e.target!==dialog)return;host.offerDialogId=null;if(job.lossReason&&dialog.isConnected)host.draw();},{once:true});
+  function isBackdrop(event){
+    if(event.target!==dialog)return false;
+    const rect=dialog.getBoundingClientRect();
+    return event.clientX<rect.left||event.clientX>=rect.right||event.clientY<rect.top||event.clientY>=rect.bottom;
+  }
+  let pressedBackdrop=false;
+  dialog.onpointerdown=event=>{pressedBackdrop=event.button===0&&isBackdrop(event);};
+  dialog.onpointercancel=()=>{pressedBackdrop=false;};
+  dialog.onclick=event=>{
+    if(pressedBackdrop&&isBackdrop(event)&&!host.busy&&!q('[data-manual-reminder]')?.disabled)dialog.close();
+    pressedBackdrop=false;
+  };
   if(!dialog.open)dialog.showModal();void directory();
 }
 
