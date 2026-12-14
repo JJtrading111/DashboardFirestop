@@ -398,7 +398,6 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   const dateFormat=new Intl.DateTimeFormat('nl-NL',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   const printDay=v=>v?dateFormat.format(new Date(v+'T12:00:00Z')).replaceAll('.',''):'';
   const normalize=v=>v.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl');
-  fields.company.value=[draft.company,ui.companyId].find(id=>companies.some(c=>c.id===id))||companies[0]?.id||'';
   fields.kind.value=Object.hasOwn(kinds,draft.kind)?draft.kind:'';
   fields.projectType.value=draft.projectType==='opdracht'?'opdracht':'aanbesteding';
   project.value=draft.name||'';
@@ -441,7 +440,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     const help=find('#nt-deadline');
     help.textContent=!v.deadline?'Verplicht. De uiterste dag waarop de offerte binnen moet zijn.':!v.received?'Vul de datum van binnenkomst in.':days<0?'Let op: deze datum ligt vóór de datum van binnenkomst.':days===0?'Dezelfde dag als binnenkomst.':`${days} ${days===1?'dag':'dagen'} na binnenkomst.`;
     help.classList.toggle('nt-error',days<0);
-    fields.deadline.min=v.received;
+    if(fields.deadline.min!==v.received)fields.deadline.min=v.received;
     const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Contactpersoon',person?.name,customer?'nog kiezen':'eerst aanvrager kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
     if(v.followUp)rows.push(['Opvolging',printDay(v.followUp)]);
     if(link&&!invalidLink)rows.push(['Stukken op server',link.host]);
