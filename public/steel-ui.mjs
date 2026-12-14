@@ -3,7 +3,7 @@ import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {openNewCustomerDialog,openNewContactDialog} from './customers-ui.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
-import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults,linkOfferWidths,loadOfferPreferences,saveOfferPreferences} from './offers-overview.mjs';
 
 const escape=s=>String(s??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format((c||0)/100);
@@ -336,6 +336,7 @@ class SteelWorkspace extends HTMLElement{
     this.preparation=JSON.parse(this.dataset.preparationOffer||'null');
     if(this.preparation)this.offerDialogId='new';
     this.offerView=initialOfferView();
+    if(this.view==='offers')loadOfferPreferences(this.offerView,this.getAttribute('viewer'));
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
     const projects=['projects','waiting-orders'].includes(this.view),inControlekamer=this.getAttribute('layout')==='controlekamer';
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
@@ -487,6 +488,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       +(pending&&!archive?'<details class="offers-extra"><summary>Nog te koppelen offertes</summary>'+pending+'</details>':'')
       +'<dialog class="offers-dialog" aria-labelledby="offer-dialog-title"></dialog>';
     this.drawOfferResults();
+    if(!archive)linkOfferWidths(root,this.offerView,()=>saveOfferPreferences(this.offerView,this.getAttribute('viewer')));
     root.querySelector('.offers-scroll').scrollLeft=scroll;
     if(active?.name){
       const next=[...root.querySelectorAll('.offers-toolbar [name]')].find(input=>input.name===active.name);
@@ -551,6 +553,27 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     renderOfferResults(this.shadowRoot,this.offerRows,this.offerView);
   }
   offerClick(event){
+    const option=event.target.closest('[data-offer-group],[data-offer-collapse],[data-offer-density],[data-offer-clear]');
+    if(option){
+      const {offerGroup,offerCollapse,offerDensity}=option.dataset,view=this.offerView,root=this.shadowRoot;
+      if(offerGroup){
+        view.group=view.group===offerGroup?'':offerGroup;
+        if(view.group)delete view.collapsed[view.group];
+      }else if(offerCollapse){view.collapsed[offerCollapse]=!view.collapsed[offerCollapse];}
+      else if(offerDensity){
+        view.density=offerDensity;
+        saveOfferPreferences(view,this.getAttribute('viewer'));
+      }else{
+        Object.assign(view,{group:'',query:'',companyId:'',priority:'',requestType:''});
+        this.draw();
+        root.querySelector('[name="offerQuery"]').focus({preventScroll:true});
+        return;
+      }
+      this.drawOfferResults();
+      const attribute=offerGroup?'group':offerCollapse?'collapse':'density';
+      root.querySelector('[data-offer-'+attribute+'="'+(offerGroup||offerCollapse||offerDensity)+'"]')?.focus({preventScroll:true});
+      return;
+    }
     const section=event.target.closest('[data-archive-section]');
     if(section){
       this.archiveSection=section.dataset.archiveSection;
@@ -1082,7 +1105,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       if(action==='createOffer'){
         this.preparation=null;
         this.offerDialogId=result.id;
-        Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density});
+        Object.assign(this.offerView,initialOfferView(),{density:this.offerView.density,widths:this.offerView.widths});
       }
       if(action.startsWith('sender.')){this.editSender='';this.senderRoute='';}
       if(action==='plan'||action==='prepareProject')form.closest('dialog')?.close();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {initialOfferView,nextOfferSort,offerRow,offerSummary,offerToday,relativeContact} from '../public/offers-overview.mjs';
+import {initialOfferView,nextOfferSort,offerRow,offerSummary,offerContactGroups,offerToday,relativeContact} from '../public/offers-overview.mjs';
 
 test('archiefdatums gebruiken Amsterdamse dagen en beide grenzen zijn inclusief',()=>{
   const records=['2026-12-03T22:59:59Z','2026-12-03T23:00:00Z','2026-12-04T22:59:59Z','2026-12-04T23:00:00Z',null].map((at,i)=>
@@ -61,4 +61,12 @@ test('contactmomenten rekenen per lokale dag en hebben de opgegeven drempels',()
     [today,'Vandaag','today'], ['2026-12-05','Morgen','soon'], ['2026-12-11','over 7 dagen','this-week'],
     ['2026-12-17','over 13 dagen','later'], ['2027-01-06','over 5 weken','later'],
   ])assert.deepEqual(relativeContact(date,today),{text,tone});
+});
+
+test('contactmomenten houden vandaag, zeven dagen en offertes zonder datum uit elkaar',()=>{
+  const rows=[null,'2026-12-03','2026-12-04','2026-12-05','2026-12-11','2026-12-12']
+    .map((contactDate,i)=>({contactDate,amount:i*100}));
+  const groups=offerContactGroups(rows,'2026-12-04');
+  assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([key,{rows,total}])=>[key,[rows.length,total]])),
+    {overdue:[1,100],today:[1,200],week:[2,700],later:[1,500],undated:[1,0]});
 });

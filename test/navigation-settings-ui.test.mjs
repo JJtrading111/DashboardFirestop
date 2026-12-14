@@ -237,7 +237,7 @@ test('menu order and per-user section visibility work through the real browser a
    const now=Date.now(),clock=t.mock.method(Date,'now',()=>now-60000);
    try{await request('c-noord');clock.mock.mockImplementation(()=>now);await request(other);}finally{clock.mock.restore();}
    await f.navigate('offers');
-   const panel=f.page.locator('steel-workspace[view="offers"]'),rows=panel.locator('tbody tr');
+   const panel=f.page.locator('steel-workspace[view="offers"]'),rows=panel.locator('.offer-open-row');
    await rows.first().getByRole('link').waitFor();
    assert.equal(await panel.locator('[name=chooseCompany]').count(),0);
    if(role==='hoofdbeheerder'){
@@ -282,9 +282,9 @@ test('menu order and per-user section visibility work through the real browser a
   await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();
   await panel.getByRole('button',{name:'DV 1',exact:true}).click();
   await panel.getByRole('searchbox').fill('bouwgroep');
-  assert.equal(await panel.locator('tbody tr').count(),1);
+  assert.equal(await panel.locator('.offer-open-row').count(),1);
   await panel.locator('tbody').getByText('Test Havenkwartier',{exact:true}).waitFor();
-  await panel.getByLabel('Rijhoogte').selectOption('compact');
+  await panel.getByRole('button',{name:'Compact',exact:true}).click();
   assert.equal(await panel.locator('.offers-table-frame').getAttribute('data-density'),'compact');
   await panel.getByRole('button',{name:'Offertebedrag',exact:true}).click();
   assert.equal(await panel.getByRole('columnheader',{name:'Offertebedrag'}).getAttribute('aria-sort'),'descending');

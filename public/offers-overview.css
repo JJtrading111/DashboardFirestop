@@ -430,3 +430,65 @@
 }
 .preparation-page .offers-dialog .actions {justify-content:flex-end}
 .preparation-page .offers-dialog [data-match-list] button {white-space:normal;overflow-wrap:anywhere}
+
+/* Lopende offertes */
+.offers-page.offer-dense {max-width:1480px;margin-inline:auto;min-width:0}
+.offer-dense .offer-contact-tiles {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.offer-contact-tiles button {text-align:left;background:white;border:1px solid #e1e5eb;border-radius:10px;padding:12px 14px;color:#14181f;cursor:pointer}
+.offer-contact-tiles button[aria-pressed=true] {box-shadow:inset 0 0 0 2px #14181f;border-color:#14181f}
+.offer-contact-tiles button strong {display:block;font-size:24px;line-height:1.25}
+.offer-contact-tiles button small {color:#56606e}
+.offer-dense .offer-group-late,.offer-contact-tiles .offer-group-late > span {color:#b42318}
+.offer-dense .offers-toolbar {display:grid;gap:12px}
+.offer-toolbar-row {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.offer-toolbar-controls {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.offer-dense .offers-search {display:flex;align-items:center;flex:0 1 420px;max-width:100%}
+.offer-dense .offers-search input {width:100%;margin:0;padding-left:34px;min-height:44px;font:inherit;border:1px solid #cdd3db;border-radius:8px;background:white}
+.offer-toolbar-button {min-height:40px;padding:6px 12px;color:#3a4250;background:white;border:1px solid #cdd3db;border-radius:8px;cursor:pointer}
+.offer-dense [hidden] {display:none!important}
+.offer-dense .offers-table-frame {min-width:0}
+.offer-dense .offers-scroll table {border-collapse:separate;border-spacing:0}
+.offer-dense .offers-scroll thead th {position:relative}
+.offer-dense .offer-sorters {display:flex;align-items:center;padding-right:10px;min-width:0}
+.offer-dense .offer-sorters button {min-width:0;justify-content:flex-start;overflow:hidden;text-overflow:ellipsis;padding-inline:7px;min-height:44px}
+.offer-dense .offer-sorters button[data-offer-sort=amount] {justify-content:flex-end}
+.offer-dense .offer-sorters button:is([data-offer-sort=name],[data-offer-sort=company]) {width:auto;flex:none}
+.offer-dense .offers-scroll .offer-resize {position:absolute;inset-block:0;right:0;width:10px;padding:0;cursor:col-resize;touch-action:none;background:transparent}
+.offer-resize::after {content:"";position:absolute;top:7px;bottom:7px;left:4px;width:2px;background:#cdd3db}
+.offer-resize:is(:hover,:focus-visible)::after,:host(.offer-resizing) .offer-resize:active::after {background:#14181f;width:3px}
+:host(.offer-resizing) .offers-scroll {cursor:col-resize;user-select:none}
+.offer-dense .offers-scroll .offer-open-row {position:relative;background:white}
+.offer-dense .offers-scroll .offer-open-row:nth-child(even of .offer-open-row) {background:#f5f6f8}
+.offer-dense .offers-scroll .offer-open-row:hover {background:#e9eefd;cursor:pointer}
+.offer-dense .offer-open-row:focus-within {outline:2px solid #1f4fd8;outline-offset:-2px}
+.offer-dense .offer-number a:focus-visible {outline:none}
+.offer-dense .offer-number a::after {content:"";position:absolute;inset:0}
+.offer-dense .offers-scroll .offer-open-row td {padding-inline:7px;border-bottom:1px solid #edf0f4;color:#14181f;white-space:nowrap}
+.offer-dense .offer-project strong {font-weight:650}
+.offer-dense .offer-project small {font-size:13px;color:#56606e}
+.offer-dense .offers-truncate {display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.offer-dense .offers-missing {color:#6b7480}
+.offer-dense .offer-priority-wrap,.offer-dense .offer-priority {display:flex;min-width:0;overflow:hidden}
+.offer-dense .offer-bars {flex:none}
+.offer-dense .offer-request {max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.offer-dense .offer-brand {display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#6b7480}
+.offer-dense .offer-brand-flameguard {background:#6a4ce2}
+.offer-dense .offer-brand-flamestop {background:#e0570f}
+.offer-dense .offer-brand-flameseal {background:#00a383}
+.offer-dense .offer-brand-firestop {background:#257de0}
+.offer-dense .offers-scroll td.offer-row-arrow {text-align:right;padding-inline:0;color:#6b7480}
+.offer-row-arrow span {display:inline-block;margin-right:5px;transition:transform .15s}
+.offer-open-row:hover .offer-row-arrow span {transform:translateX(3px);color:#14181f}
+.offer-dense .offers-scroll .offer-group-heading th {background:#e9ecf1;border-bottom:1px solid #d3d8df}
+.offer-dense .offers-scroll .offer-group-heading button {display:flex;gap:10px;align-items:center;justify-content:flex-start;min-height:44px;padding:0 16px}
+.offer-dense .offer-group-heading button:hover {background:#dfe4ea}
+.offer-dense .offer-group-heading button > span,.offer-dense .offer-group-heading small {color:#56606e}
+.offer-dense .offer-group-heading b {margin-left:auto;font-weight:650}
+@media(max-width:600px){
+  .offer-dense .offer-contact-tiles {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .offer-dense .offer-toolbar-row .offers-search {flex:1 1 100%}
+}
+@media(prefers-reduced-motion:reduce){.offer-row-arrow span {transition:none}}
+
+.offer-dense .offer-sorters .offer-sort-label {display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;color:inherit}
+.offer-dense .offer-sorters > span {color:#56606e;font-size:12px}
