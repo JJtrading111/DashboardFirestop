@@ -190,9 +190,14 @@ function overdueOffers(rows){
 }
 
 function offersByCompany(data,options){
- const rows=data.offerMonitor??[];
+ const companies=data.offerMonitor??[], type=options.offerType??'all';
+ if(!companies.length)return empty('Geen offertegegevens voor deze selectie.');
+ const rows=type==='all'?companies:companies.map(row=>({
+  ...row,offers:row.offers?.byType?.[type],preparations:row.preparations?.byType?.[type],
+ }));
  const showOffers=rows.some(row=>row.offers), showNew=rows.some(row=>row.preparations);
- if(!rows.length)return empty('Geen offertegegevens voor deze selectie.');
+ const filters='<div class="ck-type-filters ck-offer-filters" role="group" aria-label="Filter op offertesoort">'+[['all','Alle'],['ST','ST'],['DV','DV']].map(([key,label])=>
+  '<button type="button" class="ck-chip'+active(type,key)+'" data-action="ck-offer-type" data-type="'+key+'" aria-pressed="'+(type===key)+'">'+label+'</button>').join('')+'</div>';
  const cell=(value,label=format(value),extra='')=>'<td class="'+(value===0?'ck-offer-zero ':'')+extra+'">'+label+'</td>';
  const cells=(offers,preparations)=> (showOffers?cell(offers.count)+cell(offers.cents,offerAmount(offers)+offerUnknown(offers)):'')+
    (showNew?cell(preparations.count)+cell(preparations.overdue,format(preparations.overdue),preparations.overdue?'ck-offer-overdue':''):'');
@@ -203,7 +208,7 @@ function offersByCompany(data,options){
   if(pending)for(const key of Object.keys(backlog))backlog[key]+=pending[key];
   return '<tr data-ck-offer-company="'+escape(id)+'"><th scope="row">'+dot(shade)+escape(name)+'</th>'+cells(offers,pending)+'</tr>';
  }).join('');
- return '<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes per bedrijf"><table class="ck-numeric-table"><thead><tr><th scope="col">Bedrijf</th>'+
+ return filters+'<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes per bedrijf"><table class="ck-numeric-table"><thead><tr><th scope="col">Bedrijf</th>'+
   (showOffers?'<th scope="col">Openstaand</th><th scope="col">Open bedrag excl. btw</th>':'')+(showNew?'<th scope="col">Nog te maken</th><th scope="col">Te laat</th>':'')+'</tr></thead><tbody>'+body+
   '</tbody><tfoot><tr><th scope="row">Totaal</th>'+cells(total,backlog)+'</tr></tfoot></table></div>'+
   (showOffers?applicantGroups(rows,options):'')+(showNew?overdueOffers(rows):'');

@@ -647,7 +647,7 @@ function clearSourceLogbook(){sourceLogbookVersion++;sourceLogbook=emptySourceLo
 let leadDraft=null,leadReturn=null;
 let adminNavigationVersion=0,adminNavigationBusy=false;
 const kanbanPageSize=6,kanbanLimits=new Map();
-const initialControlekamer=()=>({companyId:'all',type:'all',showAll:false,salesExpanded:true,offerTab:'company',openApplicantGroups:new Set(),nextAt:0,updatedUntil:0,busy:false,error:'',view:null});
+const initialControlekamer=()=>({companyId:'all',type:'all',showAll:false,salesExpanded:true,offerTab:'company',offerType:'all',openApplicantGroups:new Set(),nextAt:0,updatedUntil:0,busy:false,error:'',view:null});
 const controlekamerState=initialControlekamer();
 Object.assign(ui,{callbackCompany:'all',adminCompany:'all',adminPeriod:'7d',adminType:'notes-status',adminActivityLimit:30,adminAttentionLimit:6,adminReturn:null,adminCallsPeriod:'today',adminCompanyDetails:false,deletedLeadQuery:''});
 function defaultCallReportDates(){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));const to=parts.year+'-'+parts.month+'-'+parts.day;return{from:new Date(Date.parse(to+'T12:00:00Z')-29*86400000).toISOString().slice(0,10),to};}
@@ -1367,12 +1367,12 @@ function controlekamerHTML(){
   data.actions.unshift(...overdue);
  }
  controlekamerState.companyId=data.companyId;
- const {type,showAll,salesExpanded,offerTab,openApplicantGroups}=controlekamerState;
+ const {type,showAll,salesExpanded,offerTab,offerType,openApplicantGroups}=controlekamerState;
  for(const group of document.querySelectorAll('#controlekamer-root [data-ck-offer-applicants]')){
   if(group.open)openApplicantGroups.add(group.dataset.ckOfferApplicants);
   else openApplicantGroups.delete(group.dataset.ckOfferApplicants);
  }
- return renderControlekamer(data,{type,showAll,salesExpanded,offerTab,openApplicantGroups,...controlekamerClock(),
+ return renderControlekamer(data,{type,showAll,salesExpanded,offerTab,offerType,openApplicantGroups,...controlekamerClock(),
   canHistory:canOpenRoute('all-companies'),canOpenOffers:canOpenRoute('offers'),canReport:canOpenRoute('reports'),canKanban:canOpenRoute('kanban'),
   steelPanel:offerTab==='steel'?steelPanel('dashboard',undefined,'controlekamer'):''});
 }
@@ -2187,6 +2187,9 @@ document.addEventListener('click',async e=>{
    }break;
    case'ck-offer-tab':if(isControlekamer()&&['company','steel'].includes(target.dataset.tab)&&target.dataset.tab!==controlekamerState.offerTab){
     controlekamerState.offerTab=target.dataset.tab;renderControlekamerContent(target);
+   }break;
+   case'ck-offer-type':if(isControlekamer()&&['all','ST','DV'].includes(target.dataset.type)&&target.dataset.type!==controlekamerState.offerType){
+    controlekamerState.offerType=target.dataset.type;renderControlekamerContent(target);
    }break;
    case'ck-type':if(isControlekamer()&&['all','note','status'].includes(target.dataset.type)){controlekamerState.type=target.dataset.type;controlekamerState.showAll=false;renderControlekamerContent(target);}break;
    case'ck-more':if(isControlekamer()){controlekamerState.showAll=!controlekamerState.showAll;renderControlekamerContent(target);}break;

@@ -152,9 +152,13 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!showOffers&&!showPreparations)return undefined;
     const companies=appState.companies.filter(c=>withinCompanyScope(user,c.id));
     const today=projectDay.format(ts());
+    const amounts=()=>({count:0,cents:0,unpriced:0});
+    const offerSummary=()=>({...amounts(),applicants:[]});
+    const backlog=()=>({count:0,overdue:[]});
+    const byOfferType=make=>({ST:make(),DV:make()});
     const result={companies:companies.map(({id})=>({id,
-      ...(showOffers?{offers:{count:0,cents:0,unpriced:0,applicants:[]}}:{}),
-      ...(showPreparations?{preparations:{count:0,overdue:[]}}:{})
+      ...(showOffers?{offers:{...offerSummary(),byType:byOfferType(offerSummary)}}:{}),
+      ...(showPreparations?{preparations:{...backlog(),byType:byOfferType(backlog)}}:{})
     }))};
     const byCompany=new Map(result.companies.map(row=>[row.id,row]));
     if(showOffers){
@@ -162,7 +166,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const leadNames=new Map(appState.leads.map(lead=>[lead.id,lead.organization]));
       const currentNames=new Map();
       const applicantNameKey=name=>name.normalize('NFKC').trim().toLocaleLowerCase('nl-NL').replace(/\s+/g,' ');
-      for(const row of query(`SELECT j.company,j.lead,coalesce(o.customer_ref,sc.customer_ref) AS customerRef,
+      const sortApplicants=(a,b)=>b.cents-a.cents||b.count-a.count||a.name.localeCompare(b.name,'nl');
+      for(const row of query(`SELECT j.company,j.lead,o.kind,coalesce(o.customer_ref,sc.customer_ref) AS customerRef,
         coalesce(nullif(o.customer,''),nullif(x.customer,'')) AS applicant,
         coalesce((SELECT ver.cents FROM steel_versions ver WHERE ver.job=j.id AND EXISTS
           (SELECT 1 FROM steel_mail m WHERE m.job=ver.job AND m.v=ver.v AND m.kind='offerte' AND m.status='aangeboden')
@@ -178,8 +183,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const name=currentNames.get(row.customerRef)||row.applicant||leadNames.get(row.lead)||'';
         const key=row.customerRef?'id:'+row.customerRef:'name:'+applicantNameKey(name);
         const applicants=groups.get(row.company);
-        if(!applicants.has(key))applicants.set(key,{name:name||'Aanvrager onbekend',count:0,cents:0,unpriced:0});
-        for(const target of [byCompany.get(row.company).offers,applicants.get(key)]){
+        if(!applicants.has(key))applicants.set(key,{name:name||'Aanvrager onbekend',...amounts(),byType:byOfferType(amounts)});
+        const applicant=applicants.get(key),offers=byCompany.get(row.company).offers;
+        for(const target of [offers,applicant,offers.byType[row.kind],applicant.byType[row.kind]].filter(Boolean)){
           target.count++;
           if(row.cents==null)target.unpriced++;
           else target.cents+=row.cents;
@@ -195,17 +201,27 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         for(const [label,linked] of linkedByName){
           const key='name:'+label, manual=applicants.get(key);
           if(!linked||!manual)continue;
-          for(const field of ['count','cents','unpriced'])linked[field]+=manual[field];
+          for(const field of ['count','cents','unpriced']){
+            linked[field]+=manual[field];
+            for(const kind of Object.keys(offers.byType))linked.byType[kind][field]+=manual.byType[kind][field];
+          }
           applicants.delete(key);
         }
-        offers.applicants=[...applicants.values()].sort((a,b)=>b.cents-a.cents||b.count-a.count||a.name.localeCompare(b.name,'nl'));
+        const entries=[...applicants.values()];
+        offers.applicants=entries.map(({name,count,cents,unpriced})=>({name,count,cents,unpriced})).sort(sortApplicants);
+        for(const [kind,summary] of Object.entries(offers.byType)){
+          summary.applicants=entries.filter(item=>item.byType[kind].count)
+            .map(({name,byType})=>({name,...byType[kind]})).sort(sortApplicants);
+        }
       }
     }
     if(showPreparations){
       for(const {id,company,kind,name,applicant,deadline} of preparations.list(companies).rows){
-        const group=byCompany.get(company).preparations;
-        group.count++;
-        if(deadline&&deadline<today)group.overdue.push({id,kind,name,applicant,deadline});
+        const summary=byCompany.get(company).preparations;
+        for(const group of [summary,summary.byType[kind]]){
+          group.count++;
+          if(deadline&&deadline<today)group.overdue.push({id,kind,name,applicant,deadline});
+        }
       }
     }
     return result;

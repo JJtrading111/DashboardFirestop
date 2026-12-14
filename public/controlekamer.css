@@ -149,6 +149,7 @@ body.ck-dashboard, body.ck-dashboard .workspace { background: #F2F4F7; }
 .ck-pipeline-value { display: block; font-size: 26px; }
 .ck-offer-heading { justify-content: flex-start; }
 .ck-offer-link { margin-inline-start: auto; }
+.ck-offer-filters { margin-bottom: 12px; }
 .ck-offer-scroll { overflow: auto; }
 .ck-offer-scroll table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .ck-offer-scroll :is(th,td) { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--ck-rule); }

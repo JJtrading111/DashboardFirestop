@@ -88,9 +88,13 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const post=async(path,body)=>{const response=await f.dispatch(path,{method:'POST',headers:f.current.headers,body});assert.equal(response.status,200,response.bytes.toString());return response.json();};
   const company=f.guard.id, values={name:'Aanvrager voor controle',streetAndNumber:'Bouwstraat 10',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test',phone:'0301234567'};
   const {customer}=await post('/api/customers',{values});
+  const {contacts:[contact]}=await post('/api/customers/'+customer.id+'/contacts',{
+   values:{role:'calculator',salutation:'dhr',firstName:'Sam',lastName:'Proef',email:'sam@example.test'},
+  });
   const act=(action,p)=>post('/api/steel/action',{action,company,...p});
-  await act('preparationSave',{id:randomUUID(),kind:'ST',name:'Verlopen aanvraag',customerId:customer.id,received:'2020-01-01',deadline:'2020-01-03'});
+  await act('preparationSave',{id:randomUUID(),kind:'ST',name:'Verlopen aanvraag',customerId:customer.id,contactId:contact.id,received:'2020-01-01',deadline:'2020-01-03'});
   await act('createOffer',{offerType:'DV',requestType:'opdracht',name:'Al open',customerId:customer.id,manualAmount:'800,25'});
+  await act('createOffer',{offerType:'ST',requestType:'opdracht',name:'Open ST-offerte',customer:'Aanvrager uitsluitend ST',manualAmount:'300,50'});
   await f.page.getByRole('button',{name:'Nu vernieuwen'}).click();
   const dashboard=section(f,'offer-monitor');
   await dashboard.getByText('Verlopen aanvraag').waitFor();
@@ -101,7 +105,28 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await group.getByText('Aanvrager voor controle',{exact:true}).waitFor();
   assert.match(await group.innerText(),/800,25/);
   const total=dashboard.locator('tfoot');
-  assert.match(await total.innerText(),/Totaal\s*1\s*€\s*800,25\s*1\s*1/);
+  const filter=dashboard.getByRole('group',{name:'Filter op offertesoort'});
+  const selectType=async name=>{
+   const button=filter.getByRole('button',{name,exact:true});
+   await button.click();
+   assert.equal(await button.getAttribute('aria-pressed'),'true');
+  };
+  assert.match(await total.innerText(),/Totaal\s*2\s*€\s*1\.100,75\s*1\s*1/);
+  await selectType('DV');
+  assert.match(await total.innerText(),/Totaal\s*1\s*€\s*800,25\s*0\s*0/);
+  assert.equal(await dashboard.getByText('Verlopen aanvraag').count(),0);
+  assert.equal(await group.getByText('Aanvrager uitsluitend ST').count(),0);
+  assert.equal(await group.getByText('Aanvrager voor controle',{exact:true}).isVisible(),true);
+  const refresh=f.page.getByRole('button',{name:'Nu vernieuwen'});
+  await refresh.click();
+  await f.page.locator('[data-action="ck-refresh"]:enabled').waitFor();
+  assert.equal(await filter.getByRole('button',{name:'DV',exact:true}).getAttribute('aria-pressed'),'true');
+  await selectType('ST');
+  assert.match(await total.innerText(),/Totaal\s*1\s*€\s*300,50\s*1\s*1/);
+  assert.equal(await dashboard.getByText('Verlopen aanvraag').isVisible(),true);
+  assert.equal(await group.getByText('Aanvrager voor controle',{exact:true}).count(),0);
+  assert.equal(await group.getByText('Aanvrager uitsluitend ST').isVisible(),true);
+  await selectType('Alle');
   await dashboard.getByRole('tab',{name:'Per bedrijf'}).press('ArrowRight');
   const steel=dashboard.locator('steel-workspace');
   await steel.locator('tbody tr').waitFor();
