@@ -41,14 +41,24 @@ function customerTableColumns(fields) {
 }
 
 export function openNewCustomerDialog(parent,{fields,name,api,onSelect}){
+  openOfferDirectoryDialog(parent,{fields,name,api,onSelect:(result)=>onSelect(result.customer)});
+}
+
+export function openNewContactDialog(parent,{fields,customer,api,onSelect}){
+  openOfferDirectoryDialog(parent,{fields,customer,api,onSelect});
+}
+
+function openOfferDirectoryDialog(parent,{fields,name,customer,api,onSelect}){
+  const title=customer?'Nieuwe contactpersoon':'Nieuwe klant';
+  const base='customers/'+(customer?encodeURIComponent(customer.id):'');
   const dialog=document.createElement('dialog');
   dialog.className='offers-dialog';
   dialog.setAttribute('aria-labelledby','offer-new-customer-title');
-  dialog.innerHTML=`<header><h2 id="offer-new-customer-title">Nieuwe klant</h2></header>
-    <form><div class="grid">${fields.map(field=>fieldControl(field,field.key==='name'?name:undefined,'offer-customer')).join('')}</div>
+  dialog.innerHTML=`<header><h2 id="offer-new-customer-title">${title}</h2></header>
+    <form><div class="grid">${fields.map(field=>fieldControl(field,field.key==='name'?name:undefined,customer?'offer-contact':'offer-customer')).join('')}</div>
     <p role="status"></p><div data-match-list></div>
     <div class="actions"><button type="button" class="button secondary" data-cancel>Annuleren</button>
-    <button class="offers-primary" type="submit">Klant opslaan</button></div></form>`;
+    <button class="offers-primary" type="submit" >${customer?'Contactpersoon opslaan':'Klant opslaan'}</button></div></form>`;
   parent.append(dialog);
   const form=dialog.querySelector('form'), save=form.querySelector('[type=submit]'), cancel=form.querySelector('[data-cancel]');
   const message=form.querySelector('[role=status]'), matches=form.querySelector('[data-match-list]');
@@ -60,7 +70,7 @@ export function openNewCustomerDialog(parent,{fields,name,api,onSelect}){
   function select(result){
     if(!parent.isConnected)return;
     dialog.close();
-    onSelect(result.customer);
+    onSelect(result);
   }
   form.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -70,18 +80,21 @@ export function openNewCustomerDialog(parent,{fields,name,api,onSelect}){
     busy=true;save.disabled=cancel.disabled=true;
     matches.replaceChildren();message.textContent='';
     try{
-      select(await api('customers',{values}));
+      select(await api(customer?base+'/contacts':'customers',{values}));
     }catch(error){
       message.textContent=error.message;
-      if(error.status===409&&error.details?.duplicate==='customer'){
+      if(error.status===409&&error.details?.duplicate===(customer?'contact':'customer')){
         for(const match of error.details.matches||[]){
           const button=document.createElement('button');
           button.type='button';button.className='button secondary';
-          button.textContent='Kies bestaande klant: '+match.values.name;
+          button.textContent=customer?'Kies bestaande contactpersoon: '+nameOf(match):'Kies bestaande klant: '+match.values.name;
           button.onclick=async()=>{
             if(busy)return;
             busy=true;button.disabled=save.disabled=cancel.disabled=true;
-            try{select(await api('customers/'+encodeURIComponent(match.id)));}
+            try{
+              if(customer)select({...await api(base),contactId:match.id});
+              else select(await api('customers/'+encodeURIComponent(match.id)));
+            }
             catch(error){message.textContent=error.message;}
             finally{busy=false;button.disabled=save.disabled=cancel.disabled=false;}
           };

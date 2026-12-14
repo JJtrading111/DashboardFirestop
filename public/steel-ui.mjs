@@ -1,7 +1,7 @@
 import {isWaitingOrder,waitingOrdersShell,waitingOrdersRows,purchaseOrderDialog} from './purchase-orders.mjs';
 import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
-import {openNewCustomerDialog} from './customers-ui.mjs';
+import {openNewCustomerDialog,openNewContactDialog} from './customers-ui.mjs';
 import {showOfferDetail} from './offer-dialog.mjs';
 import {initialOfferView,nextOfferSort,offerRow,offersShell,archiveSections,renderOfferResults} from './offers-overview.mjs';
 
@@ -635,10 +635,18 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
         const token=++contactRequest;
         contactBox.textContent='Contactpersonen worden geladen…';
         try{
-          const {contacts}=await this.api('customers/'+encodeURIComponent(customer.id));
-          if(token!==contactRequest||!contactBox.isConnected)return;
-          contactBox.innerHTML='<label>Contactpersoon<select name="customerContactId">'+option('','Kies een contactpersoon')+
-            contacts.map(person=>option(person.id,[person.values.firstName,person.values.lastName].filter(Boolean).join(' '))).join('')+'</select></label>';
+          const current=await this.api('customers/'+encodeURIComponent(customer.id));
+          const showContacts=({contacts,contactId})=>{
+            if(token!==contactRequest||!contactBox.isConnected)return;
+            contactBox.innerHTML='<label>Contactpersoon<select name="customerContactId" aria-label="Contactpersoon">'+option('','Kies een contactpersoon')+
+              contacts.map(person=>option(person.id,[person.values.firstName,person.values.lastName].filter(Boolean).join(' '),contactId)).join('')+'</select></label>'+
+              '<button type="button" class="button secondary" data-create-contact aria-haspopup="dialog">Nieuwe contactpersoon</button>';
+            contactBox.querySelector('[data-create-contact]').onclick=()=>openNewContactDialog(dialog,{
+              fields:current.definitions?.contact||directory.definitions.contact,customer,
+              api:this.api.bind(this),onSelect:showContacts
+            });
+          };
+          showContacts(current);
         }catch{if(token===contactRequest)contactBox.textContent='Contactpersonen konden niet worden geladen.';}
       };
       list.addEventListener('click',event=>{

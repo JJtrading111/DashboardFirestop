@@ -278,9 +278,10 @@ export function createCustomerStore({db, transaction, fail, text}) {
           active.filter(field=>['firstName','lastName','email'].includes(field.key)));
         if (matches.length) return {duplicate:'contact',matches};
       }
-      if (existing) run('UPDATE crm_contacts SET values_json=?,version=version+1 WHERE id=?', values, existing.id);
-      else run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)', randomUUID(), customerId, values);
-      return details(customerId);
+      const contactId=existing?.id??randomUUID();
+      if (existing) run('UPDATE crm_contacts SET values_json=?,version=version+1 WHERE id=?', values, contactId);
+      else run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)', contactId, customerId, values);
+      return {...details(customerId),contactId};
     });
   }
 
