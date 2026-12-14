@@ -53,6 +53,16 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       id,name:[values.firstName,values.lastName].filter(Boolean).join(' ').trim(),email:values.email||''
     })).filter(person=>person.name).sort((a,b)=>a.name.localeCompare(b.name,'nl'));
   }
+  function validateServerUrl(value){
+    if(value===undefined||value==='')return '';
+    if(typeof value!=='string')fail(400,'Vul een geldige link naar de stukken in.');
+    const raw=value.trim();
+    if(!raw)return '';
+    const url=URL.canParse(raw)?new URL(raw):null;
+    if(!url||!['http:','https:'].includes(url.protocol)||url.username||url.password||url.href.length>2048)
+      fail(400,'Vul een geldige http- of https-link naar de stukken in.');
+    return url.href;
+  }
   function validateStatus(status,followUp){
     if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
       fail(400,'Kies een geldige status.');
@@ -126,13 +136,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
       if(row.offerId)fail(409,'Voor dit traject is al een offerte aangemaakt.');
       if(!Number.isSafeInteger(p.revision)||p.revision!==row.revision)fail(409,'Dit traject is gewijzigd. Vernieuw het overzicht.');
-      let serverUrl=typeof p.serverUrl==='string'?p.serverUrl.trim():'';
-      if(serverUrl){
-        let url;try{url=new URL(serverUrl);}catch{fail(400,'Vul een geldige http- of https-link naar de stukken in.');}
-        if(!['http:','https:'].includes(url.protocol)||url.username||url.password||serverUrl.length>2048)
-          fail(400,'Vul een geldige http- of https-link naar de stukken in.');
-        serverUrl=url.href;
-      }
+      const serverUrl=validateServerUrl(p.serverUrl);
       const customerId=p.customerId===undefined?row.customerId:p.customerId;
       if(typeof customerId!=='string')fail(400,'Kies een geldige aanvrager.');
       const applicant=customerStore.linkedName(customerId);
@@ -186,8 +190,13 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(!['aanbesteding','opdracht'].includes(projectType))fail(400,'Kies Aanbesteding of Opdracht.');
       const {status='klaar_voor_calculatie',followUp=''}=p;
       validateStatus(status,followUp);
-      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,projectType,status,followUp};
-      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,projectType,status,followUp,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      const serverUrl=validateServerUrl(p.serverUrl);
+      const manual=p.offerNumber===undefined?'':p.offerNumber;
+      if(typeof manual!=='string'||manual.trim().length>80||/[\u0000-\u001f\u007f]/.test(manual))
+        fail(400,'Vul een geldig offertenummer van maximaal 80 tekens in.');
+      const requestedNumber=manual.trim();
+      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,projectType,status,followUp,serverUrl};
+      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,projectType,status,followUp,serverUrl,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
       if(inserted.changes){
         const changes={status:['',status]};
         if(followUp)changes.followUp=['',followUp];
@@ -196,7 +205,9 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const saved=active.get(p.id);
       if(!saved)fail(409,'Dit traject is verwijderd. Open het overzicht opnieuw.');
       if(Object.entries(row).some(([key,value])=>saved[key]!==value))fail(409,'Dit trajectnummer is al in gebruik. Open het overzicht opnieuw.');
-      const offerNumber=saved.offerNumber||numbers.assign('prep:'+saved.id,saved.company,saved.kind,saved.createdAt);
+      if(requestedNumber&&saved.offerNumber&&requestedNumber!==saved.offerNumber)
+        fail(409,'Dit traject heeft al een ander offertenummer. Open het overzicht opnieuw.');
+      const offerNumber=saved.offerNumber||numbers.assign('prep:'+saved.id,saved.company,saved.kind,saved.createdAt,null,requestedNumber);
       if(!saved.offerNumber)db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,saved.id);
       return {id:saved.id,offerNumber};
     },
