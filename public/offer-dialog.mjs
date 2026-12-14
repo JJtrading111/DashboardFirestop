@@ -26,6 +26,9 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <form data-detail><input type="hidden" name="company" value="${esc(job.company)}"><input type="hidden" name="job" value="${esc(job.id)}">
     ${job.canManageOffer?`<fieldset class="offer-controls"><legend>Offertebeheer</legend>
       ${job.canMoveOffer?`<label>Eigen bedrijf<select name="targetCompany" aria-label="Eigen bedrijf">${host.data.companies.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===job.company?' selected':'')+'>'+esc(c.name)+'</option>').join('')}</select></label>`:`<p><small>Eigen bedrijf</small>${esc(company.name)}</p>`}
+      ${job.canEditAmount?`<label>Offertebedrag (€ excl. btw)
+        <input name="manualAmount" inputmode="decimal" placeholder="0,00" maxlength="16" value="${job.manualAmountCents==null?'':(job.manualAmountCents/100).toFixed(2).replace('.',',')}">
+      </label>`:''}
       <label>Offerte-PDF toevoegen<input type="file" name="offerFile" accept=".pdf,application/pdf"></label>
       <small>${job.uploadedOffer?esc(job.uploadedOffer)+' · ':''}Maximaal 2,6 MB</small>
     </fieldset>`:''}
@@ -49,6 +52,13 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
     <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
+  if(el.manualAmount){
+    form.addEventListener('formdata',event=>{
+      const input=el.manualAmount;
+      if(input.value.trim()===input.defaultValue)event.formData.delete('manualAmount');
+      else event.formData.set('originalAmountCents',String(job.manualAmountCents??''));
+    });
+  }
   if(job.calc){
     const slot=q('[data-drawing-slot]');
     host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
