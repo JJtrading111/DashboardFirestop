@@ -181,3 +181,34 @@ test('Opvolging registreert notities, toewijzing en status per traject met versi
     assert.equal(queue.detail(id,companies).events.length,4);
   } finally {db.close();}
 });
+
+test('Traject wijzigen verplaatst nummer, controleert rechten en registreert wijzigingen',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('CREATE TABLE steel_jobs(id TEXT PRIMARY KEY,company TEXT,created INTEGER); CREATE TABLE steel_offer_details(job TEXT PRIMARY KEY,official_number TEXT,kind TEXT,sequence INTEGER);');
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const numbers=offerNumbering({db,settings:()=>({nativeId:null}),fail});
+    const queue=preparationQueue(db,{details:id=>id==='a'?details():{contacts:[{id:'p2',values:{firstName:'Jo'}}]},linkedName:id=>id+' BV'},fail,numbers);
+    const companies=[{id:'a',name:'A'},{id:'b',name:'B'}],user={id:'u',name:'Eva'};
+    const input={id:'06345120-e447-4659-af32-dd66fb18b4ce',company:'a',name:'Noord',kind:'ST',customerId:'a',contactId:'persoon',received:'2026-12-06',deadline:'2027-01-11'};
+    const {id}=queue.save(input,companies,user);
+    queue.save({...input,id:'b9378eb3-dd8e-444a-8c48-6d63ad75d5ef',offerNumber:'BEZET'},companies,user);
+    const edit={id,revision:0,calculatorId:'',status:'on_hold',followUp:'',note:'Wijziging',targetCompany:'b',offerNumber:'B-12',name:'Zuid',kind:'DV',projectType:'opdracht',customerId:'b',contactId:'p2',serverUrl:'https://example.org/map',received:'2026-12-12',deadline:'2027-01-21'};
+    assert.throws(()=>queue.update(edit,companies.slice(0,1),user,[]),{status:403});
+    assert.throws(()=>queue.update({...edit,contactId:'persoon'},companies,user,[]),{status:400});
+    assert.throws(()=>queue.update({...edit,targetCompany:'a',offerNumber:'BEZET'},companies,user,[]),{status:409});
+    queue.update(edit,companies,user,[]);
+    const {row,events}=queue.detail(id,companies);
+    for(const key of ['offerNumber','name','kind','projectType','customerId','contactId','serverUrl','received','deadline'])assert.equal(row[key],edit[key]);
+    assert.deepEqual(events[0].changes.company,['A','B']);
+    assert.equal(row.applicant,'b BV');
+    assert.equal(row.company,'b');
+    assert.throws(()=>queue.update(edit,companies,user,[]),{status:409});
+    queue.update({...edit,revision:1,offerNumber:'B-13'},companies,user,[]);
+    assert.equal(numbers.forCompany('b').next,2);
+    assert.equal(numbers.assign('prep:'+id,'b','DV',Date.now()),'B-13');
+    queue.update({...edit,revision:2,offerNumber:''},companies,user,[]);
+    assert.equal(numbers.forCompany('b').next,3);
+    assert.notEqual(queue.get(id).offerNumber,'B-13');
+  }finally{db.close();}
+});
