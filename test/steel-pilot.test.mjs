@@ -274,7 +274,7 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   assert.match(dv.note,/doorvoeringen/);
 });
 test('Eerste opvolging vanaf de Amsterdamse verzenddag per offertetype',async t=>{
-  const rows=['aanbesteding','opdracht'].map((requestType,i)=>({calc:i+1,nativeId:17,name:'Test '+i,requestType,registeredAt:'2026-03-30T12:00:00Z',movedAt:'2026-03-28T23:30:00Z',customerRef:'crm-id',contactRef:'persoon-id',contactName:'Testpersoon'}));
+  const rows=['aanbesteding','opdracht'].map((requestType,i)=>({calc:i+1,nativeId:17,name:'Test '+i,requestType,offerType:i?'DV':undefined,registeredAt:'2026-03-30T12:00:00Z',movedAt:'2026-03-28T23:30:00Z',customerRef:'crm-id',contactRef:'persoon-id',contactName:'Testpersoon'}));
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
     steelCalculator:({purpose})=>purpose==='sent-list'?rows:{}});
   t.after(()=>app.close());
@@ -287,6 +287,7 @@ test('Eerste opvolging vanaf de Amsterdamse verzenddag per offertetype',async t=
   assert.deepEqual(first.firstFollowup,{aanbesteding:7,opdracht:0});
   assert.equal(first.jobs.find(j=>j.requestType==='aanbesteding').contactDate,'2026-04-05');
   const job=first.jobs.find(j=>j.requestType==='opdracht');
+  assert.equal(job.offerType,'DV');
   assert.equal(job.contactDate,'2026-03-29');
   assert.equal(job.sourceContactRef,'persoon-id');assert.ok(job.ownCompany);
   await u.act('c-noord','firstFollowup',{aanbesteding:'1',opdracht:''});

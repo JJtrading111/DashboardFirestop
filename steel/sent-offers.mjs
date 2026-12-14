@@ -11,6 +11,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     case_id TEXT,customer TEXT NOT NULL,moved INTEGER,registered INTEGER NOT NULL,
     job TEXT UNIQUE,version INTEGER,retry INTEGER NOT NULL DEFAULT 0)`);
   if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='request_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN request_type TEXT');
+  if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='offer_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN offer_type TEXT');
   const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'});
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
   if(!db.prepare('PRAGMA table_info(steel_sent_customer)').all().some(col=>col.name==='intake'))db.exec('ALTER TABLE steel_sent_customer ADD COLUMN intake TEXT');
@@ -100,12 +101,16 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     const job=existing?.id||randomUUID();
     if(one('SELECT 1 FROM steel_sent_offers WHERE job=? AND calc<>?',job,row.calc))return;
     if(!existing)run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,NULL,?,?)',job,cid,row.name,row.registered);
+    const kind=row.offer_type==='DV'?'DV':preparation?.kind||'ST';
     if(preparation){
       if(preparation.leadId)run('UPDATE steel_jobs SET lead=? WHERE id=? AND lead IS NULL',preparation.leadId,job);
-      if(!existing)run('UPDATE steel_offer_details SET kind=?,customer_ref=?,customer=? WHERE job=?',preparation.kind,preparation.customerId,preparation.applicant,job);
+      if(!existing)run('UPDATE steel_offer_details SET customer_ref=?,customer=? WHERE job=?',preparation.customerId,preparation.applicant,job);
       preparations.link(preparation.id,job);
     }
-    if(!existing&&!preparation?.offerNumber)numbers?.assign(job,cid,preparation?.kind||'ST',row.registered);
+    if(!existing){
+      run('UPDATE steel_offer_details SET kind=? WHERE job=?',kind,job);
+      if(!preparation?.offerNumber||preparation.kind!==kind)numbers?.assign(job,cid,kind,row.registered);
+    }
     const details=one('SELECT request_type,contact_date FROM steel_offer_details WHERE job=?',job);
     const type=details.request_type||row.request_type;
     if(type==='aanbesteding'||type==='opdracht'){
@@ -158,9 +163,12 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
             customer_ref=excluded.customer_ref,contact_ref=excluded.contact_ref,contact_name=excluded.contact_name,intake=coalesce(excluded.intake,steel_sent_customer.intake)`,
             row.calc,row.customerRef||null,row.contactRef||null,row.contactName||null,intake);
         }
-        run(`INSERT INTO steel_sent_offers(calc,native_id,company_name,name,case_id,customer,moved,registered,request_type)
-          VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(calc) DO UPDATE SET native_id=excluded.native_id,request_type=coalesce(excluded.request_type,steel_sent_offers.request_type) WHERE steel_sent_offers.job IS NULL`,
-          row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt),['aanbesteding','opdracht'].includes(row.requestType)?row.requestType:null);
+        run(`INSERT INTO steel_sent_offers(calc,native_id,company_name,name,case_id,customer,moved,registered,request_type,offer_type)
+          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(calc) DO UPDATE SET native_id=excluded.native_id,
+            request_type=coalesce(excluded.request_type,steel_sent_offers.request_type),
+            offer_type=coalesce(excluded.offer_type,steel_sent_offers.offer_type) WHERE steel_sent_offers.job IS NULL`,
+          row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt),
+          ['aanbesteding','opdracht'].includes(row.requestType)?row.requestType:null,row.offerType==='DV'?'DV':null);
       }
       for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
       for(const row of rows.filter(row=>row.intake&&row.customerRef)){

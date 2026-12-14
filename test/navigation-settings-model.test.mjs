@@ -39,15 +39,21 @@ test('legacy account defaults and coarse access blocks remain compatible',()=>{
  for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(blocked,area),false,area);
 });
 
-test('every known route except private bug administration can be explicitly granted without changing role or company',()=>{
+test('menu grants preserve the chief-only routes without changing role or company',()=>{
  for(const role of ['verkoper','bedrijfsbeheerder','hoofdbeheerder']){
   const person=user(role,{urenRole:'worker',sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,customers:false,'dv-products':false,uren:false},menuAccess:Object.fromEntries(routes.map(route=>[route,true]))});
-  for(const route of routes)assert.equal(hasRouteAccess(person,route),route!=='bug-reports'||role==='hoofdbeheerder',role+' '+route);
+  for(const route of routes)assert.equal(hasRouteAccess(person,route),!['bug-reports','dv-offer-texts'].includes(route)||role==='hoofdbeheerder',role+' '+route);
   for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(person,area),true,role+' '+area);
   assert.equal(person.role,role);assert.equal(person.companyId,'c-noord');
  }
  assert.equal(hasRouteAccess(user('hoofdbeheerder',{menuAccess:{unknown:true}}),'unknown'),false);
  assert.equal(hasRouteAccess(null,'leads'),false);
+});
+
+test('DV templates are administered by a chief with access to settings and all companies',()=>{
+ assert.equal(hasRouteAccess(user('hoofdbeheerder'),'dv-offer-texts'),true);
+ assert.equal(hasRouteAccess(user('hoofdbeheerder',{visibleCompanyIds:['c-noord']}),'dv-offer-texts'),false);
+ assert.equal(hasRouteAccess(user('hoofdbeheerder',{menuAccess:{settings:false,'dv-offer-texts':true}}),'dv-offer-texts'),false);
 });
 
 test('individual route revocation is independent of sibling routes and legacy category overrides',()=>{

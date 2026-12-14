@@ -12,7 +12,7 @@ export const navigationSections=[
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
  {key:'projects',title:'Projecten',shape:'building',items:[['projects','Projecten','building'],['waiting-orders','Wachten op order','clock']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]},
- {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]}
+ {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['dv-offer-texts','Offerteteksten DV','mail'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]}
 ];
 export const accessAreas=[
  {key:'leads',title:'Leads, opvolging en rapportages',description:'Projecten, notities, terugbelafspraken, Kanban en overzichten.',enabled:true},
@@ -25,7 +25,7 @@ export const accessAreas=[
 ];
 
 const routeAccess={
- customers:'customers','dv-products':'dv-products',archive:'offers',
+ customers:'customers','dv-products':'dv-products','dv-offer-texts':'settings',archive:'offers',
  'seller-overview':'leads','all-companies':'leads','deleted-leads':'leads',
  sources:'sources',logbook:'sources',team:'people',users:'people',settings:'settings','customer-fields':'settings','offer-settings':'settings','bug-reports':'settings'
 };
@@ -51,6 +51,7 @@ export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
  if(route==='bug-reports'&&user.role!=='hoofdbeheerder')return false;
+ if(route==='dv-offer-texts'&&(user.role!=='hoofdbeheerder'||hasCompanyScope(user)||!hasRouteAccess(user,'settings')))return false;
  if(isAccessOwner(user))return true;
  if(route==='waiting-orders')return hasRouteAccess(user,'projects')&&user.menuAccess?.['waiting-orders']!==false;
  if(route==='nieuw')return hasRouteAccess(user,'calculator')&&user.menuAccess?.nieuw!==false;

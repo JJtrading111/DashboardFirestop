@@ -792,6 +792,17 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return remote(session,cid,'company-terms',0,job);
     }
     if(p.action==='catalog'){if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');return remote(session,cid,'catalog');}
+    if(p.action==='dvOfferTexts'){
+      if(!admin||!hasRouteAccess(u,'dv-offer-texts'))fail(403,'Alleen beschikbaar voor hoofdbeheer.');
+      if(!Number.isSafeInteger(p.profileId)||p.profileId<1||p.profileId>2147483647)fail(400,'Kies een Calculator-bedrijf.');
+      const input={profileId:p.profileId};
+      if(p.texts!==undefined){
+        if(!Array.isArray(p.texts)||p.texts.length>40||p.texts.some(item=>typeof item!=='string'||!item.trim()||item.length>2000)
+          ||!(/^[a-f0-9]{64}$/).test(p.version||''))fail(400,'Controleer de standaardteksten.');
+        Object.assign(input,{texts:p.texts,version:p.version});
+      }
+      return remote(session,cid,'dv-offer-texts',0,input);
+    }
     if(p.action==='settings'){
       if(!admin)fail(403,'Alleen beschikbaar voor hoofdbeheer.');
       const previous=settings(cid);
