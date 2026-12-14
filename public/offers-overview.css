@@ -412,3 +412,21 @@
 .new-offer-customer-results button {display:block;width:100%;padding:8px;text-align:left;border:0;border-radius:6px;background:white;color:#14181f;overflow-wrap:anywhere}
 .new-offer-customer-results button:is(:hover,:focus-visible) {background:#eef1f5}
 .new-offer-customer-results small {display:block;color:#56606e}
+
+.nt-fields :is([data-add-applicant],[data-add-person]) {margin-top:8px}
+.preparation-page .offers-dialog .grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));
+  gap:14px;
+}
+.preparation-page .offers-dialog .customer-field {min-width:0}
+.preparation-page .offers-dialog .customer-field :is(input,textarea,select) {width:100%;min-width:0}
+.preparation-page .offers-dialog .actions,
+.preparation-page .offers-dialog [data-match-list]:not(:empty) {
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px;
+  margin-top:16px;
+}
+.preparation-page .offers-dialog .actions {justify-content:flex-end}
+.preparation-page .offers-dialog [data-match-list] button {white-space:normal;overflow-wrap:anywhere}
