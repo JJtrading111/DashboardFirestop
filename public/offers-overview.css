@@ -407,3 +407,8 @@
 .nt-contact select {max-width:100%;text-overflow:ellipsis}
 .nt-contact select:disabled {background:#f2f4f7;color:#56606e}
 @container (min-width:620px) {.nt-contact select {max-width:calc(50% - 7px)}}
+
+.new-offer-customer-results {list-style:none;padding:4px;margin:0 0 12px;max-height:230px;overflow:auto;background:white;border:1px solid #cdd3db;border-radius:8px}
+.new-offer-customer-results button {display:block;width:100%;padding:8px;text-align:left;border:0;border-radius:6px;background:white;color:#14181f;overflow-wrap:anywhere}
+.new-offer-customer-results button:is(:hover,:focus-visible) {background:#eef1f5}
+.new-offer-customer-results small {display:block;color:#56606e}

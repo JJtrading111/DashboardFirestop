@@ -810,6 +810,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const customerRef=preparation?.customerId??useOfferCustomer(u,p,details);
       if(preparation)details.customer=customerStore.linkedName(preparation.customerId)||preparation.applicant;
       if(!details.customer)fail(400,'Vul de klant in.');
+      const person=p.customerContactId&&customerRef&&hasRouteAccess(u,'customers')?
+        customerStore.details(customerRef).contacts.find(item=>item.id===p.customerContactId):null;
+      if(p.customerContactId&&!person)fail(400,'Kies een contactpersoon van de geselecteerde klant.');
       return transaction(()=>{
         const previous=preparation&&preparations.get(preparation.id).offerId;
         if(previous)return {id:previous};
@@ -818,6 +821,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const id=randomUUID();
         run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',id,cid,preparation?.leadId||null,name,ts());
         saveOfferDetails(id,kind,details,false,customerRef);
+        if(person){
+          const {firstName,lastName,phone,email}=person.values;
+          run('INSERT INTO steel_offer_followup(job,contactName,phone,email) VALUES(?,?,?,?)',id,[firstName,lastName].filter(Boolean).join(' '),phone||'',email||'');
+        }
         if(preparation)preparations.link(preparation.id,id);
         if(!preparation?.offerNumber)numbers.assign(id,cid,kind,ts(),null,details.officialNumber);
         event(id,u,'Offertedossier aangemaakt');
@@ -1034,6 +1041,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           details.customer,ref,details.contactDate,details.executionWeek,details.priority,details.requestType,j.id);
         const previousNote=one('SELECT note FROM steel_offer_followup WHERE job=?',j.id)?.note;
         run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note) VALUES(?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note',j.id,name,phone,address,note);
+        if(ref&&name&&hasRouteAccess(u,'customers')&&customerStore.linkedName(ref))
+          customerStore.rememberOfferContact(ref,{name,phone,email:address});
         if(note&&previousNote!==note)event(j.id,u,note);
       });
       return {ok:true};

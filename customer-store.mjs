@@ -303,11 +303,23 @@ export function createCustomerStore({db, transaction, fail, text}) {
     });
   }
 
+  function rememberOfferContact(customerId,{name,phone,email}){
+    customerIn(customerId);
+    const existing=details(customerId).contacts;
+    const fullName=person=>[person.values.firstName,person.values.lastName].filter(Boolean).join(' ');
+    if(existing.some(person=>fold(fullName(person))===fold(name)))return;
+    const [firstName,...rest]=name.split(/\s+/);
+    const input={firstName,lastName:rest.join(' '),phone,email};
+    const active=fields('contact').map(field=>({...field,required:field.key==='firstName'}));
+    const values=recordValues(active,null,input);
+    run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)',randomUUID(),customerId,values);
+  }
+
   function linkedName(id) {
     if (!id) return '';
     const row = one('SELECT values_json FROM crm_customers WHERE id=? AND deleted_at IS NULL', id);
     return row ? JSON.parse(row.values_json).name : '';
   }
 
-  return {list, details, saveCustomer, saveContact, deleteCustomer, deleteContact, schema, saveField, linkedName};
+  return {list, details, saveCustomer, saveContact, deleteCustomer, deleteContact, schema, saveField, linkedName, rememberOfferContact};
 }

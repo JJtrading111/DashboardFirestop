@@ -349,7 +349,6 @@ class SteelWorkspace extends HTMLElement{
       }return;}if(e.target.name==='chooseUser'){this.pickedUser=e.target.value;this.draw();const details=this.shadowRoot.querySelector('[name="chooseUser"]')?.closest('details');if(details)details.open=true;}
       const filter={offerCompanyFilter:'companyId',offerPriorityFilter:'priority',offerRequestFilter:'requestType',offerDensity:'density',offerReasonFilter:'reason',archiveFrom:'from',archiveTo:'to'}[e.target.name];
       if(this.isOfferPage&&filter){this.offerView[filter]=e.target.value;if(filter==='companyId')this.draw();else this.drawOfferResults();}
-      if(e.target.name==='customerId'&&this.isOfferPage&&!e.target.closest('.offer-detail'))this.reflectOfferCustomer(e.target.form);
     });
     this.shadowRoot.addEventListener('input',e=>{
       if(e.target.name==='orderQuery'){this.orderFilters.query=e.target.value;this.filterWaitingOrders();return;}
@@ -584,8 +583,8 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
         <small id="new-amount-tax">Bedrag exclusief btw</small>
       </section>
       <section class="new-offer-client" aria-labelledby="new-client-heading"><h3 id="new-client-heading">Klant</h3>
-        ${prepared?'':'<div data-offer-crm data-customer-ref=""></div>'}
         ${field('Bedrijf (klant)','customer',prepared?.applicant??'','text',prepared?'readonly':'required maxlength="180" placeholder="Bedrijfsnaam"')}
+        ${prepared?'':'<div data-offer-crm></div>'}
       </section>
       <section class="new-offer-follow" aria-labelledby="new-follow-heading"><h3 id="new-follow-heading">Opvolging en planning</h3>
         <div class="new-offer-pair"><label>Aanbesteding / opdracht<select name="requestType" required><option value="">Kies een optie</option><option value="aanbesteding">Aanbesteding</option><option value="opdracht">Opdracht</option></select></label>
@@ -600,28 +599,65 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     try{
       const directory=await this.api('customers');
       if(!dialog.open||!placeholder.isConnected)return;
-      this.offerDirectory=directory;
-      this.showOfferCustomerOptions(placeholder.closest('form'));
+      const name=placeholder.closest('form').elements.namedItem('customer');
+      const customers=[...directory.customers].sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
+      const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLocaleLowerCase('nl');
+      const searchable=customers.map(customer=>({customer,key:normalize(customer.values.name)}));
+      placeholder.innerHTML='<input type="hidden" name="customerId"><ul class="new-offer-customer-results" aria-label="Voorgestelde bedrijven" hidden></ul><p data-customer-search-status role="status" hidden></p><div data-offer-crm-values></div><div data-offer-contacts></div>';
+      const id=placeholder.querySelector('[name="customerId"]'), list=placeholder.querySelector('ul');
+      const status=placeholder.querySelector('[data-customer-search-status]'), detail=placeholder.querySelector('[data-offer-crm-values]');
+      const contactBox=placeholder.querySelector('[data-offer-contacts]');
+      let contactRequest=0;
+      const close=()=>{list.hidden=true;status.hidden=true;};
+      function suggest(){
+        close();
+        const query=normalize(name.value);
+        if(id.value||query.length<3)return;
+        const matches=searchable.filter(item=>item.key.includes(query)).slice(0,20);
+        list.innerHTML=matches.map(({customer:{id,values}})=>'<li><button type="button" data-customer-result="'+escape(id)+'"><strong>'+escape(values.name)+'</strong>'+
+          (values.city?'<small>'+escape(values.city)+'</small>':'')+'</button></li>').join('');
+        list.hidden=!matches.length;
+        status.hidden=matches.length>0;
+        status.textContent=matches.length?'':'Geen bedrijven gevonden in het klantenbestand.';
+      }
+      name.autocomplete='off';
+      name.addEventListener('focus',suggest);
+      name.addEventListener('input',()=>{
+        id.value='';detail.replaceChildren();contactRequest++;contactBox.replaceChildren();suggest();
+      });
+      list.addEventListener('click',async event=>{
+        const choice=event.target.closest('[data-customer-result]');
+        const customer=customers.find(item=>item.id===choice?.dataset.customerResult);
+        if(!customer)return;
+        id.value=customer.id;
+        name.value=customer.values.name;
+        detail.innerHTML='<details><summary>Klantgegevens</summary><dl>'+directory.definitions.customer.filter(field=>field.key!=='name'&&customer.values[field.key])
+          .map(field=>'<div><dt>'+escape(field.label)+'</dt><dd>'+escape(customer.values[field.key])+'</dd></div>').join('')+'</dl></details>';
+        name.focus();close();
+        const token=++contactRequest;
+        contactBox.textContent='Contactpersonen worden geladen…';
+        try{
+          const {contacts}=await this.api('customers/'+encodeURIComponent(customer.id));
+          if(token!==contactRequest||!contactBox.isConnected)return;
+          contactBox.innerHTML='<label>Contactpersoon<select name="customerContactId">'+option('','Kies een contactpersoon')+
+            contacts.map(person=>option(person.id,[person.values.firstName,person.values.lastName].filter(Boolean).join(' '))).join('')+'</select></label>';
+        }catch{if(token===contactRequest)contactBox.textContent='Contactpersonen konden niet worden geladen.';}
+      });
+      const section=placeholder.closest('.new-offer-client');
+      section.addEventListener('focusout',event=>{if(!section.contains(event.relatedTarget))close();});
+      section.addEventListener('keydown',event=>{
+        if(list.hidden)return;
+        const buttons=[...list.querySelectorAll('button')], index=buttons.indexOf(event.target);
+        if(event.key==='Escape'){
+          event.preventDefault();event.stopPropagation();name.focus();close();
+        }else if(['ArrowDown','ArrowUp'].includes(event.key)&&(event.target===name||index>=0)){
+          event.preventDefault();
+          const next=event.key==='ArrowDown'?Math.min(index+1,buttons.length-1):index<0?buttons.length-1:index-1;
+          (buttons[next]??name).focus();
+        }
+      });
+      if(dialog.getRootNode().activeElement===name)suggest();
     }catch{ /* Offertes blijven beschikbaar voor gebruikers zonder klantenrechten. */ }
-  }
-  showOfferCustomerOptions(form){
-    const placeholder=form?.querySelector('[data-offer-crm]');
-    if(!placeholder||!this.offerDirectory)return;
-    const customers=[...this.offerDirectory.customers]
-      .sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
-    placeholder.innerHTML='<label>Klant uit klantenbestand<select name="customerId">'+option('','Handmatig invullen',placeholder.dataset.customerRef)
-      +customers.map(customer=>option(customer.id,customer.values.name,placeholder.dataset.customerRef)).join('')+'</select></label><div data-offer-crm-values></div>';
-    this.reflectOfferCustomer(form);
-  }
-  reflectOfferCustomer(form){
-    const selected=form.elements.namedItem('customerId')?.value;
-    const customer=this.offerDirectory?.customers.find(item=>item.id===selected),name=form.elements.namedItem('customer');
-    if(customer)name.value=customer.values.name;
-    name.readOnly=!!customer;
-    const detail=form.querySelector('[data-offer-crm-values]');
-    detail.innerHTML=customer?'<details><summary>Klantgegevens</summary><dl>'+this.offerDirectory.definitions.customer.filter(field=>field.key!=='name'&&customer.values[field.key])
-      .map(field=>'<div><dt>'+escape(field.label)+'</dt><dd>'+escape(customer.values[field.key])+'</dd></div>').join('')
-      +'</dl><a href="#customers">Open Klanten bestand</a></details>':'';
   }
   openOffer(id){
     const dialog=this.shadowRoot.querySelector('.offers-dialog'), job=this.offerJobs.find(j=>j.id===id);
