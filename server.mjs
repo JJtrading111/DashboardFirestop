@@ -958,8 +958,9 @@ export function createApp(options={}){
       res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="Meerwerk.pdf"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(pdf);return;
     }
     if(url.pathname==='/api/steel/sent-drawing'&&req.method==='GET'){
-     const pdf=steel.drawingAttachment(session.user,url.searchParams.get('job'));
-     res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="Tekening.pdf"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+     const current=url.searchParams.get('current')==='1';
+     const pdf=await steel.drawingAttachment(session.user,url.searchParams.get('job'),current);
+     res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':current?'inline; filename="Huidige-Calculator-tekening.pdf"':'inline; filename="Tekening.pdf"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
      res.end(pdf);return;
     }
     if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')),url.searchParams.get('uploaded')==='1');res.writeHead(200,{'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}

@@ -29,8 +29,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
       ${job.canEditAmount?`<label>Offertebedrag (€ excl. btw)
         <input name="manualAmount" inputmode="decimal" placeholder="0,00" maxlength="16" value="${job.manualAmountCents==null?'':(job.manualAmountCents/100).toFixed(2).replace('.',',')}">
       </label>`:''}
-      <label>Offerte-PDF toevoegen<input type="file" name="offerFile" accept=".pdf,application/pdf"></label>
-      <small>${job.uploadedOffer?esc(job.uploadedOffer)+' · ':''}Maximaal 2,6 MB</small>
+      ${pdf?'':`<label>Offerte-PDF toevoegen<input type="file" name="offerFile" accept=".pdf,application/pdf"></label>
+      <small>Maximaal 2,6 MB</small>`}
     </fieldset>`:''}
     <div class="offer-columns"><section><fieldset class="offer-controls" ${canEdit?'':'disabled'}><h3>Kenmerken</h3>
     ${choices('Aanbesteding / opdracht','requestType',[['aanbesteding','Aanbesteding'],['opdracht','Opdracht']],job.requestType)}
@@ -62,7 +62,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
   if(job.calc){
     const slot=q('[data-drawing-slot]');
     host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
-      if(slot.isConnected&&result.available)slot.outerHTML=documentLink('Tekening openen','Verzonden PDF','/api/steel/sent-drawing?job='+encodeURIComponent(job.id));
+      if(slot.isConnected&&result.available)slot.outerHTML=documentLink('Tekening openen',result.current?'Huidige Calculator-PDF':'Verzonden PDF',
+        '/api/steel/sent-drawing?job='+encodeURIComponent(job.id)+(result.current?'&current=1':''));
     }).catch(()=>{ /* Toon de knop alleen bij een bevestigde tekening. */ });
   }
   const paintStatus=()=>{q('[data-status]').textContent=status(job);q('[data-status]').classList.toggle('is-lost',!!job.lossReason||!!job.closed);};

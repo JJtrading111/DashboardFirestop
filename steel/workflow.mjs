@@ -1056,7 +1056,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(p.action==='checkDrawing'){
       if(!hasRouteAccess(u,'offers')||!assigned(u,cid))fail(404,'Tekening niet gevonden.');
-      return {available:!!sentDrawing(j.id,cid,false)};
+      if(sentDrawing(j.id,cid,false))return {available:true};
+      const source=currentOfferDrawing(j.id,cid);
+      if(!source)return {available:false};
+      const result=await sentOffers.checkDrawing(source.calc,source.native_id);
+      return result?.available===true?{available:true,current:true}:{available:false};
     }
     if(p.action==='openOfferCalculation'){
       context(u,cid,'offers');
@@ -1279,9 +1283,22 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       JOIN steel_sent_drawings d ON d.company=j.company AND d.calc=coalesce(x.calc,v.calc)
       WHERE j.id=? AND j.company=?`,job,company);
   }
-  function drawingAttachment(u,id){
+  function currentOfferDrawing(job,company){
+    return one(`SELECT coalesce(x.calc,v.calc) AS calc,s.native_id,ref.variant,1 AS recorded
+      FROM steel_jobs j JOIN steel_settings s ON s.company=j.company
+      LEFT JOIN steel_sent_offers x ON x.job=j.id
+      LEFT JOIN steel_versions v ON v.job=j.id AND v.v=coalesce(x.version,j.version)
+      LEFT JOIN steel_version_variants ref ON ref.job=j.id AND ref.v=v.v
+      WHERE j.id=? AND j.company=? AND s.native_id IS NOT NULL AND coalesce(x.calc,v.calc)>0`,job,company);
+  }
+  async function drawingAttachment(u,id,current=false){
     const job=one('SELECT company FROM steel_jobs WHERE id=?',id);
     if(!job||!hasRouteAccess(u,'offers')||!assigned(u,job.company))fail(404,'Tekening niet gevonden.');
+    if(current){
+      const source=currentOfferDrawing(id,job.company);
+      if(!source)fail(404,'Er is geen Calculator-tekening beschikbaar.');
+      return Buffer.from(await sentOffers.workDrawing(source));
+    }
     const drawing=sentDrawing(id,job.company,true);
     if(!drawing)fail(404,'Er is geen verzonden tekening opgeslagen.');
     return Buffer.from(drawing.pdf);
