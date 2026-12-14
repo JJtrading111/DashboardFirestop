@@ -9,6 +9,22 @@ const personName = p => [p.firstName,p.lastName].filter(Boolean).join(' ');
 function choices(label,name,items,selected) {
   return `<fieldset class="offer-choices"><legend>${label}</legend>${items.map(([value,label],i)=>`<label><input type="radio" name="${name}" value="${value}" ${value===selected?'checked':''}><span>${name==='priority'?`<b aria-hidden="true">${'▮'.repeat(i+1)}</b> `:''}${label}</span></label>`).join('')}</fieldset>`;
 }
+function noteLinks(value){
+  const text=String(value??'');
+  let html='', end=0;
+  for(const match of text.matchAll(/\bhttps?:\/\/[^\s<>"\x60]+/gi)){
+    const raw=match[0];
+    let link=raw.replace(/[.,;:!?]+$/,'');
+    while(link.endsWith(')')&&link.split(')').length>link.split('(').length)link=link.slice(0,-1);
+    let url;
+    try{url=new URL(link);}catch{continue;}
+    if(!['http:','https:'].includes(url.protocol))continue;
+    html+=esc(text.slice(end,match.index))+'<a href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">'+esc(link)+'</a>';
+    end=match.index+link.length;
+  }
+  return html+esc(text.slice(end));
+}
+
 function documentLink(label,caption,url) {
   const content=`<strong>${label} ↗</strong><small>${url?caption:'Niet beschikbaar'}</small>`;
   return url?`<a class="offer-document" href="${esc(url)}" target="_blank" rel="noopener">${content}</a>`:`<span class="offer-document" aria-disabled="true">${content}</span>`;
@@ -38,7 +54,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <label>Verwachte uitvoerweek<input type="week" name="executionWeek" value="${esc(job.executionWeek)}"></label>
     <h3>Opvolging</h3><label>Opvolgnotitie<textarea name="note" rows="4" maxlength="2000" placeholder="Wat is er besproken en wat is de volgende stap?">${esc(job.note)}</textarea></label>
     <label>Nieuwe contact datum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small></fieldset>
-    <h4>Geschiedenis</h4><div data-history>${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${esc(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
+    <h4>Geschiedenis</h4><div data-history style="overflow-wrap:anywhere;white-space:pre-line">${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${noteLinks(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
     <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-company-contact></div><div data-person></div></aside></div>
     <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button>${job.sentCalc&&!job.closed&&!job.won&&company.allowed.includes('gunnen')?'<button type="button" data-accept>Offerte akkoord</button>':''}${job.calc&&!job.closed&&!job.won&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}<span></span>${job.issued&&job.version&&!job.won&&!job.closed&&company.allowed.includes('verzenden')?'<button type="button" data-manual-reminder>Herinnering versturen</button>':''}<button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
     <dialog class="offer-customer-picker" aria-labelledby="offer-picker-title">
@@ -199,7 +215,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
     reason.disabled=detail.disabled=q('[data-cancel]').disabled=true;loss.oncancel=e=>e.preventDefault();
     try{await host.api('steel/action',{action:'reportOfferLost',company:job.company,job:job.id,reason:selected,detail:explanation});
       Object.assign(job,{closed:true,lossReason:selected,lossDetail:explanation});paintStatus();q('[data-loss]').hidden=true;
-      const entry=document.createElement('p');entry.textContent=dateTime.format(Date.now())+' · Niet gekregen · '+selected+(explanation?' · '+explanation:'');q('[data-history]').prepend(entry);loss.close();
+      const entry=document.createElement('p');entry.innerHTML=noteLinks(dateTime.format(Date.now())+' · Niet gekregen · '+selected+(explanation?' · '+explanation:''));q('[data-history]').prepend(entry);loss.close();
     }catch(e){q('[data-loss-error]').textContent=e.message;}finally{reason.disabled=detail.disabled=q('[data-cancel]').disabled=false;loss.oncancel=null;validate();}};
   dialog.addEventListener('close',e=>{if(e.target!==dialog)return;host.offerDialogId=null;if(job.lossReason&&dialog.isConnected)host.draw();},{once:true});
   function isBackdrop(event){
