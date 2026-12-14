@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {steelWorkflow} from '../steel/workflow.mjs';
+
+test('Alleen beheerders wijzigen handmatige offertebedragen en totalen',async t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const user={id:'u-admin',role:'hoofdbeheerder',status:'actief',name:'Beheer',companyId:'a'};
+  const org={companies:[{id:'a',name:'Bedrijf A',columns:[]},{id:'b',name:'Bedrijf B',columns:[]}],users:[user],leads:[],callLog:[],workspaces:{}};
+  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(error){db.exec('ROLLBACK');throw error;}};
+  const flow=steelWorkflow({db,readState:()=>org,transaction,fail:(s,m)=>{throw Error(m);},customerStore:{linkedName:()=>null},mail:{ready:()=>true,graphReady:()=>true,send:async()=>{}}});
+  const seller={...user,id:'seller',role:'verkoper'};
+  org.users.push(seller);
+  const {id}=await flow.act({user},{action:'createOffer',company:'a',offerType:'ST',requestType:'opdracht',name:'Testproject',customer:'Bouw BV'});
+  const edit={action:'updateOffer',job:id,company:'a',customer:'Bouw BV',requestType:'opdracht'};
+  const change={...edit,manualAmount:'12.345,67',originalAmountCents:''};
+  const job=()=>flow.state(user).jobs.find(row=>row.id===id);
+  assert.equal(job().canEditAmount,true);
+  await assert.rejects(flow.act({user:seller},change),/beheerders/);
+  await flow.act({user},change);
+  assert.equal(job().manualAmountCents,1234567);
+  assert.equal(flow.offerMonitor(user,org).companies[0].offers.cents,1234567);
+  await assert.rejects(flow.act({user},change),/intussen/);
+  await flow.act({user},{...edit,note:'Opvolgen'});
+  assert.equal(job().manualAmountCents,1234567);
+  await assert.rejects(flow.act({user},{...change,manualAmount:'-20'}),/geldig offertebedrag/);
+  await flow.act({user},{...change,manualAmount:'0,00',originalAmountCents:'1234567'});
+  assert.equal(job().manualAmountCents,0);
+  db.prepare('UPDATE steel_jobs SET version=1 WHERE id=?').run(id);
+  assert.equal(job().canEditAmount,false);
+  await assert.rejects(flow.act({user},{...change,originalAmountCents:'0'}),/calculatie/);
+});
