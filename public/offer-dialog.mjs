@@ -57,11 +57,13 @@ export function showOfferDetail(host,dialog,job,canEdit){
   relative(); el.contactDate.oninput=relative;
   const title=()=>{q('[data-company-title]').textContent=el.customer.value||'—';};
   title();el.customer.oninput=title;
-  let contact={contactName:job.contactName||'',phone:job.phone||'',email:job.email||''},people=[],request=0,editing=false;
+  let contact={contactName:job.contactName||'',contactRole:job.contactRole||'',phone:job.phone||'',email:job.email||''},people=[],request=0,editing=false;
+  let roleOptions=[['werkvoorbereider','Werkvoorbereider'],['calculator','Calculator'],['projectleider','Projectleider']];
   const save=q('[value="updateOffer"]');
   function renderPerson(){
     editing=false;if(save)save.disabled=false;
     q('[data-person]').innerHTML=`<div class="offer-person"><div><small>Contactpersoon</small><strong>${esc(contact.contactName)||'—'}</strong></div>${canEdit?'<button type="button" data-edit>Wijzigen</button>':''}</div>`+
+      (contact.contactRole?'<p><small>Functie</small>'+esc(roleOptions.find(([value])=>value===contact.contactRole)?.[1]||contact.contactRole)+'</p>':'')+
       [['phone','Telefoon','tel:'],['email','E-mail','mailto:']].map(([key,label,scheme])=>`<p><small>${label}</small>${contact[key]?`<a href="${scheme}${esc(contact[key])}">${esc(contact[key])}</a>`:'—'}</p>`).join('')+
       Object.entries(contact).map(([key,value])=>`<input type="hidden" name="${key}" value="${esc(value)}">`).join('');
     if(canEdit)q('[data-edit]').onclick=editPerson;
@@ -70,9 +72,12 @@ export function showOfferDetail(host,dialog,job,canEdit){
     editing=true;save.disabled=true;
     q('[data-person]').innerHTML=`<label>Contactpersoon<select data-people aria-label="Contactpersoon">${option('','Kies een contactpersoon')}${people.map(p=>option(p.id,personName(p.values))).join('')}${option('new','Nieuwe contactpersoon')}</select></label>`+
       [['contactName','Naam','text',180],['phone','Telefoon','tel',80],['email','E-mail','email',254]].map(([key,label,type,max])=>`<label>${label}<input data-field="${key}" type="${type}" maxlength="${max}" value="${esc(contact[key])}"></label>`).join('')+
-      '<button type="button" data-apply>Toepassen</button> <button type="button" data-discard>Annuleren</button>';
+      '<label>Functie<select data-field="contactRole" aria-label="Functie">'+option('','Kies een functie')+
+      roleOptions.filter(([value,,hidden])=>!hidden||value===contact.contactRole).map(([value,label])=>option(value,label)).join('')+
+      '</select></label><button type="button" data-apply>Toepassen</button> <button type="button" data-discard>Annuleren</button>';
+    q('[data-field="contactRole"]').value=contact.contactRole;
     q('[data-people]').onchange=e=>{const v=people.find(p=>p.id===e.target.value)?.values||{};
-      for(const [key,value] of Object.entries({contactName:personName(v),phone:v.phone,email:v.email}))q('[data-field="'+key+'"]').value=value||'';};
+      for(const [key,value] of Object.entries({contactName:personName(v),contactRole:v.role,phone:v.phone,email:v.email}))q('[data-field="'+key+'"]').value=value||'';};
     q('[data-discard]').onclick=()=>{renderPerson();q('[data-edit]').focus();};
     q('[data-apply]').onclick=()=>{if(!q('[data-field="email"]').reportValidity())return;
       contact=Object.fromEntries([...dialog.querySelectorAll('[data-field]')].map(input=>[input.dataset.field,input.value.trim()]));renderPerson();q('[data-edit]').focus();};
@@ -86,18 +91,23 @@ export function showOfferDetail(host,dialog,job,canEdit){
     try{const data=await host.api('customers/'+encodeURIComponent(id));
       if(token!==request||!form.isConnected)return;
       people=data.contacts;
+      if(!editing&&contact.contactName&&!contact.contactRole){
+        const matches=people.filter(p=>normalizedName(personName(p.values))===normalizedName(contact.contactName)&&(!contact.email||normalizedName(p.values.email)===normalizedName(contact.email)));
+        if(matches.length===1&&matches[0].values.role){contact.contactRole=matches[0].values.role;renderPerson();}
+      }
       if(editing){const select=q('[data-people]');select.innerHTML=option('','Kies een contactpersoon')+people.map(p=>option(p.id,personName(p.values))).join('')+option('new','Nieuwe contactpersoon');}
       else if(autofill&&!Object.values(contact).some(Boolean)){
         const matches=imported&&job.sourceContactName?people.filter(p=>normalizedName(personName(p.values))===normalizedName(job.sourceContactName)):[];
         const selected=(imported&&people.find(p=>p.id===job.sourceContactRef))||(matches.length===1?matches[0]:null)||
           (people.length===1&&!(imported&&(job.sourceContactRef||job.sourceContactName))?people[0]:null);
-        if(selected){const v=selected.values;contact={contactName:personName(v),email:v.email||'',phone:v.phone||''};renderPerson();}
+        if(selected){const v=selected.values;contact={contactName:personName(v),contactRole:v.role||'',email:v.email||'',phone:v.phone||''};renderPerson();}
         else if(people.length>1&&canEdit)host.msg('Kies via Wijzigen de contactpersoon voor deze offerte.');
       }
     }catch{if(token===request&&form.isConnected)host.msg('Contactpersonen konden niet worden geladen.');}
   }
   async function directory(){
     try{const data=await host.api('customers');if(!form.isConnected)return;
+      roleOptions=data.definitions?.contact?.find(field=>field.key==='role')?.options||roleOptions;
       const customers=data.customers.slice().sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
       q('[data-directory]').innerHTML='<input type="hidden" name="customerId">'+(canEdit?'<button type="button" data-book aria-haspopup="dialog">Boek om</button>':'');
       const select=el.customerId;select.disabled=!canEdit;
@@ -116,7 +126,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
           '<p><small>'+label+'</small>'+(value?'<a href="'+scheme+esc(scheme==='tel:'?value.replace(/[\s().-]/g,'').replaceAll('#','%23'):value)+'">'+esc(value)+'</a>':'—')+'</p>').join('');
       }
       showCompanyContact();
-      select.onchange=()=>{showCompanyContact();el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
+      select.onchange=()=>{showCompanyContact();el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',contactRole:'',phone:'',email:''};renderPerson();void loadPeople(select.value,true);};
       if(canEdit){
         const picker=q('.offer-customer-picker'),search=q('[data-customer-search]'),results=q('[data-customer-results]');
         function renderList(){

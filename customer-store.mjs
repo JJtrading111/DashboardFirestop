@@ -303,13 +303,22 @@ export function createCustomerStore({db, transaction, fail, text}) {
     });
   }
 
-  function rememberOfferContact(customerId,{name,phone,email}){
+  function rememberOfferContact(customerId,{name,phone,email,role,updateRole}){
     customerIn(customerId);
     const existing=details(customerId).contacts;
     const fullName=person=>[person.values.firstName,person.values.lastName].filter(Boolean).join(' ');
-    if(existing.some(person=>fold(fullName(person))===fold(name)))return;
+    const names=existing.filter(person=>fold(fullName(person))===fold(name));
+    if(names.length){
+      const matches=email?names.filter(person=>fold(person.values.email)===fold(email)):names;
+      const field=fields('contact').find(field=>field.key==='role');
+      if(updateRole&&role&&field&&matches.length===1&&matches[0].values.role!==role){
+        const person=matches[0],value=normalizeValue(field,role,person.values.role);
+        run("UPDATE crm_contacts SET values_json=json_set(values_json,'$.role',?),version=version+1 WHERE id=?",value,person.id);
+      }
+      return;
+    }
     const [firstName,...rest]=name.split(/\s+/);
-    const input={firstName,lastName:rest.join(' '),phone,email};
+    const input={firstName,lastName:rest.join(' '),phone,email,role};
     const active=fields('contact').map(field=>({...field,required:field.key==='firstName'}));
     const values=recordValues(active,null,input);
     run('INSERT INTO crm_contacts(id,customer_id,values_json) VALUES(?,?,?)',randomUUID(),customerId,values);

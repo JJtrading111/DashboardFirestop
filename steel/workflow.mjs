@@ -59,7 +59,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       SELECT id FROM steel_jobs AS jobs WHERE NOT EXISTS (SELECT 1 FROM steel_offer_details WHERE job=jobs.id)
       ORDER BY created,id;`);
   if(!query('PRAGMA table_info(steel_offer_details)').some(column=>column.name==='customer_ref'))db.exec('ALTER TABLE steel_offer_details ADD COLUMN customer_ref TEXT');
-  db.exec('CREATE TABLE IF NOT EXISTS steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT,contactRole TEXT)');
+  if(!query('PRAGMA table_info(steel_offer_followup)').some(column=>column.name==='contactRole'))db.exec('ALTER TABLE steel_offer_followup ADD COLUMN contactRole TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_drawings(company TEXT NOT NULL,calc INTEGER NOT NULL,pdf BLOB NOT NULL,PRIMARY KEY(company,calc))');
   const images=mailImages(db,fail);
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
@@ -383,7 +384,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
         const customer=customerStore.linkedName(row.customerRef)||row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
-        const followup=one(`SELECT contactName,phone,email,note,lossReason,lossDetail,
+        const followup=one(`SELECT contactName,phone,email,note,lossReason,lossDetail,contactRole,
           (SELECT MIN(at) FROM steel_events WHERE job=f.job AND event GLOB 'Niet gekregen · *') AS lostAt
           FROM steel_offer_followup f WHERE job=?`,row.id)||{};
         jobs.push({...row,...followup,ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
@@ -822,8 +823,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         run('INSERT INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',id,cid,preparation?.leadId||null,name,ts());
         saveOfferDetails(id,kind,details,false,customerRef);
         if(person){
-          const {firstName,lastName,phone,email}=person.values;
-          run('INSERT INTO steel_offer_followup(job,contactName,phone,email) VALUES(?,?,?,?)',id,[firstName,lastName].filter(Boolean).join(' '),phone||'',email||'');
+          const {firstName,lastName,phone,email,role}=person.values;
+          run('INSERT INTO steel_offer_followup(job,contactName,phone,email,contactRole) VALUES(?,?,?,?,?)',id,[firstName,lastName].filter(Boolean).join(' '),phone||'',email||'',role||'');
         }
         if(preparation)preparations.link(preparation.id,id);
         if(!preparation?.offerNumber)numbers.assign(id,cid,kind,ts(),null,details.officialNumber);
@@ -1039,11 +1040,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       transaction(()=>{
         run('UPDATE steel_offer_details SET customer=?,customer_ref=?,contact_date=?,execution_week=?,priority=?,request_type=? WHERE job=?',
           details.customer,ref,details.contactDate,details.executionWeek,details.priority,details.requestType,j.id);
-        const previousNote=one('SELECT note FROM steel_offer_followup WHERE job=?',j.id)?.note;
-        run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note) VALUES(?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note',j.id,name,phone,address,note);
+        const previous=one('SELECT note,contactRole FROM steel_offer_followup WHERE job=?',j.id);
+        const role=Object.hasOwn(p,'contactRole')?clean(p.contactRole,120):previous?.contactRole||'';
+        if(role&&role!==previous?.contactRole&&!customerStore.schema().contact.find(field=>field.key==='role')?.options.some(([value,,hidden])=>value===role&&!hidden))
+          fail(400,'Kies een geldige functie.');
+        run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note,contactRole) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note,contactRole=excluded.contactRole',j.id,name,phone,address,note,role);
         if(ref&&name&&hasRouteAccess(u,'customers')&&customerStore.linkedName(ref))
-          customerStore.rememberOfferContact(ref,{name,phone,email:address});
-        if(note&&previousNote!==note)event(j.id,u,note);
+          customerStore.rememberOfferContact(ref,{name,phone,email:address,role,updateRole:role!==previous?.contactRole});
+        if(note&&previous?.note!==note)event(j.id,u,note);
       });
       return {ok:true};
     }
