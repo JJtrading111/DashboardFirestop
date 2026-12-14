@@ -220,6 +220,15 @@
 .preparation-page .offers-toolbar { margin-bottom: 12px; }
 .preparation-page [role=status]:empty { display: none; }
 .preparation-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; grid-column: 1 / -1; }
+.preparation-page .preparation-actions a.button[href] {
+  background:#e4f3ec;
+  border-color:#84c6a9;
+  color:#0e5c41;
+}
+.preparation-page .preparation-actions a.button[href]:hover {
+  background:#ccebdc;
+  border-color:#459b78;
+}
 
 .preparation-type { grid-column: 1 / -1; margin: 0; padding: 0; border: 0; }
 .preparation-type legend { margin-bottom: 6px; }
