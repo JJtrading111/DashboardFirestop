@@ -962,7 +962,7 @@ export function createApp(options={}){
      res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':'inline; filename="Tekening.pdf"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
      res.end(pdf);return;
     }
-    if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')));res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}
+    if(url.pathname==='/api/steel/pdf'&&req.method==='GET'){const pdf=steel.attachment(session.user,url.searchParams.get('job'),Number(url.searchParams.get('version')),url.searchParams.get('uploaded')==='1');res.writeHead(200,{'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Type':'application/pdf','Content-Disposition':(url.searchParams.get('open')==='1'?'inline':'attachment')+'; filename="Offerte.pdf"'});res.end(pdf);return;}
     fail(404,'Onderdeel niet gevonden.');
    }
    if(url.pathname.startsWith('/api/scraper/')){

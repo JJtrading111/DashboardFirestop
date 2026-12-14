@@ -687,7 +687,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       this.offerDialogId=null;this.preparation=null;this.msg('Je hebt geen toegang meer tot het bedrijf van deze aanvraag.');return;
     }
     this.offerDialogId=id;
-    const canEdit=job&&this.offerCompanies.some(c=>c.id===job.company);
+    const canEdit=job&&(job.canManageOffer||this.offerCompanies.some(c=>c.id===job.company));
     dialog.classList.toggle('offer-detail',!!job);
     dialog.classList.toggle('new-offer-dialog',!job);
     if(job){showOfferDetail(this,dialog,job,canEdit);return;}
@@ -1056,7 +1056,22 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(action==='createCalc')p.embedded=true;
     this.busy=true;button.disabled=true;
     try{
+      if(action==='updateOffer'){
+        const file=fd.get('offerFile');
+        delete p.offerFile;
+        if(file?.name){
+          if(file.size>2600000)throw Error('Kies een PDF van maximaal 2,6 MB.');
+          p.offerPdfName=file.name;
+          p.offerPdf=await new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+            reader.onerror=()=>reject(Error('De PDF kon niet worden gelezen.'));
+            reader.readAsDataURL(file);
+          });
+        }
+      }
       const result=await this.api('steel/action',p);
+      if(action==='updateOffer'&&p.targetCompany&&p.targetCompany!==p.company&&this.offerView.companyId)this.offerView.companyId=p.targetCompany;
       if(action==='createCalc'){document.querySelector('ms-calculator')?.open(result);return;}
       if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
       if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}

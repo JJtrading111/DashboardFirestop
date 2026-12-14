@@ -19,11 +19,16 @@ function status(job){
 }
 export function showOfferDetail(host,dialog,job,canEdit){
   const row=offerRow(job), company=host.data.companies.find(c=>c.id===job.company);
-  const pdf=job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
+  const pdf=job.uploadedOffer?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&uploaded=1':job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
   dialog.innerHTML=`<header><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div><button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></header>
     <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><span>excl. btw</span></div></div></div>
-    <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen','PDF · versie '+job.version,pdf)}<span data-drawing-slot hidden></span></nav>
+    <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen',job.uploadedOffer?'Geüploade PDF':'PDF · versie '+job.version,pdf)}<span data-drawing-slot hidden></span></nav>
     <form data-detail><input type="hidden" name="company" value="${esc(job.company)}"><input type="hidden" name="job" value="${esc(job.id)}">
+    ${job.canManageOffer?`<fieldset class="offer-controls"><legend>Offertebeheer</legend>
+      ${job.canMoveOffer?`<label>Eigen bedrijf<select name="targetCompany" aria-label="Eigen bedrijf">${host.data.companies.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===job.company?' selected':'')+'>'+esc(c.name)+'</option>').join('')}</select></label>`:`<p><small>Eigen bedrijf</small>${esc(company.name)}</p>`}
+      <label>Offerte-PDF toevoegen<input type="file" name="offerFile" accept=".pdf,application/pdf"></label>
+      <small>${job.uploadedOffer?esc(job.uploadedOffer)+' · ':''}Maximaal 2,6 MB</small>
+    </fieldset>`:''}
     <div class="offer-columns"><section><fieldset class="offer-controls" ${canEdit?'':'disabled'}><h3>Kenmerken</h3>
     ${choices('Aanbesteding / opdracht','requestType',[['aanbesteding','Aanbesteding'],['opdracht','Opdracht']],job.requestType)}
     ${choices('Prioriteit','priority',[['laag','Laag'],['gemiddeld','Gemiddeld'],['hoog','Hoog']],job.offerPriority)}
