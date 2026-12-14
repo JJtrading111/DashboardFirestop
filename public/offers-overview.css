@@ -501,3 +501,10 @@
 
 .offer-dense .offer-sorters .offer-sort-label {display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;color:inherit}
 .offer-dense .offer-sorters > span {color:#56606e;font-size:12px}
+
+.offers-dialog.prep-detail {width:min(860px,calc(100vw - 24px));overflow:auto}
+.prep-detail form {grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.prep-detail form > :is(.wide,[role=alert],.preparation-actions) {grid-column:1/-1}
+.prep-detail form label {min-width:0;grid-template-columns:minmax(0,1fr)}
+.prep-detail form small {color:#56606e;font-weight:400}
+@media(max-width:640px){.prep-detail form {grid-template-columns:minmax(0,1fr);padding:12px}.offers-dialog.prep-detail {padding:12px}}

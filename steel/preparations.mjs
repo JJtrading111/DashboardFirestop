@@ -63,6 +63,11 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       fail(400,'Vul een geldige http- of https-link naar de stukken in.');
     return url.href;
   }
+  function validateNumber(manual=''){
+      if(typeof manual!=='string'||manual.trim().length>80||/[\u0000-\u001f\u007f]/.test(manual))
+        fail(400,'Vul een geldig offertenummer van maximaal 80 tekens in.');
+      return manual.trim();
+  }
   function validateStatus(status,followUp){
     if(!['wachten_op_stukken','wachten_klant','klaar_voor_calculatie','in_behandeling','on_hold'].includes(status))
       fail(400,'Kies een geldige status.');
@@ -82,27 +87,60 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const events=db.prepare('SELECT created,author,note,changes FROM preparation_events WHERE preparation=? ORDER BY eventId DESC').all(id);
       return {row,events:events.map(event=>({...event,changes:JSON.parse(event.changes)}))};
     },
-    update(p,companies,user,calculators){
+    update(p,companies,user,calculators,oldMembers=calculators){
       const row=accessible(p.id,companies);
       if(row.revision!==p.revision)fail(409,'Dit traject is gewijzigd. Open het opnieuw om de laatste gegevens te zien.');
       const {status,calculatorId,followUp}=p;
       validateStatus(status,followUp);
       if(typeof p.note!=='string'||p.note.length>4000)fail(400,'Een notitie mag maximaal 4000 tekens bevatten.');
+      const company=p.targetCompany??row.company;
+      const companyName=id=>companies.find(c=>c.id===id)?.name||id;
+      if(!companies.some(c=>c.id===company))fail(403,'Kies een bedrijf waarvoor je mag calculeren.');
+      const moving=company!==row.company;
+      if(moving&&row.leadId&&db.prepare('SELECT 1 FROM calculation_preparations WHERE company=? AND leadId=?').get(company,row.leadId))
+        fail(409,'Deze lead bestaat al bij het gekozen bedrijf.');
+      const {kind=row.kind,received=row.received,deadline=row.deadline,customerId=row.customerId}=p;
+      const name=p.name===undefined?row.name:typeof p.name==='string'?p.name.trim():'';
+      const projectType=p.projectType===undefined?row.projectType:p.projectType||null;
+      if(!['ST','DV'].includes(kind)||(name!==row.name&&(name.length<2||name.length>254))||
+        !validDay(received)||((deadline||row.deadline)&&(!validDay(deadline)||deadline<received))||typeof deadline!=='string')
+        fail(400,'Controleer de soort, projectnaam en datums.');
+      if(projectType!==row.projectType&&!['aanbesteding','opdracht'].includes(projectType))
+        fail(400,'Kies Aanbesteding of Opdracht.');
+      const serverUrl=validateServerUrl(p.serverUrl===undefined?row.serverUrl:p.serverUrl);
+      const manual=validateNumber(p.offerNumber===undefined?row.offerNumber||'':p.offerNumber);
+      const contactId=p.contactId===undefined?row.contactId:p.contactId||null;
+      let applicant=row.applicant;
+      const changes={};
+      if(customerId!==row.customerId||contactId!==row.contactId){
+        applicant=typeof customerId==='string'&&customerStore.linkedName(customerId);
+        if(!applicant)fail(400,'Kies een actieve aanvrager.');
+        const person=contacts(customerId).find(c=>c.id===contactId);
+        if(!person)fail(400,'Kies een contactpersoon van de geselecteerde aanvrager.');
+        if(customerId!==row.customerId)changes.applicant=[row.applicant,applicant];
+        const old=row.contactId&&customerStore.linkedName(row.customerId)?contacts(row.customerId).find(c=>c.id===row.contactId):null;
+        changes.contact=[old?.name||'',person.name];
+      }
       const assignee=calculators.find(c=>c.id===calculatorId);
-      if(typeof calculatorId!=='string'||(calculatorId&&calculatorId!==row.calculatorId&&!assignee))
+      if(typeof calculatorId!=='string'||(calculatorId&&(moving||calculatorId!==row.calculatorId)&&!assignee))
         fail(400,'Kies een beschikbare calculator voor dit bedrijf.');
       const previous=row.status==='te_calculeren'?'klaar_voor_calculatie':row.status;
-      if(['klaar_voor_calculatie','in_behandeling'].includes(status)&&status!==previous&&
-        (!row.customerId||!row.deadline||((row.leadId||previous==='wachten_op_stukken')&&!row.serverUrl)))
-        fail(409,'Vul eerst de gegevens aan via Stukken op server.');
-      const changes={};
+      if(['klaar_voor_calculatie','in_behandeling'].includes(status)&&
+        (!customerId||!deadline||((row.leadId||previous==='wachten_op_stukken')&&!serverUrl)))
+        fail(409,'Vul eerst de aanvrager, indieningsdatum en benodigde serverlink in.');
+      if(moving)changes.company=[companyName(row.company),companyName(company)];
+      const offerNumber=(manual!==(row.offerNumber||'')||(moving&&row.offerNumber))
+        ?numbers.revise('prep:'+row.id,company,kind,manual):row.offerNumber;
+      const values={company,kind,name,customerId,contactId,applicant,received,deadline,projectType,serverUrl,offerNumber,status,followUp,calculatorId};
+      for(const key of ['kind','name','received','deadline','projectType','serverUrl','offerNumber'])
+        if(row[key]!==values[key])changes[key]=[row[key],values[key]];
       if(previous!==status)changes.status=[previous,status];
       if(row.followUp!==followUp)changes.followUp=[row.followUp,followUp];
-      if(row.calculatorId!==calculatorId)changes.calculator=[calculators.find(c=>c.id===row.calculatorId)?.name||'',assignee?.name||''];
+      if(row.calculatorId!==calculatorId)changes.calculator=[oldMembers.find(c=>c.id===row.calculatorId)?.name||'',assignee?.name||''];
       const note=p.note.trim();
       if(!note&&!Object.keys(changes).length)return {id:row.id};
-      db.prepare('UPDATE calculation_preparations SET status=?,followUp=?,calculatorId=?,revision=revision+1 WHERE id=?')
-        .run(status,followUp,calculatorId,row.id);
+      db.prepare(`UPDATE calculation_preparations SET ${Object.keys(values).map(k=>k+'=?').join(',')},revision=revision+1 WHERE id=?`)
+        .run(...Object.values(values),row.id);
       record(row.id,user,changes,note);
       return {id:row.id};
     },
@@ -191,10 +229,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const {status='klaar_voor_calculatie',followUp=''}=p;
       validateStatus(status,followUp);
       const serverUrl=validateServerUrl(p.serverUrl);
-      const manual=p.offerNumber===undefined?'':p.offerNumber;
-      if(typeof manual!=='string'||manual.trim().length>80||/[\u0000-\u001f\u007f]/.test(manual))
-        fail(400,'Vul een geldig offertenummer van maximaal 80 tekens in.');
-      const requestedNumber=manual.trim();
+      const requestedNumber=validateNumber(p.offerNumber);
       const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,projectType,status,followUp,serverUrl};
       const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,projectType,status,followUp,serverUrl,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
       if(inserted.changes){

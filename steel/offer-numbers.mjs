@@ -20,7 +20,7 @@ export function offerNumbering({db,settings,fail}){
     if(current.key!==p.seriesKey)fail(409,'De bedrijfskoppeling is gewijzigd. Open de instellingen opnieuw.');
     if(JSON.stringify(current.formats)!==p.originalFormats)fail(409,'De nummerformaten zijn inmiddels gewijzigd. Ververs de pagina.');
     const formats=Array.isArray(p.formats)?[...new Set(p.formats)]:[];
-    if(!formats.length||formats.length>12||!formats.every(validOfferFormat))fail(400,'Gebruik ��n volgnummer zoals {0000} per formaat. Optioneel zijn {jaar} en {type}.');
+    if(!formats.length||formats.length>12||!formats.every(validOfferFormat))fail(400,'Gebruik één volgnummer zoals {0000} per formaat. Optioneel zijn {jaar} en {type}.');
     let next=Number(p.next);
     if(!Number.isSafeInteger(next)||next<1||next>999999999)fail(400,'Kies een volgend nummer van 1 tot en met 999999999.');
     if(next===Number(p.originalNext))next=current.next;
@@ -50,6 +50,20 @@ export function offerNumbering({db,settings,fail}){
     db.prepare('UPDATE steel_offer_details SET official_number=? WHERE job=?').run(number,job);
     return number;
   }
+  // Runs inside the preparation update transaction.
+  function revise(job,company,kind,manual){
+    const prior=db.prepare('SELECT * FROM offer_issued WHERE job=?').get(job);
+    if(prior?.company===company&&manual){
+      const cfg=forCompany(company);
+      if(used.get(company,job,manual)||db.prepare('SELECT 1 FROM offer_issued WHERE job<>? AND (company=? OR series=? OR series=?) AND number=?').get(job,company,cfg.key,prior.series,manual))
+        fail(409,'Dit offertenummer is al in gebruik.');
+      db.prepare('UPDATE offer_issued SET number=? WHERE job=?').run(manual,job);
+      return manual;
+    }
+    // Keep series counters monotonic, moving only this pending reservation.
+    if(prior)db.prepare('DELETE FROM offer_issued WHERE job=?').run(job);
+    return assign(job,company,kind,Date.now(),null,manual);
+  }
   function transfer(preparation,job){
     const prior=db.prepare('SELECT number FROM offer_issued WHERE job=?').get('prep:'+preparation);
     if(!prior)return;
@@ -57,6 +71,6 @@ export function offerNumbering({db,settings,fail}){
     db.prepare('UPDATE offer_issued SET job=? WHERE job=?').run(job,'prep:'+preparation);
     db.prepare('UPDATE steel_offer_details SET official_number=? WHERE job=?').run(prior.number,job);
   }
-  return {forCompany,save,assign,transfer,preview:(company,kind)=>assign('',company,kind,Date.now(),null,null,true)};
+  return {forCompany,save,assign,revise,transfer,preview:(company,kind)=>assign('',company,kind,Date.now(),null,null,true)};
 
 }

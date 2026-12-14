@@ -67,26 +67,26 @@ function suggestedFollowUp(today){
   }
   return day.toISOString().slice(0,10);
 }
-async function preparationDetails(root,id,today,back){
+async function preparationDetails(root,id,today,back,companies,calculators){
   if(root.querySelector('dialog'))return;
   const dialog=document.createElement('dialog');
   dialog.className='offers-dialog prep-detail';
-  dialog.setAttribute('aria-label','Traject opvolgen');
-  dialog.innerHTML='<header><h2>Traject opvolgen</h2><button class="offers-dismiss" type="button" aria-label="Sluiten">×</button></header><p role="status">Traject laden…</p>';
+  dialog.setAttribute('aria-label','Traject bewerken');
+  dialog.innerHTML='<header><h2>Traject bewerken</h2><button class="offers-dismiss" type="button" aria-label="Sluiten">×</button></header><p role="status">Traject laden…</p>';
   root.append(dialog);
   dialog.onclose=()=>dialog.remove();
   dialog.querySelector('button').onclick=()=>dialog.close();
   dialog.showModal();
   const message=dialog.querySelector('p');
   try{
-    const {row,members,events}=await preparationAction('preparationDetail',{id});
+    const [{row,members,events},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
     if(!dialog.open)return;
     const current=preparationStatusOf(row);
-    const changeNames={status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
+    const changeNames={company:'Bedrijf',offerNumber:'Offertenummer',kind:'Soort',name:'Projectnaam',projectType:'Projecttype',applicant:'Aanvrager',contact:'Contactpersoon',received:'Binnenkomst',deadline:'Indiening',serverUrl:'Stukken op server',status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
     function describe(key,value){
       if(!value)return 'Geen';
       if(key==='status')return preparationStatuses[value==='te_calculeren'?'klaar_voor_calculatie':value];
-      return key==='followUp'?value.split('-').reverse().join('-'):value;
+      return ['received','deadline','followUp'].includes(key)?value.split('-').reverse().join('-'):value;
     }
     function history(event){
       const changes=Object.entries(event.changes).map(([key,[before,after]])=>
@@ -96,13 +96,70 @@ async function preparationDetails(root,id,today,back){
     dialog.querySelector('h2').textContent=row.name;
     message.textContent=[row.offerNumber,row.applicant].filter(Boolean).join(' · ');
     dialog.insertAdjacentHTML('beforeend',`<form>
+      <label>Bedrijf<select name="targetCompany" required>${companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Offertenummer<input name="offerNumber" maxlength="80" value="${esc(row.offerNumber||'')}" placeholder="Automatisch"><small>${row.offerNumber?'Maak leeg voor een nieuw automatisch nummer.':'Vul hier een eigen nummer in.'}</small></label>
+      <label>Soort<select name="kind" required><option value="ST">ST · Staalbekleding</option><option value="DV">DV · Doorvoeringen</option></select></label>
+      <label>Projecttype<select name="projectType">${row.projectType?'':'<option value="">Nog niet gekozen</option>'}<option value="aanbesteding">Aanbesteding</option><option value="opdracht">Opdracht</option></select></label>
+      <label class="wide">Projectnaam<input name="name" required minlength="2" maxlength="254" value="${esc(row.name)}"></label>
+      <label>Aanvrager zoeken<input type="search" placeholder="Zoek op bedrijfsnaam of plaats" autocomplete="off"></label>
+      <label>Aanvrager<select name="customerId" ${row.customerId?'required':''}></select></label>
+      <label class="wide">Contactpersoon<select name="contactId"></select><small data-person></small></label>
+      <label>Datum binnenkomst<input name="received" type="date" required value="${esc(row.received)}"></label>
+      <label>Indieningsdatum<input name="deadline" type="date" ${row.deadline?'required':''} value="${esc(row.deadline)}"></label>
+      <label class="wide">Stukken op server<input name="serverUrl" type="url" placeholder="https://" value="${esc(row.serverUrl||'')}"></label>
       <label>Status${preparationStatusSelect()}</label>
       <label>Verantwoordelijke calculator<select name="calculatorId"><option value="">Niet toegewezen</option>${members.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
       <label>Opvolgdatum<input name="followUp" type="date" value="${esc(row.followUp)}"></label>
-      <label>Interne notitie<textarea name="note" rows="4" maxlength="4000" placeholder="Welke vraag is gesteld of welke afspraak is gemaakt?"></textarea></label>
+      <label class="wide">Interne notitie<textarea name="note" rows="4" maxlength="4000" placeholder="Welke vraag is gesteld of welke afspraak is gemaakt?"></textarea></label>
       <p role="alert"></p><div class="preparation-actions"><button type="submit" class="offers-primary">Opslaan</button><button type="button" class="button secondary" data-cancel>Annuleren</button></div>
       </form><h3>Geschiedenis</h3><ol>${events.map(history).join('')||'<li>Nog geen notities of wijzigingen.</li>'}</ol>`);
     const form=dialog.querySelector('form'),fields=form.elements,submit=form.querySelector('[type=submit]');
+    fields.targetCompany.value=row.company;
+    fields.kind.value=row.kind;
+    fields.projectType.value=row.projectType||'';
+    fields.targetCompany.onchange=()=>{
+      const company=fields.targetCompany.value,select=fields.calculatorId;
+      const available=company===row.company?members:calculators[company]||[];
+      const current=select.value;
+      select.replaceChildren(new Option('Niet toegewezen',''),...available.map(c=>new Option(c.name,c.id)));
+      if(available.some(c=>c.id===current))select.value=current;
+    };
+    const search=form.querySelector('[type=search]'),customer=fields.customerId,person=fields.contactId;
+    const hint=form.querySelector('[data-person]');
+    if(row.customerId&&!applicants.some(c=>c.id===row.customerId))
+      applicants.push({id:row.customerId,name:row.applicant});
+    function filterCustomers(selected){
+      const term=search.value.trim().toLowerCase();
+      const matches=applicants.filter(c=>[c.name,c.city].join(' ').toLowerCase().includes(term));
+      customer.replaceChildren(new Option(matches.length?'Kies een aanvrager':'Geen resultaten',''),
+        ...matches.map(c=>new Option([c.name,c.city].filter(Boolean).join(' · '),c.id)));
+      customer.value=selected;
+    }
+    let request=0;
+    async function loadContacts(){
+      const customerId=customer.value,token=++request;
+      const original=customerId===row.customerId;
+      person.replaceChildren(new Option('Kies een contactpersoon',''));
+      person.required=!!customerId&&(!original||!!row.contactId);
+      person.disabled=true;
+      hint.textContent=customerId?'Contactpersonen laden…':'Kies eerst een aanvrager.';
+      if(!customerId)return;
+      try{
+        const list=await preparationAction('preparationContacts',{customerId});
+        if(token!==request)return;
+        for(const c of list)person.add(new Option([c.name,c.email].filter(Boolean).join(' · '),c.id));
+        if(original&&row.contactId){
+          if(!list.some(c=>c.id===row.contactId))person.add(new Option('Huidige contactpersoon niet meer beschikbaar',row.contactId));
+          person.value=row.contactId;
+        }
+        person.disabled=false;
+        hint.textContent=list.length?'':'Geen contactpersonen gevonden bij deze aanvrager.';
+      }catch(error){if(token===request)hint.textContent=error.message;}
+    }
+    filterCustomers(row.customerId);
+    search.oninput=()=>{filterCustomers('');void loadContacts();};
+    customer.onchange=loadContacts;
+    void loadContacts();
     fields.status.value=current;
     if(row.calculatorId&&!members.some(c=>c.id===row.calculatorId))
       fields.calculatorId.add(new Option('Niet meer beschikbaar',row.calculatorId));
@@ -113,6 +170,10 @@ async function preparationDetails(root,id,today,back){
     form.onsubmit=async event=>{
       event.preventDefault();
       if(submit.disabled)return;
+      if(customer.value!==row.customerId&&person.disabled){
+        form.querySelector('[role=alert]').textContent='Kies een aanvrager en contactpersoon.';
+        return;
+      }
       const data=Object.fromEntries(new FormData(form));
       submit.disabled=true;
       dialog.oncancel=e=>e.preventDefault();
@@ -200,14 +261,14 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
     if(linkedPreparation){
       const id=linkedPreparation;
       linkedPreparation=null;
-      void preparationDetails(root,id,today,back);
+      void preparationDetails(root,id,today,back,companies,calculators);
     }
     create.disabled=false;
     create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews,today);
     root.querySelector('tbody').onclick=async event=>{
       const tr=event.target.closest('[data-trajectory]');
       if(tr&&(!event.target.closest('button,a')||event.target.closest('[data-detail]'))){
-        void preparationDetails(root,tr.dataset.trajectory,today,back);
+        void preparationDetails(root,tr.dataset.trajectory,today,back,companies,calculators);
         return;
       }
       const remove=event.target.closest('[data-remove-preparation]');
