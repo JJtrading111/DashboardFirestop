@@ -324,6 +324,14 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
             <button type="button" class="button secondary" data-retry-contacts hidden>Opnieuw laden</button>
           </div>
         </section>
+        <section class="nt-panel"><h2>Offertenummer en stukken</h2>
+          <div class="nt-pair">
+            <label>Eigen offertenummer<input name="offerNumber" maxlength="80" placeholder="Automatisch" autocomplete="off">
+              <small>Laat leeg voor de automatische nummering van het gekozen bedrijf.</small></label>
+            <label>Stukken op server<input type="url" name="serverUrl" maxlength="2048" placeholder="https://" aria-describedby="nt-link-help">
+              <small id="nt-link-help" role="status">Optioneel. Plak de link naar de projectmap.</small></label>
+          </div>
+        </section>
         <section class="nt-panel"><h2>Opvolging</h2>
           <div class="nt-pair">
             <label>Status${preparationStatusSelect()}<small data-status-help></small></label>
@@ -332,7 +340,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
         </section>
         <section class="nt-panel"><h2>Datums<small>Indieningsdatum verplicht</small></h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
       </div>
-      <aside class="nt-card nt-summary" aria-label="Samenvatting"><div class="nt-panel"><h2>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small></div><dl class="nt-panel"></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
+      <aside class="nt-card nt-summary" aria-label="Samenvatting"><div class="nt-panel"><h2 data-number-title>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small></div><dl class="nt-panel"></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
     </form></div>`;
   const form=root.querySelector('form'), fields=form.elements;
   const find=s=>form.querySelector(s);
@@ -396,6 +404,8 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   project.value=draft.name||'';
   fields.received.value=draft.received||new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date());
   fields.deadline.value=draft.deadline||'';
+  fields.offerNumber.value=draft.offerNumber||'';
+  fields.serverUrl.value=draft.serverUrl||'';
   fields.status.value=Object.hasOwn(preparationStatuses,draft.status)?draft.status:'klaar_voor_calculatie';
   fields.followUp.value=draft.followUp||'';
   bindPreparationStatus(fields,today,changed);
@@ -416,7 +426,14 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     const complete=v.name.trim().length>=2&&!!customer&&!!person;
     projectStatus.textContent=complete?'Ingevuld':'Nog invullen';
     projectStatus.classList.toggle('nt-pending',!complete);
-    const number=previews[v.company]?.[v.kind];
+    const manual=v.offerNumber.trim();
+    const number=manual||previews[v.company]?.[v.kind];
+    find('[data-number-title]').textContent=manual?'Eigen offertenummer':'Verwacht offertenummer';
+    const link=URL.canParse(v.serverUrl)?new URL(v.serverUrl):null;
+    const invalidLink=v.serverUrl&&(!link||!['https:','http:'].includes(link.protocol)||link.username||link.password||fields.serverUrl.validity.typeMismatch);
+    const linkHelp=find('#nt-link-help');
+    linkHelp.textContent=invalidLink?'Vul een geldige http- of https-link naar de stukken in.':'Optioneel. Plak de link naar de projectmap.';
+    linkHelp.classList.toggle('nt-error',!!invalidLink);
     find('[data-number]').textContent=number||'—';
     find('[data-number]').classList.toggle('nt-empty',!number);
     find('[data-number-help]').textContent=number?'Wordt definitief bij het opslaan.':'Kies een bedrijf en een soort.';
@@ -427,12 +444,13 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     fields.deadline.min=v.received;
     const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Contactpersoon',person?.name,customer?'nog kiezen':'eerst aanvrager kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
     if(v.followUp)rows.push(['Opvolging',printDay(v.followUp)]);
+    if(link&&!invalidLink)rows.push(['Stukken op server',link.host]);
     const blocked=preparationBlocked(v);
     find('[data-status-help]').textContent=blocked?'Sla het traject op en zet het via Stukken op server klaar voor calculatie.':'';
     find('[data-follow-help]').textContent=fields.followUp.required?'Verplicht bij wachten op reactie van de klant.':'Optioneel';
     find('dl').innerHTML=rows.map(([label,value,empty],i)=>`<div><dt>${label}</dt><dd class="${value?'':'nt-empty'}">${i===0&&value?logo(v.company):''}${esc(value||empty)}</dd></div>`).join('');
     const missing=[!company&&'bedrijf',!v.kind&&'soort',!v.name.trim()&&'projectnaam',!customer&&'aanvrager',!person&&'contactpersoon',!v.received&&'datum binnenkomst',!v.deadline&&'indieningsdatum',fields.followUp.required&&!v.followUp&&'opvolgdatum'].filter(Boolean);
-    const problem=missing.length?'Nog nodig: '+new Intl.ListFormat('nl').format(missing)+'.':v.name.trim().length<2?'Vul minstens twee tekens in bij projectnaam.':days<0?'Controleer de indieningsdatum.':'';
+    const problem=missing.length?'Nog nodig: '+new Intl.ListFormat('nl').format(missing)+'.':v.name.trim().length<2?'Vul minstens twee tekens in bij projectnaam.':days<0?'Controleer de indieningsdatum.':invalidLink?'Controleer de link naar de stukken.':'';
     const ready=find('[data-ready]');
     ready.textContent=problem||'Alles is ingevuld.';
     ready.classList.toggle('nt-ready',!problem);
