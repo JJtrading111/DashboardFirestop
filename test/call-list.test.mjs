@@ -47,6 +47,41 @@ test('persoonlijke prioriteit bundelt vervallen offertes, DV-upsell en opvolging
  assert.deepEqual(f.api.list(f.b).items.map(x=>x.category),['team','upsell','offers']);
  assert.equal(f.api.list(f.b).items.some(x=>x.category==='new'),false,'Nieuwe leads blijven laatste fase, ook bij aangepaste prioriteit');
 });
+test('alle open offertes met bereikte contactdatum verschijnen voor bevoegde bedrijfscollega’s, ook zonder verzendregistratie',t=>{
+ const f=fixture(t);
+ f.offer('manual-overdue',{issued:false});
+ f.offer('manual-today',{issued:false,day:'2026-12-09'});
+ f.offer('manual-future',{issued:false,day:'2026-12-10'});
+ f.offer('manual-won',{issued:false,won:NOW});
+ f.offer('manual-closed',{issued:false,closed:1});
+ f.offer('manual-lost',{issued:false});
+ f.db.prepare('INSERT INTO steel_offer_followup(job,lossReason) VALUES(?,?)').run('manual-lost','Prijs te hoog');
+ f.offer('manual-other-company',{issued:false,company:'b'});
+ // Manual offers may have a contact date without any recipient records.
+ f.db.prepare('DELETE FROM steel_contacts WHERE job LIKE ?').run('manual-%');
+ f.db.prepare('INSERT INTO steel_contacts VALUES(?,?,?)').run('manual-closed',1,NOW-86400000);
+ const quotes=u=>f.api.list(u).items.filter(x=>x.category==='offers').map(x=>x.jobId);
+ for(const seller of [f.a,f.b])assert.deepEqual(quotes(seller),['manual-overdue','manual-today']);
+ assert.deepEqual(quotes(f.foreign),['manual-other-company']);
+ assert.equal(f.api.summary(f.a).scheduled,3);
+ assert.equal(f.api.list(f.a).items.some(x=>x.category==='new'),false);
+ const item=f.api.list(f.b).items.find(x=>x.jobId==='manual-overdue');
+ assert.equal(f.api.open(f.b,{...item,tab:'manual-quote'}).item.jobId,item.jobId);
+ f.api.process(f.b,{...item,outcome:'unanswered',note:'Morgen nogmaals bellen.',dueAt:'2026-12-10T10:00:00Z'});
+ assert.deepEqual(quotes(f.a),['manual-today']);
+ f.a.visibleCompanyIds=['a','b'];
+ assert.deepEqual(quotes(f.a),['manual-other-company','manual-today']);
+ f.api.savePreferences(f.a,{companies:{b:{offers:false}}});
+ assert.deepEqual(quotes(f.a),['manual-today']);
+});
+
+test('een open offerte zonder verzendregistratie voorkomt een dubbele nieuwe lead',t=>{
+ const f=fixture(t);f.offer('manual-future',{issued:false,day:'2026-12-10'});
+ f.db.prepare('UPDATE steel_jobs SET lead=? WHERE id=?').run('fresh','manual-future');
+ f.state.workspaces.a.follow.callbacks=[];
+ assert.equal(f.api.list(f.a).items.some(x=>x.leadId==='fresh'),false);
+});
+
 test('bedrijfsselectie en categorieën zijn persoonlijk, blijvend en kunnen geen bedrijfsrechten uitbreiden',t=>{
  const f=fixture(t);f.offer('quote');
  assert.throws(()=>f.api.savePreferences(f.a,{companies:{b:{offers:true}}}),{status:400});

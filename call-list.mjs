@@ -31,9 +31,10 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         (SELECT min(due) FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS recipientDue,
         EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id) AND NOT EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS closed
         FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id LEFT JOIN call_list_offer_contact cc ON cc.job=j.id WHERE j.company=?`,cid);
-      const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed&&(j.issued||j.upsell)).map(j=>j.lead).filter(Boolean));
+      // Match the open-offer overview: a sending/import record is not required.
+      const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed).map(j=>j.lead).filter(Boolean));
       if(hasRouteAccess(user,'offers'))for(const job of jobs) {
-        if(job.won||job.lossReason||job.closed||(!job.issued&&!job.upsell)||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
+        if(job.won||job.lossReason||job.closed||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
         const override=one('SELECT due,contact_date FROM call_list_offer_due WHERE job=?',job.id);
         const exact=override&&override.contact_date===job.contact_date?override.due:null;
         const due=exact?iso(exact):job.contact_date||(job.recipientDue?iso(job.recipientDue):null),dateOnly=!exact&&!!job.contact_date;
