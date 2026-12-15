@@ -115,6 +115,26 @@ test('aankomende acties tonen alleen toekomstige bedrijfsacties op datum en tijd
  f.a.menuAccess={calls:false};assert.throws(()=>f.api.upcoming(f.a),{status:403});
 });
 
+test('beheerders zien toekomstige verkopersacties van geselecteerde bevoegde bedrijven zonder de overnamewachttijd',t=>{
+ const f=fixture(t),future='2026-12-10T09:00:00Z';
+ f.state.settings.callList={waitDays:20};
+ f.state.workspaces.a.follow.callbacks=[{id:'seller-a',assigneeId:'A',dueAt:future,done:false}];
+ f.state.workspaces.b={follow:workspace({callbacks:[{id:'seller-b',assigneeId:'C',dueAt:'2026-12-10T10:00:00Z',done:false}]})};
+ const manager=user('manager','a',{role:'bedrijfsbeheerder'});f.state.users.push(manager);
+ const keys=u=>f.api.upcoming(u).items.map(x=>x.key);
+ assert.deepEqual(keys(f.owner),['callback:seller-a','callback:seller-b']);
+ assert.deepEqual(keys(manager),['callback:seller-a']);assert.deepEqual(keys(f.b),[]);
+ const row=f.api.upcoming(manager).items[0];assert.equal(row.assigneeName,'Verkoper A');assert.equal(row.shared,false);assert.equal(f.api.upcoming(manager).companyOverview,true);
+ const before=f.api.summary(manager);f.api.upcoming(manager);assert.deepEqual(f.api.summary(manager),before);
+ // A manager can monitor an existing company appointment during the source cooldown.
+ f.state.settings.cooldownHours=48;f.state.callLog.push({id:'recent',leadId:'follow',companyId:'b',at:new Date(NOW-3600000).toISOString()});
+ assert.deepEqual(keys(manager),['callback:seller-a']);
+ f.api.savePreferences(f.owner,{companies:{a:{offers:false,upsell:false,own:false,team:false,new:false}}});
+ assert.deepEqual(keys(f.owner),['callback:seller-b']);
+ manager.visibleCompanyIds=['b'];assert.deepEqual(keys(manager),['callback:seller-b']);
+ manager.visibleCompanyIds=[];assert.deepEqual(keys(manager),[]);
+});
+
 test('bedrijfsselectie en categorieën zijn persoonlijk, blijvend en kunnen geen bedrijfsrechten uitbreiden',t=>{
  const f=fixture(t);f.offer('quote');
  assert.throws(()=>f.api.savePreferences(f.a,{companies:{b:{offers:true}}}),{status:400});

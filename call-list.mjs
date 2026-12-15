@@ -19,6 +19,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   const requireCalls=user=>{if(!hasRouteAccess(user,'calls'))fail(403,'Je hebt geen toegang tot Mijn bellijst.');};
   const requireAdmin=user=>{if(!isNavigationAdmin(user)||!hasRouteAccess(user,'settings'))fail(403,'Alleen hoofdbeheer kan de bellijst instellen.');};
   function collect(s,user,prefs=preferences(user),instant=now(),upcoming=false) {
+    const companyOverview=upcoming&&['hoofdbeheerder','bedrijfsbeheerder'].includes(user.role);
     const config=callListConfig(s.settings.callList),today=callDay(instant),rows=[],leadIndex=new Map(s.leads.map(l=>[l.id,l]));
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
@@ -49,14 +50,14 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       }
       for(const lead of s.leads) {
         const w=s.workspaces?.[cid]?.[lead.id];
-        if(w?.doNotCall||!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
+        if(w?.doNotCall||!companyOverview&&!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
         const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {
           if(upcoming&&!(Date.parse(cb.dueAt)>instant))continue;
-          const category=callbackForUser(cb,user.id,s.settings,upcoming?Date.parse(cb.dueAt):instant);if(!category)continue;
+          const category=companyOverview?(callbackParticipants(cb).includes(user.id)?'own':'team'):callbackForUser(cb,user.id,s.settings,upcoming?Date.parse(cb.dueAt):instant);if(!category)continue;
           const originAssigneeId=cb.originAssigneeId||cb.assigneeId||null,originAssigneeName=s.users.find(u=>u.id===originAssigneeId)?.name||cb.originAssigneeName||cb.assigneeName||'';
-          add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,originAssigneeId,originAssigneeName,participants:callbackParticipants(cb),shared:category==='team'||callbackParticipants(cb).length>1});
+          add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,originAssigneeId,originAssigneeName,participants:callbackParticipants(cb),shared:!companyOverview&&category==='team'||callbackParticipants(cb).length>1,...(companyOverview?{assigneeName:s.users.find(u=>u.id===cb.assigneeId)?.name||cb.assigneeName||'Niet toegewezen'}:{})});
         }
         if(!upcoming&&!callbacks.length&&!activeOfferLeads.has(lead.id)&&!w?.callListDisposition&&(w?.status||company.columns[0]?.id)===(company.columns.find(c=>c.id==='nieuw'||c.name.toLowerCase()==='nieuw')?.id||company.columns[0]?.id))
           add({...base,key:'new:'+lead.id,category:'new',dueAt:null,dateOnly:false,createdAt:lead.createdAt});
@@ -78,7 +79,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   function upcoming(user) {
     requireCalls(user);if(!hasRouteAccess(user,'upcoming-calls'))fail(403,'Je hebt geen toegang tot Aankomende acties.');
     const s=readState(),prefs=preferences(user);
-    return {...collect(s,user,prefs,now(),true),preferences:prefs,companies:companies(s,user).map(({id,name})=>({id,name})),categories:callCategories};
+    return {...collect(s,user,prefs,now(),true),companyOverview:['hoofdbeheerder','bedrijfsbeheerder'].includes(user.role),preferences:prefs,companies:companies(s,user).map(({id,name})=>({id,name})),categories:callCategories};
   }
   function validateMatrix(value,ids) {
     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!ids.includes(k)))fail(400,'Kies geldige bedrijven voor de bellijst.');

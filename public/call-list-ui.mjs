@@ -49,7 +49,7 @@ function callLeadHTML(detail){
 }
 const originHTML=item=>item.originAssigneeName?'<span class="cl-origin">Opvolging van <strong>'+esc(item.originAssigneeName)+'</strong></span>':'';
 
-export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer=()=>{},upcoming=false}){
+export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer=()=>{},onTrajectory=()=>{},upcoming=false}){
   stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,deleteDialog=null,timer=null,current=null,filterDirty=false,opening=false;
   const skipped=new Map(),tab=crypto.randomUUID();
   const request=(path,body)=>api('/api/call-list'+path,{method:'POST',body});
@@ -60,7 +60,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     root.innerHTML=`<div class="cl-header"><div><h1>${upcoming?'Aankomende acties':'Mijn bellijst'}</h1><p>${upcoming?'Je toekomstige belacties op datum en tijd, met de eerstvolgende bovenaan.':'Werk van boven naar beneden. Je kunt een actie overslaan.'}</p></div><button type="button" class="button secondary" data-cl-refresh>Vernieuwen</button></div><p data-cl-status role="status"></p>`;
     if(!data)return;
     if(upcoming){
-      root.insertAdjacentHTML('beforeend',`<section class="panel cl-summary"><div><strong>${data.counts.total}</strong><span>Aankomende belacties</span></div><p>Offertes, DV-upsells en eigen of gedeelde terugbelafspraken voor je selectie. Zodra de datum en eventuele tijd bereikt zijn, staat de actie in Mijn bellijst. Offertes zonder tijdstip zijn vanaf die dag aan de beurt.</p></section>
+      root.insertAdjacentHTML('beforeend',`<section class="panel cl-summary"><div><strong>${data.counts.total}</strong><span>Aankomende belacties</span></div><p>${data.companyOverview?'Alle toekomstige belacties van de verkopers bij de geselecteerde bedrijven, inclusief offertes en DV-upsells.':'Offertes, DV-upsells en eigen of gedeelde terugbelafspraken voor je selectie.'} Zodra de datum en eventuele tijd bereikt zijn, staat de actie in Mijn bellijst. Offertes zonder tijdstip zijn vanaf die dag aan de beurt.</p></section>
         <details class="panel cl-filters"><summary>Bedrijven en belacties kiezen</summary><form data-cl-preferences><p>Deze selectie geldt ook voor Mijn bellijst en de teller in de controlekamer. Uitgeschakelde vakjes zijn door Beheer verborgen.</p>${matrix(data.companies,data.preferences.companies,data.config)}<button type="submit" class="button secondary">Selectie opslaan</button></form></details><div data-cl-rows></div>`);
       paintRows();return;
     }
@@ -72,7 +72,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     const list=root.querySelector('[data-cl-rows]');if(!list)return;
     const items=ordered();
     if(upcoming){
-      list.innerHTML=items.map((item,index)=>`<article class="panel cl-row" data-cl-row="${esc(identity(item))}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${originHTML(item)}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due"><time datetime="${esc(item.dueAt)}">${esc(date(item.dueAt,item.dateOnly))}</time>${item.subject?' · '+esc(item.subject):''}</p></div></article>`).join('')||'<section class="panel cl-empty"><h2>Geen aankomende acties</h2><p>Er zijn geen toekomstige belacties voor je selectie. Acties die al aan de beurt zijn vind je in Mijn bellijst.</p></section>';
+      list.innerHTML=items.map((item,index)=>`<article class="panel cl-row cl-trajectory" data-cl-row="${esc(identity(item))}" data-cl-trajectory="${esc(identity(item))}" role="button" tabindex="0" aria-label="Open traject van ${esc(item.title)}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${item.assigneeName?'<span class="cl-origin">Verkoper: <strong>'+esc(item.assigneeName)+'</strong></span>':''}${!item.assigneeName||item.originAssigneeName!==item.assigneeName?originHTML(item):''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due"><time datetime="${esc(item.dueAt)}">${esc(date(item.dueAt,item.dateOnly))}</time>${item.subject?' · '+esc(item.subject):''}</p></div></article>`).join('')||'<section class="panel cl-empty"><h2>Geen aankomende acties</h2><p>Er zijn geen toekomstige belacties voor je selectie. Acties die al aan de beurt zijn vind je in Mijn bellijst.</p></section>';
       return;
     }
     list.innerHTML=items.map((item,index)=>`<article class="panel cl-row ${item.overdue?'cl-overdue':''}" data-cl-row="${esc(identity(item))}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${originHTML(item)}${skipped.has(identity(item))?'<span class="muted">Overgeslagen</span>':''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due">${item.overdue?'Achterstallig · ':''}${esc(date(item.dueAt,item.dateOnly))}${item.subject?' · '+esc(item.subject):''}</p>${item.relatedCount>1?'<p class="muted">'+item.relatedCount+' belacties voor deze lead in je lijst. Stem de opvolging op elkaar af.</p>':''}</div><div class="cl-row-actions"><button type="button" class="button primary" data-cl-open="${esc(identity(item))}">${index===0?'Begin met deze actie':'Open belactie'}</button><button type="button" class="button ghost" data-cl-skip="${esc(identity(item))}">Overslaan</button></div></article>`).join('')||'<section class="panel cl-empty"><h2>Je bellijst is bijgewerkt</h2><p>Er staan geen belacties klaar voor je selectie. Nieuwe scraperleads verschijnen hier automatisch.</p></section>';
@@ -178,7 +178,10 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     finally{opening=false;}
   }
   function skip(item){if(!item)return;skipped.set(identity(item),Date.now());paintRows();status('Actie onderaan gezet. De opvolgdatum blijft staan.');}
+  async function trajectory(target){const item=data?.items.find(i=>identity(i)===target.dataset.clTrajectory);if(!item)return;try{await onTrajectory(item,target);}catch(error){status(error.message,true);}}
+  root.addEventListener('keydown',event=>{const target=event.target.closest('[data-cl-trajectory]');if(target&&['Enter',' '].includes(event.key)){event.preventDefault();void trajectory(target);}});
   root.addEventListener('click',event=>{
+    const target=event.target.closest('[data-cl-trajectory]');if(target){event.stopPropagation();void trajectory(target);return;}
     const openButton=event.target.closest('[data-cl-open]'),skipButton=event.target.closest('[data-cl-skip]');
     if(openButton)void open(data.items.find(i=>identity(i)===openButton.dataset.clOpen));
     else if(skipButton)skip(data.items.find(i=>identity(i)===skipButton.dataset.clSkip));

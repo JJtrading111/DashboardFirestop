@@ -1350,8 +1350,8 @@ function render(){
  }
  if(ui.route==='offers'&&linkedCallOffer){const panel=$('steel-workspace[view="offers"]');if(panel){panel.offerDialogId=linkedCallOffer;linkedCallOffer=null;}}
  const callSlot=$('[data-call-list]'),settingsSlot=$('[data-call-list-settings]');
- const callOptions={api,upcoming:ui.route==='upcoming-calls',onChanged:()=>refreshState(ui.companyId,{force:true,renderPage:false}),onCounts:counts=>{if(state)state.myCallList=counts;},onOffer:item=>{
-  if(isChief())ui.companyId=item.companyId;
+ const callOptions={api,upcoming:ui.route==='upcoming-calls',onTrajectory:async(item,target)=>{if(item.jobId){callOptions.onOffer(item);return;}if(!canOpenRoute('leads'))throw Error('Je hebt geen toegang tot dit leadtraject.');await openAdminLead(item.companyId,item.leadId,target);},onChanged:()=>refreshState(ui.companyId,{force:true,renderPage:false}),onCounts:counts=>{if(state)state.myCallList=counts;},onOffer:item=>{
+  if(isChief()||combinedWorkspace())ui.companyId=item.companyId;
   navTo('offers');const panel=$('steel-workspace[view="offers"]');if(panel){panel.offerDialogId=item.jobId;}
  }};
  if(callSlot){
