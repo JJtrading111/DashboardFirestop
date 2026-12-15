@@ -15,7 +15,8 @@ function fixture(t){
  CREATE TABLE steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT);
  CREATE TABLE steel_dv_upsells(project TEXT,offer TEXT);CREATE TABLE steel_mail(job TEXT,kind TEXT,status TEXT);
  CREATE TABLE steel_sent_offers(job TEXT);CREATE TABLE steel_contacts(job TEXT,closed INTEGER,due INTEGER);
- CREATE TABLE steel_events(job TEXT,at INTEGER,actor TEXT,event TEXT);`);
+ CREATE TABLE steel_events(job TEXT,at INTEGER,actor TEXT,event TEXT);
+ CREATE TABLE steel_project_sites(job TEXT PRIMARY KEY,street TEXT,number TEXT,zip TEXT,city TEXT);`);
  let state={companies:['a','b'].map(id=>({id,name:'Bedrijf '+id,columns:[{id:'nieuw',name:'Nieuw'},{id:'offerte',name:'Offerte'}]})),users:[user('A'),user('B'),user('C','b'),user('u-admin',null,{role:'hoofdbeheerder'})],settings:{cooldownHours:0},leads:[lead('follow'),lead('fresh')],workspaces:{a:{follow:workspace({callbacks:[{id:'cb',assigneeId:'A',dueAt:'2026-12-04T10:00:00Z',done:false}]})}},callLog:[],feed:[]};
  let clock=NOW;
  const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',archiveLead:(s,actor,leadId,reason)=>{const lead=s.leads.find(l=>l.id===leadId);(s.archivedLeads??=[]).push({...lead,deletedById:actor.id,deletionReason:reason});s.leads=s.leads.filter(l=>l.id!==leadId);return {deleted:true,leadId};},now:()=>clock});
@@ -57,6 +58,7 @@ test('alle open offertes met bereikte contactdatum verschijnen voor bevoegde bed
  f.offer('manual-lost',{issued:false});
  f.db.prepare('INSERT INTO steel_offer_followup(job,lossReason) VALUES(?,?)').run('manual-lost','Prijs te hoog');
  f.offer('manual-other-company',{issued:false,company:'b'});
+ f.db.prepare('INSERT INTO steel_project_sites VALUES(?,?,?,?,?)').run('manual-overdue','Kerkstraat','12','1234AB','Dokkum');
  // Manual offers may have a contact date without any recipient records.
  f.db.prepare('DELETE FROM steel_contacts WHERE job LIKE ?').run('manual-%');
  f.db.prepare('INSERT INTO steel_contacts VALUES(?,?,?)').run('manual-closed',1,NOW-86400000);
@@ -66,6 +68,7 @@ test('alle open offertes met bereikte contactdatum verschijnen voor bevoegde bed
  assert.equal(f.api.summary(f.a).scheduled,3);
  assert.equal(f.api.list(f.a).items.some(x=>x.category==='new'),false);
  const item=f.api.list(f.b).items.find(x=>x.jobId==='manual-overdue');
+ assert.equal(item.city,'Dokkum');assert.equal(item.address,'Kerkstraat 12 1234AB');
  assert.equal(f.api.open(f.b,{...item,tab:'manual-quote'}).item.jobId,item.jobId);
  f.api.process(f.b,{...item,outcome:'unanswered',note:'Morgen nogmaals bellen.',dueAt:'2026-12-10T10:00:00Z'});
  assert.deepEqual(quotes(f.a),['manual-today']);

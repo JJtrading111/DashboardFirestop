@@ -48,14 +48,21 @@ function callLeadHTML(detail){
   </section>`;
 }
 const originHTML=item=>item.originAssigneeName?'<span class="cl-origin">Opvolging van <strong>'+esc(item.originAssigneeName)+'</strong></span>':'';
+const searchText=value=>String(value??'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase('nl-NL');
+export function filterCallItems(items,query=''){
+  const terms=searchText(query).trim().split(/\s+/).filter(Boolean);
+  if(!terms.length)return items;
+  return items.filter(item=>{const text=searchText([item.title,item.organization,item.contactCompany,item.contactName,item.city,item.address,item.projectNumber,item.offerNumber,item.offerType,item.phone,item.email,item.companyName,item.assigneeName,item.originAssigneeName,item.subject,item.note,item.description,callCategories[item.category]].filter(Boolean).join(' '));return terms.every(term=>text.includes(term));});
+}
 
 export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer=()=>{},onTrajectory=()=>{},upcoming=false}){
   stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,deleteDialog=null,timer=null,current=null,filterDirty=false,opening=false;
   const skipped=new Map(),tab=crypto.randomUUID();
+  let query='';
   const request=(path,body)=>api('/api/call-list'+path,{method:'POST',body});
   const identity=item=>item.companyId+'|'+item.key;
   function status(message,error=false){const node=root.querySelector('[data-cl-status]');if(node){node.textContent=message;node.classList.toggle('cl-error',error);}}
-  function ordered(){return [...(data?.items||[])].sort((a,b)=>(skipped.get(identity(a))||0)-(skipped.get(identity(b))||0));}
+  function ordered(){return filterCallItems([...(data?.items||[])].sort((a,b)=>(skipped.get(identity(a))||0)-(skipped.get(identity(b))||0)),query);}
   function paint(){
     root.innerHTML=`<div class="cl-header"><div><h1>${upcoming?'Aankomende acties':'Mijn bellijst'}</h1><p>${upcoming?'Je toekomstige belacties op datum en tijd, met de eerstvolgende bovenaan.':'Werk van boven naar beneden. Je kunt een actie overslaan.'}</p></div><button type="button" class="button secondary" data-cl-refresh>Vernieuwen</button></div><p data-cl-status role="status"></p>`;
     if(!data)return;
@@ -70,7 +77,11 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   }
   function paintRows(){
     const list=root.querySelector('[data-cl-rows]');if(!list)return;
+    if(!root.querySelector('[data-cl-search]'))list.insertAdjacentHTML('beforebegin',`<section class="panel cl-search"><label class="field"><span>Zoek in de beschikbare lijst</span><input type="search" data-cl-search value="${esc(query)}" placeholder="Project, bouwbedrijf, contactpersoon, plaats of offertenummer" autocomplete="off" aria-label="Zoek in de bellijst"></label><button type="button" class="button secondary" data-cl-clear-search>Wis zoekopdracht</button><span data-cl-search-count role="status" aria-live="polite"></span></section>`);
     const items=ordered();
+    root.querySelector('[data-cl-search-count]').textContent=items.length+' van '+data.items.length+' belacties';
+    root.querySelector('[data-cl-clear-search]').hidden=!query;
+    if(query.trim()&&!items.length){list.innerHTML='<section class="panel cl-empty"><h2>Geen zoekresultaten</h2><p>Geen belacties gevonden voor deze zoekopdracht binnen je huidige selectie.</p></section>';return;}
     if(upcoming){
       list.innerHTML=items.map((item,index)=>`<article class="panel cl-row cl-trajectory" data-cl-row="${esc(identity(item))}" data-cl-trajectory="${esc(identity(item))}" role="button" tabindex="0" aria-label="Open traject van ${esc(item.title)}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${item.assigneeName?'<span class="cl-origin">Verkoper: <strong>'+esc(item.assigneeName)+'</strong></span>':''}${!item.assigneeName||item.originAssigneeName!==item.assigneeName?originHTML(item):''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due"><time datetime="${esc(item.dueAt)}">${esc(date(item.dueAt,item.dateOnly))}</time>${item.subject?' · '+esc(item.subject):''}</p></div></article>`).join('')||'<section class="panel cl-empty"><h2>Geen aankomende acties</h2><p>Er zijn geen toekomstige belacties voor je selectie. Acties die al aan de beurt zijn vind je in Mijn bellijst.</p></section>';
       return;
@@ -181,6 +192,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   async function trajectory(target){const item=data?.items.find(i=>identity(i)===target.dataset.clTrajectory);if(!item)return;try{await onTrajectory(item,target);}catch(error){status(error.message,true);}}
   root.addEventListener('keydown',event=>{const target=event.target.closest('[data-cl-trajectory]');if(target&&['Enter',' '].includes(event.key)){event.preventDefault();void trajectory(target);}});
   root.addEventListener('click',event=>{
+    if(event.target.closest('[data-cl-clear-search]')){query='';root.querySelector('[data-cl-search]').value='';paintRows();root.querySelector('[data-cl-search]').focus();return;}
     const target=event.target.closest('[data-cl-trajectory]');if(target){event.stopPropagation();void trajectory(target);return;}
     const openButton=event.target.closest('[data-cl-open]'),skipButton=event.target.closest('[data-cl-skip]');
     if(openButton)void open(data.items.find(i=>identity(i)===openButton.dataset.clOpen));
@@ -189,6 +201,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     toggleCompany(event,root);if(event.target.closest('[data-cl-company]'))filterDirty=true;
   });
   root.addEventListener('change',event=>{if(event.target.closest('[data-cl-preferences]'))filterDirty=true;});
+  root.addEventListener('input',event=>{if(event.target.matches('[data-cl-search]')){query=event.target.value;paintRows();}});
   root.addEventListener('submit',async event=>{
     const form=event.target;if(!form.matches('[data-cl-preferences]'))return;event.preventDefault();event.stopPropagation();const button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;
     try{const result=await request('/preferences',{companies:readMatrix(form)});if(stopped)return;onCounts(result.counts);data=upcoming?await api('/api/call-list/upcoming'):result;if(stopped)return;filterDirty=false;paint();await onChanged();status('Selectie opgeslagen.');}catch(error){status(error.message,true);button.disabled=false;}

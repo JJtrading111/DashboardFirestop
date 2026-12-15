@@ -24,14 +24,14 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
       const add=row=>{if(!blocked.has(row.key)&&callCategoryEnabled(config,prefs,cid,row.category))rows.push({...row,companyId:cid,companyName:company.name,overdue:!!row.dueAt&&(row.dateOnly?row.dueAt<today:callDay(row.dueAt)<today),canOffer:hasRouteAccess(user,'offers'),revision:revision(row)});};
-      const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,cc.company_name AS contactCompany,
+      const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,cc.company_name AS contactCompany,site.city,site.street,site.number,site.zip,
         f.contactName,f.phone,f.email,f.note,f.lossReason,
         EXISTS(SELECT 1 FROM steel_dv_upsells u WHERE u.offer=j.id) AS upsell,
         EXISTS(SELECT 1 FROM steel_mail m WHERE m.job=j.id AND m.kind='offerte' AND m.status='aangeboden') OR
           EXISTS(SELECT 1 FROM steel_sent_offers x WHERE x.job=j.id) AS issued,
         (SELECT min(due) FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS recipientDue,
         EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id) AND NOT EXISTS(SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0) AS closed
-        FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id LEFT JOIN call_list_offer_contact cc ON cc.job=j.id WHERE j.company=?`,cid);
+        FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id LEFT JOIN call_list_offer_contact cc ON cc.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.company=?`,cid);
       // Match the open-offer overview: a sending/import record is not required.
       const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed).map(j=>j.lead).filter(Boolean));
       if(hasRouteAccess(user,'offers'))for(const job of jobs) {
@@ -46,12 +46,12 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         // central scraper cooldown. Only visible source contacts may be used as fallback.
         const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&isLeadVisibleToCompany(s,job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
         const custom=job.contactCompany!==null;
-        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactCompany:job.contactCompany??(contact.name||job.customer||lead?.organization||''),contactName:custom?(job.contactName||''):job.contactName||w.contactName||contact.contact||'',phone:custom?(job.phone||''):job.phone||w.contactPhone||contact.phone||'',email:custom?(job.email||''):job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',dueAt:due,dateOnly});
+        add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactCompany:job.contactCompany??(contact.name||job.customer||lead?.organization||''),contactName:custom?(job.contactName||''):job.contactName||w.contactName||contact.contact||'',phone:custom?(job.phone||''):job.phone||w.contactPhone||contact.phone||'',email:custom?(job.email||''):job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',offerType:job.kind,city:job.city||lead?.city||'',address:[job.street,job.number,job.zip].filter(Boolean).join(' ')||lead?.projectDetails?.address||'',dueAt:due,dateOnly});
       }
       for(const lead of s.leads) {
         const w=s.workspaces?.[cid]?.[lead.id];
         if(w?.doNotCall||!companyOverview&&!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
-        const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
+        const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',address:lead.projectDetails?.address||'',projectNumber:lead.projectDetails?.projectNumber||'',description:lead.description||''};
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {
           if(upcoming&&!(Date.parse(cb.dueAt)>instant))continue;
