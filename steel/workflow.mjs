@@ -61,6 +61,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   if(!query('PRAGMA table_info(steel_offer_details)').some(column=>column.name==='customer_ref'))db.exec('ALTER TABLE steel_offer_details ADD COLUMN customer_ref TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS steel_offer_followup(job TEXT PRIMARY KEY,contactName TEXT,phone TEXT,email TEXT,note TEXT,lossReason TEXT,lossDetail TEXT,contactRole TEXT)');
   if(!query('PRAGMA table_info(steel_offer_followup)').some(column=>column.name==='contactRole'))db.exec('ALTER TABLE steel_offer_followup ADD COLUMN contactRole TEXT');
+  if(!query('PRAGMA table_info(steel_offer_followup)').some(column=>column.name==='restored'))
+    db.exec('ALTER TABLE steel_offer_followup ADD COLUMN restored INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_drawings(company TEXT NOT NULL,calc INTEGER NOT NULL,pdf BLOB NOT NULL,PRIMARY KEY(company,calc))');
   db.exec('CREATE TABLE IF NOT EXISTS steel_uploaded_offers(job TEXT PRIMARY KEY,name TEXT NOT NULL,pdf BLOB NOT NULL)');
   const images=mailImages(db,fail);
@@ -177,7 +179,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         LEFT JOIN steel_sent_offers x ON x.job=j.id LEFT JOIN steel_sent_customer sc ON sc.calc=x.calc
         WHERE j.company IN (SELECT value FROM json_each(?)) AND j.won IS NULL
           AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND nullif(f.lossReason,'') IS NOT NULL)
-          AND (NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
+          AND (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
+            OR NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
             OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))`,JSON.stringify(companies.map(({id})=>id)))){
         if(row.customerRef&&!currentNames.has(row.customerRef))currentNames.set(row.customerRef,customerStore.linkedName(row.customerRef));
         const name=currentNames.get(row.customerRef)||row.applicant||leadNames.get(row.lead)||'';
@@ -416,10 +419,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const issued=!!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",row.id);
         const issuedVersion=one("SELECT v.cents,v.v FROM steel_versions v WHERE v.job=? AND EXISTS (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden') ORDER BY v.v DESC LIMIT 1",row.id);
         const customer=customerStore.linkedName(row.customerRef)||row.offerCustomer||row.customer||leads.get(row.lead)?.organization||'';
-        const followup=one(`SELECT contactName,phone,email,note,lossReason,lossDetail,contactRole,
-          (SELECT MIN(at) FROM steel_events WHERE job=f.job AND event GLOB 'Niet gekregen · *') AS lostAt
+        const followup=one(`SELECT contactName,phone,email,note,lossReason,lossDetail,contactRole,restored,
+          (SELECT MAX(at) FROM steel_events WHERE job=f.job AND (event GLOB 'Niet gekregen · *' OR event GLOB 'Bellijst — do-not-call:*' OR event GLOB 'Bellijst — no-interest:*')) AS lostAt
           FROM steel_offer_followup f WHERE job=?`,row.id)||{};
-        jobs.push({...row,...followup,uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manualOffer(row),canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
+        jobs.push({...row,...followup,uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manualOffer(row),canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||!followup.restored&&contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     for(const job of jobs){
@@ -434,7 +437,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           (SELECT v.cents FROM steel_versions v WHERE v.job=j.id AND (v.v=x.version OR EXISTS
             (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden'))
             ORDER BY v.v DESC LIMIT 1) AS issuedCents,
-          (EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0)
+          (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
+           OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0)
            OR (x.calc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id))) AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.lossReason IS NOT NULL) AS hasOpenBid
           FROM steel_jobs j LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.company=?`,company.id);
         const processed=new Set(rows.map(j=>j.lead).filter(Boolean));
@@ -547,6 +551,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const companies=new Set(readState().companies.map(c=>c.id)),profiles=new Map();
     for(const j of candidates){
       if(!companies.has(j.company)||!senderFor(j.company)||one('SELECT 1 FROM steel_offer_followup WHERE job=? AND lossReason IS NOT NULL',j.id))continue;
+      if(one("SELECT 1 FROM call_list_closed WHERE company=? AND item=?",j.company,'offer:'+j.id))continue;
       if(!profiles.has(j.company))profiles.set(j.company,profile(j.company));
       const pf=profiles.get(j.company),days=pf.rules[reminderRuleKey(j.kind,j.request_type)];
       const follow=pf.followups?.[reminderRuleKey(j.kind,j.request_type)]||{};
@@ -1141,6 +1146,23 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       });
       return {ok:true};
     }
+    if(p.action==='restoreOffer'){
+      if(!hasRouteAccess(u,'archive'))fail(403,'Geen toegang tot het archief.');
+      if(!managesOffer(u,cid))need(u,cid,'aanvragen');
+      return transaction(()=>{
+        const loss=one('SELECT lossReason FROM steel_offer_followup WHERE job=?',j.id);
+        if(j.won||!loss?.lossReason)fail(409,'Deze offerte staat niet meer in het archief.');
+        run('DELETE FROM steel_archive_queue WHERE job=?',j.id);
+        run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND status='wacht'",j.id);
+        // Keep individual rejections and opt-outs from the call list intact.
+        const blocked=one('SELECT 1 FROM call_list_closed WHERE company=? AND item=?',cid,'offer:'+j.id);
+        if(!blocked)run(`UPDATE steel_contacts SET closed=0 WHERE job=? AND NOT EXISTS
+          (SELECT 1 FROM steel_events e WHERE e.job=steel_contacts.job AND e.email=steel_contacts.email AND e.event='Afgewezen')`,j.id);
+        run('UPDATE steel_offer_followup SET lossReason=NULL,lossDetail=NULL,restored=1 WHERE job=?',j.id);
+        event(j.id,u,'Teruggezet naar Offertes · eerdere reden: '+loss.lossReason);
+        return {ok:true};
+      });
+    }
     if(p.action==='reportOfferLost'){
       need(u,cid,'aanvragen');
       const reason=text(p.reason,120),detail=p.detail?text(p.detail,2000):'';
@@ -1242,6 +1264,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         run('UPDATE steel_contacts SET closed=?,due=NULL WHERE job=? AND email=?',Number(p.action==='lost'),j.id,recipient);
         run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND email=? AND kind='herinnering' AND status='wacht'",j.id,recipient);
       }
+      if(p.action==='lost')run('UPDATE steel_offer_followup SET restored=0 WHERE job=?',j.id);
       event(j.id,u,p.action==='note'?text(p.note,2000):p.action==='award'?'Opdracht gegund':'Afgewezen',recipient);});return {ok:true};
     }
     if(p.action==='scheduleProject'||p.action==='prepareProject'){

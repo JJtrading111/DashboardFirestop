@@ -82,6 +82,15 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   await admin.act(cid,'reportOfferLost',{job:record.id,reason:'Prijs te hoog'});
   assert.equal((await row(cid)).offers.count,2);
   assert.equal((await row(cid)).offers.byType.ST.count,0);
+  await admin.act(other,'restoreOffer',{job:record.id},404);
+  await admin.act(cid,'restoreOffer',{job:record.id});
+  await admin.act(cid,'restoreOffer',{job:record.id},409);
+  assert.equal((await row(cid)).offers.count,3);
+  const restored=(await admin.state()).jobs.find(job=>job.id===record.id);
+  assert.equal(restored.closed,false);
+  assert.equal(restored.lossReason,null);
+  assert.match(restored.events[0].event,/Teruggezet naar Offertes/);
+  assert.ok(restored.events.some(entry=>entry.event==='Niet gekregen · Prijs te hoog'));
   const invite=await admin.cmd(cid,'invitation.create',{name:'Verkoper test',email:'verkoper-test@example.test',companyId:cid,role:'verkoper'});
   const seller=browser(app);await seller.request('/api/auth/activate',{token:invite.token,name:'Verkoper test',password});
   assert.equal((await seller.request('/api/state')).state.offerMonitor,undefined);
@@ -510,3 +519,27 @@ test('Automatische herinnering per bedrijf, offertesoort en aanvraagtype gebruik
   assert.equal(messages.at(-1).subject,'Even over Hal <0>');
 });
 
+
+test('Niet meer bellen blijft gelden als een offerte teruggaat naar Offertes',async t=>{
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,seedDemoData:false});
+  t.after(()=>app.close());
+  const admin=browser(app),company='c-noord';
+  await admin.request('/api/auth/login',{email:'beheer@example.test',password});
+  const {id}=await admin.act(company,'createOffer',{offerType:'ST',requestType:'aanbesteding',name:'Hersteltest',customer:'Voorbeeld',contactDate:'2025-01-01',manualAmount:'22587,00'});
+  const calls=async()=> (await admin.request('/api/call-list')).items.find(item=>item.jobId===id);
+  const item=await calls();
+  assert.ok(item);
+  await admin.request('/api/call-list/process',{...item,outcome:'do-not-call',note:'Geen telefonisch contact.'});
+  const offer=async()=> (await admin.state()).jobs.find(job=>job.id===id);
+  const archived=await offer();
+  assert.equal(archived.lossReason,'Niet meer bellen');
+  await admin.act(company,'restoreOffer',{job:id});
+  const active=await offer();
+  assert.equal(active.closed,false);
+  assert.equal(active.lossReason,null);
+  assert.ok(archived.offerNumber);
+  assert.equal(active.offerNumber,archived.offerNumber);
+  assert.equal(active.manualAmountCents,2258700);
+  assert.equal(active.note,'Geen telefonisch contact.');
+  assert.equal(await calls(),undefined);
+});

@@ -313,7 +313,12 @@ test('menu order and per-user section visibility work through the real browser a
   await archive.getByText('Er zijn nog geen afgeronde projecten.',{exact:true}).waitFor();
   await archive.getByRole('button',{name:'Offertes niet gekregen',exact:true}).click();
   await lostRow.waitFor();
+  await lostRow.locator('[data-offer-open]').first().click();
+  f.page.once('dialog',prompt=>prompt.accept());
+  await archive.getByRole('button',{name:'Terugzetten naar Offertes'}).click();
+  await lostRow.waitFor({state:'detached'});
   await f.navigate('offers');
+  await panel.locator('tbody').getByText('Test Havenkwartier',{exact:true}).waitFor();
   await panel.getByRole('searchbox').fill('onbekende zoekterm');
   await panel.getByText('Geen offertes gevonden met deze filters.',{exact:true}).waitFor();
   assert.deepEqual(f.errors,[]);
