@@ -5,7 +5,7 @@ export {buildCallReport} from './call-report.mjs';
 
 export const navigationSections=[
  {key:'home',access:'leads',title:'Controlekamer',shape:'grid',directRoute:'dashboard',items:[['dashboard','Controlekamer','grid']]},
- {key:'calls',access:'leads',title:'Mijn bellijst',shape:'phone',directRoute:'calls',items:[['calls','Mijn bellijst','phone']]},
+ {key:'calls',access:'leads',title:'Bellijst',shape:'phone',items:[['calls','Mijn bellijst','phone'],['upcoming-calls','Aankomende acties','calendar']]},
  {key:'sales',access:'leads',title:'Leads',shape:'activity',items:[['leads','Alle leads','layers'],['kanban','Kanban','board'],['callbacks','Terugbelafspraken','calendar'],['feed','Nieuwsfeed','activity'],['reports','Rapportages','chart']]},
  {key:'nieuw',access:'calculator',title:'Nieuw',shape:'plus',directRoute:'nieuw',items:[['nieuw','Nieuw','plus']]},
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
@@ -54,6 +54,7 @@ export function hasRouteAccess(user,route){
  if(route==='dv-offer-texts'&&(user.role!=='hoofdbeheerder'||hasCompanyScope(user)||!hasRouteAccess(user,'settings')))return false;
  if(isAccessOwner(user))return true;
  if(route==='waiting-orders')return hasRouteAccess(user,'projects')&&user.menuAccess?.['waiting-orders']!==false;
+ if(route==='upcoming-calls')return hasRouteAccess(user,'calls')&&user.menuAccess?.['upcoming-calls']!==false;
  if(route==='nieuw')return hasRouteAccess(user,'calculator')&&user.menuAccess?.nieuw!==false;
  if(route==='archive'&&!hasRouteAccess(user,'offers'))return false;
  if(route==='archive')return user.menuAccess?.archive!==false;
@@ -400,4 +401,5 @@ export function createDemoState() {
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return state;
 }
+
 

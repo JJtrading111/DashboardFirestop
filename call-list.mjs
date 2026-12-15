@@ -18,7 +18,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   const preferences=user=>JSON.parse(one('SELECT json FROM call_list_preferences WHERE user=?',user.id)?.json||'{}');
   const requireCalls=user=>{if(!hasRouteAccess(user,'calls'))fail(403,'Je hebt geen toegang tot Mijn bellijst.');};
   const requireAdmin=user=>{if(!isNavigationAdmin(user)||!hasRouteAccess(user,'settings'))fail(403,'Alleen hoofdbeheer kan de bellijst instellen.');};
-  function collect(s,user,prefs=preferences(user),instant=now()) {
+  function collect(s,user,prefs=preferences(user),instant=now(),upcoming=false) {
     const config=callListConfig(s.settings.callList),today=callDay(instant),rows=[],leadIndex=new Map(s.leads.map(l=>[l.id,l]));
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
@@ -38,7 +38,9 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         const override=one('SELECT due,contact_date FROM call_list_offer_due WHERE job=?',job.id);
         const exact=override&&override.contact_date===job.contact_date?override.due:null;
         const due=exact?iso(exact):job.contact_date||(job.recipientDue?iso(job.recipientDue):null),dateOnly=!exact&&!!job.contact_date;
-        if(!due||(dateOnly?due>today:Date.parse(due)>instant))continue;
+        if(!due||!Number.isFinite(Date.parse(due)))continue;
+        const future=dateOnly?due>today:Date.parse(due)>instant;
+        if(future!==upcoming)continue;
         // An existing company offer remains actionable independently of the
         // central scraper cooldown. Only visible source contacts may be used as fallback.
         const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&isLeadVisibleToCompany(s,job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
@@ -51,15 +53,18 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',description:lead.description||''};
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {
-          const category=callbackForUser(cb,user.id,s.settings,instant);if(!category)continue;
+          if(upcoming&&!(Date.parse(cb.dueAt)>instant))continue;
+          const category=callbackForUser(cb,user.id,s.settings,upcoming?Date.parse(cb.dueAt):instant);if(!category)continue;
           const originAssigneeId=cb.originAssigneeId||cb.assigneeId||null,originAssigneeName=s.users.find(u=>u.id===originAssigneeId)?.name||cb.originAssigneeName||cb.assigneeName||'';
           add({...base,key:'callback:'+cb.id,callbackId:cb.id,category,dueAt:cb.dueAt,dateOnly:false,subject:cb.description||'',assigneeId:cb.assigneeId||null,originAssigneeId,originAssigneeName,participants:callbackParticipants(cb),shared:category==='team'||callbackParticipants(cb).length>1});
         }
-        if(!callbacks.length&&!activeOfferLeads.has(lead.id)&&!w?.callListDisposition&&(w?.status||company.columns[0]?.id)===(company.columns.find(c=>c.id==='nieuw'||c.name.toLowerCase()==='nieuw')?.id||company.columns[0]?.id))
+        if(!upcoming&&!callbacks.length&&!activeOfferLeads.has(lead.id)&&!w?.callListDisposition&&(w?.status||company.columns[0]?.id)===(company.columns.find(c=>c.id==='nieuw'||c.name.toLowerCase()==='nieuw')?.id||company.columns[0]?.id))
           add({...base,key:'new:'+lead.id,category:'new',dueAt:null,dateOnly:false,createdAt:lead.createdAt});
       }
     }
-    rows.sort((a,b)=>config.order.indexOf(a.category)-config.order.indexOf(b.category)||(a.dueAt||a.createdAt||'').localeCompare(b.dueAt||b.createdAt||'')||a.title.localeCompare(b.title,'nl')||a.key.localeCompare(b.key));
+    rows.sort((a,b)=>(upcoming?
+      (a.dateOnly?a.dueAt:callDay(a.dueAt)).localeCompare(b.dateOnly?b.dueAt:callDay(b.dueAt))||Number(b.dateOnly)-Number(a.dateOnly)||Date.parse(a.dueAt)-Date.parse(b.dueAt):
+      config.order.indexOf(a.category)-config.order.indexOf(b.category)||(a.dueAt||a.createdAt||'').localeCompare(b.dueAt||b.createdAt||''))||a.title.localeCompare(b.title,'nl')||a.key.localeCompare(b.key));
     const scheduled=rows.filter(row=>row.category!=='new'),fresh=rows.filter(row=>row.category==='new');
     const items=scheduled.length?scheduled:fresh;
     const related=new Map();for(const row of items){const key=row.companyId+':'+(row.leadId||row.jobId);related.set(key,(related.get(key)||0)+1);}
@@ -70,6 +75,11 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     return {...collect(s,user,prefs),preferences:prefs,companies:companies(s,user).map(({id,name})=>({id,name})),categories:callCategories};
   }
   function summary(user,s=readState()) {if(!hasRouteAccess(user,'calls'))return null;return collect(s,user).counts;}
+  function upcoming(user) {
+    requireCalls(user);if(!hasRouteAccess(user,'upcoming-calls'))fail(403,'Je hebt geen toegang tot Aankomende acties.');
+    const s=readState(),prefs=preferences(user);
+    return {...collect(s,user,prefs,now(),true),preferences:prefs,companies:companies(s,user).map(({id,name})=>({id,name})),categories:callCategories};
+  }
   function validateMatrix(value,ids) {
     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!ids.includes(k)))fail(400,'Kies geldige bedrijven voor de bellijst.');
     const clean={};for(const [cid,flags]of Object.entries(value)) {
@@ -226,5 +236,5 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     if(input.tab)close(user,input);
     return {ok:true,...result};
   });}
-  return {list,summary,admin,saveConfig,savePreferences,open,close,process,remove,saveContact};
+  return {list,upcoming,summary,admin,saveConfig,savePreferences,open,close,process,remove,saveContact};
 }

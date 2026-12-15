@@ -11,7 +11,9 @@ test('menu order is deterministic, non-mutating and appends sections and items m
  assert.deepEqual(result.map(section=>section.key),['home','calculator','management','calls','sales','nieuw','offers','projects','uren']);
  assert.equal(result[0].directRoute,'dashboard');
  assert.deepEqual(result.find(section=>section.key==='sales').items.map(([route])=>route),['reports','leads','kanban','callbacks','feed']);
- assert.equal(result.find(section=>section.key==='calls').directRoute,'calls');
+ const callSection=result.find(section=>section.key==='calls');
+ assert.equal(callSection.title,'Bellijst');assert.equal(callSection.directRoute,undefined);
+ assert.deepEqual(callSection.items.map(([route])=>route),['calls','upcoming-calls']);
  const saved={navigationOrder:{sections:['home','sales','management'],items:{sales:['calls','leads']}}},before=structuredClone(saved);
  assert.deepEqual(orderedNavigation(saved).slice(0,4).map(section=>section.key),['home','calls','sales','management']);
  assert.deepEqual(saved,before);
@@ -91,3 +93,4 @@ test('saved standalone links move into Beheer once and keep their original permi
  assert.equal(hasRouteAccess(seller,'dv-products'),true);
  assert.equal(hasRouteAccess(seller,'archive'),false);
 });
+

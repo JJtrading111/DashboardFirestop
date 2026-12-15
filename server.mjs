@@ -1019,6 +1019,7 @@ export function createApp(options={}){
    if(url.pathname==='/api/call-list'||url.pathname.startsWith('/api/call-list/')){
     const session=authorized(req);
     if(req.method==='GET'&&url.pathname==='/api/call-list')return json(res,200,callList.list(session.user));
+    if(req.method==='GET'&&url.pathname==='/api/call-list/upcoming')return json(res,200,callList.upcoming(session.user));
     if(req.method==='GET'&&url.pathname==='/api/call-list/settings')return json(res,200,callList.admin(session.user));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     checkOrigin(req);csrf(req,session);rate('call-list:'+session.user.id,300,60000);
@@ -1084,4 +1085,5 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
  const app=createApp();const port=Number(process.env.PORT||3000);app.server.listen(port,'0.0.0.0',()=>console.log(`MSGroup System luistert op poort ${port}`));
  for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>app.close().then(()=>process.exit(0)));
 }
+
 

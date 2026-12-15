@@ -82,6 +82,39 @@ test('een open offerte zonder verzendregistratie voorkomt een dubbele nieuwe lea
  assert.equal(f.api.list(f.a).items.some(x=>x.leadId==='fresh'),false);
 });
 
+test('aankomende acties tonen alleen toekomstige bedrijfsacties op datum en tijd, onafhankelijk van categorievolgorde',t=>{
+ const f=fixture(t);
+ f.offer('late-quote',{issued:false,day:'2026-12-11'});
+ f.offer('next-day',{day:'2026-12-10'});
+ f.offer('dv',{upsell:true,issued:false,day:'2026-12-12'});
+ f.offer('past');f.offer('closed',{closed:1,day:'2026-12-10'});
+ f.offer('foreign',{company:'b',day:'2026-12-10'});
+ const cb=(id,dueAt,assigneeId='A',extra={})=>({id,dueAt,assigneeId,done:false,...extra});
+ f.state.workspaces.a.follow.callbacks.push(
+  cb('later-today','2026-12-09T15:00:00Z'),cb('soon','2026-12-09T11:00:00Z'),
+  cb('early-next-day','2026-12-09T23:30:00Z'),cb('shared','2026-12-10T09:00:00Z','B',{sharedUserIds:['A','B']}),
+  cb('colleague','2026-12-10T08:00:00Z','B'),cb('done','2026-12-10T08:00:00Z','A',{done:true}));
+ const before=f.api.summary(f.a),keys=u=>f.api.upcoming(u).items.map(x=>x.key);
+ const expected=['callback:soon','callback:later-today','offer:next-day','callback:early-next-day','callback:shared','offer:late-quote','offer:dv'];
+ assert.deepEqual(keys(f.a),expected);assert.deepEqual(f.api.summary(f.a),before,'Toekomstige acties veranderen de teller niet');
+ assert.equal(f.api.upcoming(f.a).items.some(x=>x.category==='new'||x.overdue),false);
+ assert.equal(f.api.upcoming(f.a).items.find(x=>x.key==='callback:shared').shared,true);
+ assert.equal(f.api.upcoming(f.a).items.find(x=>x.key==='callback:shared').originAssigneeName,'Verkoper B');
+ assert.deepEqual(keys(f.foreign),['offer:foreign']);
+ const config=f.api.admin(f.owner).config;
+ f.api.saveConfig(f.owner,{...config,order:['upsell','team','own','offers','new']});assert.deepEqual(keys(f.a),expected);
+ f.api.savePreferences(f.a,{companies:{a:{offers:false}}});
+ assert.deepEqual(keys(f.a),expected.filter(k=>!['offer:next-day','offer:late-quote'].includes(k)));
+ f.api.savePreferences(f.a,{companies:{}});
+ assert.throws(()=>f.api.open(f.a,{key:'callback:soon',companyId:'a',tab:'too-early'}),{status:409});
+ f.setClock(Date.parse('2026-12-09T11:00:00Z'));
+ assert.equal(keys(f.a).includes('callback:soon'),false);assert.equal(f.api.list(f.a).items.some(x=>x.key==='callback:soon'),true);
+ f.setClock(Date.parse('2026-12-09T23:00:00Z'));
+ assert.equal(keys(f.a).includes('offer:next-day'),false);assert.equal(f.api.list(f.a).items.some(x=>x.jobId==='next-day'),true);
+ f.a.menuAccess={'upcoming-calls':false};assert.throws(()=>f.api.upcoming(f.a),{status:403});assert.ok(f.api.list(f.a));
+ f.a.menuAccess={calls:false};assert.throws(()=>f.api.upcoming(f.a),{status:403});
+});
+
 test('bedrijfsselectie en categorieën zijn persoonlijk, blijvend en kunnen geen bedrijfsrechten uitbreiden',t=>{
  const f=fixture(t);f.offer('quote');
  assert.throws(()=>f.api.savePreferences(f.a,{companies:{b:{offers:true}}}),{status:400});
@@ -136,10 +169,12 @@ test('offertedatum en ontvangers worden samen verzet; een toekomstig tijdstip ve
  const f=fixture(t);f.offer('quote');
  const item=f.api.list(f.a).items.find(x=>x.jobId==='quote');
  f.api.process(f.a,{...item,outcome:'unanswered',note:'Geen gehoor, later opnieuw.',dueAt:'2026-12-09T15:00:00Z'});
+ assert.equal(f.api.upcoming(f.a).items.find(x=>x.jobId==='quote').dueAt,'2026-12-09T15:00:00.000Z');
  assert.equal(f.state.callLog.length,1);assert.equal(f.state.callLog[0].jobId,'quote');
  assert.equal(f.api.list(f.a).items.some(x=>x.jobId==='quote'),false);
  assert.equal(f.db.prepare('SELECT due FROM steel_contacts WHERE job=?').get('quote').due,Date.parse('2026-12-09T15:00:00Z'));
  f.setClock(Date.parse('2026-12-09T15:00:00Z'));assert.equal(f.api.list(f.b).items.some(x=>x.jobId==='quote'),true);
+ assert.equal(f.api.upcoming(f.b).items.some(x=>x.jobId==='quote'),false);
  assert.throws(()=>f.api.process(f.b,{...item,outcome:'reached',note:'Verouderd',dueAt:'2026-12-10T10:00:00Z'}),{status:409});
 });
 test('gedeelde vervallen opvolging geeft beide deelnemers toegang tijdens de bestaande bedrijfswachttijd',t=>{
