@@ -733,7 +733,7 @@ export function createApp(options={}){
    case'invitation.delete':{requireManager(actor,cid);const invitationId=text(p.invitationId,'Uitnodiging',100),row=db.prepare('SELECT * FROM invitations WHERE id=?').get(invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');db.prepare('DELETE FROM invitations WHERE id=?').run(row.id);addFeed(s,actor,row.company_id||null,`Uitnodigingslink verwijderd voor ${row.name}`);break;}
    default:fail(400,'Onbekende actie.');
   }
-  if(p.leadId&&s.leads.some(l=>l.id===p.leadId))callList.observe(s,cid,p.leadId,previousLead,actor);
+  const observedLeadId=p.leadId||(type==='lead.create'?result?.lead?.id:null);if(observedLeadId&&s.leads.some(l=>l.id===observedLeadId))callList.observe(s,cid,observedLeadId,previousLead,actor);
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  function scheduledProjects(company=null){

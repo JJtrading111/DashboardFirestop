@@ -63,6 +63,7 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  const desktopColumns=await pa.locator('.lc-content').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(Number.parseFloat));assert.equal(desktopColumns.length,3);assert.ok(desktopColumns[0]>=420&&desktopColumns[1]>=380&&desktopColumns[2]>=320);
  assert.equal(Math.round((await pa.locator('.lc-dialog').boundingBox()).width),1536);
  assert.equal(await pa.locator('[data-cl-save-contact]').isDisabled(),true);
+ assert.match(await pa.locator('[data-lc-timeline]').innerText(),/Toegewezen aan Beheer/);
  const contactFieldY=await pa.locator('.cl-contact-fields .field').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().top));assert.equal(contactFieldY[0],contactFieldY[1]);assert.equal(contactFieldY[2],contactFieldY[3]);
  assert.equal(await pa.locator('[data-lc-outcome][aria-pressed=true]').count(),1);
  assert.equal(await pa.locator('[data-lc-outcome=unanswered]').getAttribute('aria-pressed'),'true');
