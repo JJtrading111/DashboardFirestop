@@ -510,3 +510,10 @@
 .prep-detail form label {min-width:0;grid-template-columns:minmax(0,1fr)}
 .prep-detail form small {color:#56606e;font-weight:400}
 @media(max-width:640px){.prep-detail form {grid-template-columns:minmax(0,1fr);padding:12px}.offers-dialog.prep-detail {padding:12px}}
+
+.preparation-page .offers-scroll table {table-layout:fixed;min-width:0;border-collapse:separate;border-spacing:0}
+.preparation-page .offers-scroll thead th {position:relative;padding:0}
+.preparation-page .offers-scroll thead th button {justify-content:flex-start;padding:8px 14px 8px 9px;white-space:normal;overflow-wrap:anywhere;text-transform:inherit;font:inherit;font-weight:650}
+.preparation-page .offers-scroll th .offer-resize {position:absolute;inset-block:0;right:0;width:11px;cursor:col-resize;touch-action:none;user-select:none}
+.preparation-page .offers-scroll tbody td {white-space:normal;overflow-wrap:anywhere}
+.preparation-page .offers-scroll td :is(.prep-name,.prep-status,.offer-request,.button,small) {white-space:normal;max-width:100%;overflow-wrap:anywhere;min-width:0}
