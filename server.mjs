@@ -524,7 +524,7 @@ export function createApp(options={}){
     if(!withinCompanyScope(actor,cid))fail(403,'Dit bedrijf is niet toegewezen.');
     if(actor.role==='hoofdbeheerder'&&/^(user\.|invitation\.|company\.|navigation\.)/.test(type))fail(403,'Bedrijfsbreed beheer vereist volledige toegang.');
   }
-  requireActionAccess(actor,type);const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.|source\.|navigation\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
+  requireActionAccess(actor,type);const previousLead=p.leadId?structuredClone(s.workspaces?.[cid]?.[p.leadId]||{}):null;const withoutCompany=actor.role==='hoofdbeheerder'&&!cid&&!s.companies.length&&/^(?:company\.|user\.|source\.|navigation\.|settings\.update$|invitation\.|demo\.remove$|lead\.delete$)/.test(type),company=withoutCompany?null:requireCompany(s,cid);if(actor.role!=='hoofdbeheerder'&&actor.companyId!==cid)fail(403,'Je kunt alleen je eigen bedrijf wijzigen.');let result;
   if(actor.role!=='hoofdbeheerder'&&/^(?:workspace\.|note\.add$|call\.record$|callback\.)/.test(type))requireVisibleLead(s,p.leadId,actor,cid);
   switch(type){
    case'lead.delete':{
@@ -733,6 +733,7 @@ export function createApp(options={}){
    case'invitation.delete':{requireManager(actor,cid);const invitationId=text(p.invitationId,'Uitnodiging',100),row=db.prepare('SELECT * FROM invitations WHERE id=?').get(invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');db.prepare('DELETE FROM invitations WHERE id=?').run(row.id);addFeed(s,actor,row.company_id||null,`Uitnodigingslink verwijderd voor ${row.name}`);break;}
    default:fail(400,'Onbekende actie.');
   }
+  if(p.leadId&&s.leads.some(l=>l.id===p.leadId))callList.observe(s,cid,p.leadId,previousLead,actor);
   writeState(s);const responseActor=s.users.find(u=>u.id===actor.id);let responseCompany=responseActor.role==='hoofdbeheerder'?cid:responseActor.companyId;if(type==='company.delete'&&!s.companies.some(item=>item.id===responseCompany))responseCompany=s.companies.find(item=>item.id===responseActor.companyId)?.id||s.companies[0]?.id||null;return{...scoped(s,responseActor,responseCompany),...(result?{result}:{})};
  });}
  function scheduledProjects(company=null){
@@ -769,7 +770,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['preparation-attention-ui.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');

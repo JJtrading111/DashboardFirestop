@@ -297,3 +297,10 @@ test('offertecontact is aanpasbaar zonder de offerteklant of opvolgdatum te vera
  assert.deepEqual(f.db.prepare('SELECT * FROM steel_offer_details WHERE job=?').get('quote'),before);
  const cleared=f.api.saveContact(f.b,{...result.item,contact:{companyName:'Contactbedrijf',name:'',email:'',phone:''}}).item;assert.equal(cleared.phone,'');assert.equal(cleared.email,'');
 });
+
+test('een belactie zonder vervolgdatum ruimt de opgeslagen afspraak op en gebeurtenissen blijven volledig en bedrijfsgebonden',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0];const before=f.api.open(f.a,{...item,tab:'optional-date'});assert.ok(before.leadDetails.events.some(e=>e.text.includes('Lead binnengekomen')));
+ const result=f.api.process(f.a,{...item,outcome:'unanswered',note:'Niet opgenomen; geen nieuwe afspraak.',dueAt:null});
+ assert.equal(f.state.workspaces.a.follow.callbacks.some(c=>!c.done),false);assert.equal(f.api.list(f.a).items.some(i=>i.leadId==='follow'),false);
+ assert.equal(result.leadView.leadDetails.workspace.calls.at(-1).recordedOutcome,'unanswered');assert.equal(result.leadView.history.length,1);
+});
