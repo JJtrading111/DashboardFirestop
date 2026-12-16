@@ -53,7 +53,8 @@ export function createOfferHistory(db, transaction, fail) {
     const logs = query(`SELECT e.id,e.at,e.actor,e.event FROM steel_events e WHERE e.job=?
       AND NOT EXISTS(SELECT 1 FROM steel_offer_contact_history h WHERE h.legacy_event=e.id) ORDER BY e.id DESC`, job)
       .map(row => ({...row, id:'log-'+row.id, day:localDay.format(row.at), saved:row.at,
-        event:row.event.replace(/^Niet gekregen · (?:Andere reden · )?/, 'Offerte gemeld als niet gekregen · ')}));
+        event:row.event.replace(/^Niet gekregen · (?:Andere reden · )?/, 'Offerte gemeld als niet gekregen · ')
+          .replace(/^Prioriteit(?= (?:gewijzigd naar (?:Laag|Gemiddeld|Hoog)|verwijderd)$)/, 'Kans')}));
     logs.push({id:'registered', day:localDay.format(registered), saved:registered, actor:company, event:'Geregistreerd'});
     return {entries:[...contacts.map(({user,...row})=>row),...logs], edit:ticket(job,user,latest,now), today:localDay.format(now)};
   }

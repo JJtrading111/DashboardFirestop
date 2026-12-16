@@ -1,7 +1,7 @@
 export const columns = [
   ['number', 'Offertenummer'], ['name', 'Projectnaam'], ['company', 'Klant'], ['ownCompany', 'Bedrijf'],
   ['contactDate', 'Contactdatum'], ['amount', 'Offertebedrag'], ['executionWeek', 'Uitvoerweek'],
-  ['priority', 'Prioriteit'], ['requestType', 'Aanbesteding / opdracht'],
+  ['priority', 'Kans'], ['requestType', 'Aanbesteding / opdracht'],
 ];
 const archiveColumns = [columns[0], columns[1], columns[2], columns[3], ['lossReason', 'Verliesreden'], columns[5], ['lossDetail', 'Toelichting'], ['lostDate', 'Datum van verwijderen']];
 
@@ -12,7 +12,7 @@ const contactGroups = [
 const widths = {
   number:[126,96,'Offerte'], project:[null,180,'Project / Klant'], ownCompany:[124,90,'Bedrijf'],
   contactDate:[128,110,'Contactdatum'], amount:[118,100,'Offertebedrag'], executionWeek:[104,80,'Uitvoerweek'],
-  priority:[116,90,'Prioriteit'], requestType:[124,110,'Aanb. / opdracht'],
+  priority:[116,90,'Kans'], requestType:[124,110,'Aanb. / opdracht'],
 };
 const denseKeys = [...Object.keys(widths),'arrow'];
 const clampWidth = (key,n) => Math.round(Math.max(widths[key][1], Math.min(640,n)));
@@ -274,7 +274,7 @@ function denseToolbar(view,companies,search){
     <div class="offer-toolbar-row">
       <div class="offers-filters">
         <label>Bedrijf<select name="offerCompanyFilter" aria-label="Bedrijf"><option value="">Alle bedrijven</option>${[...companies].sort((a,b)=>order.compare(a.name,b.name)).map(c=>option(escape(c.id),escape(c.name),escape(view.companyId))).join('')}</select></label>
-        <label>Prioriteit<select name="offerPriorityFilter" aria-label="Prioriteit">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key=>option(key,labels[key],view.priority)).join('')}${option('unset','Niet ingevuld',view.priority)}</select></label>
+        <label>Kans<select name="offerPriorityFilter" aria-label="Kans">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key=>option(key,labels[key],view.priority)).join('')}${option('unset','Niet ingevuld',view.priority)}</select></label>
         <label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key=>option(key,labels[key],view.requestType)).join('')}</select></label>
         <button type="button" class="offer-toolbar-button" data-offer-clear hidden>Filters wissen</button>
       </div>
@@ -349,7 +349,7 @@ export function offersShell(view, canCreate, rows = [], companies = []) {
       <div class="offers-filters">
         <label>Bedrijf<select name="offerCompanyFilter" aria-label="Bedrijf"><option value="">Alle bedrijven</option>${[...companies].sort((a,b)=>order.compare(a.name,b.name)).map(c=>option(escape(c.id),escape(c.name),escape(view.companyId))).join('')}</select></label>
         <label class="offers-search">${search}<input type="search" name="offerQuery" aria-label="Zoek nummer, project of bedrijf" placeholder="Zoek nummer, project of bedrijf" value="${escape(view.query)}"></label>
-        ${view.archive ? reasonFilter : `<label>Prioriteit<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
+        ${view.archive ? reasonFilter : `<label>Kans<select name="offerPriorityFilter">${option('', 'Alle', view.priority)}${Object.keys(priorities).reverse().map(key => option(key, labels[key], view.priority)).join('')}</select></label>`}
         ${view.archive ? `<label>Van<input type="date" name="archiveFrom" value="${escape(view.from)}"></label>
         <label>Tot<input type="date" name="archiveTo" value="${escape(view.to)}"></label>` : ''}
         ${view.archive ? '' : `<label>Aanbesteding / opdracht<select name="offerRequestFilter">${option('', 'Beide', view.requestType)}${['aanbesteding','opdracht'].map(key => option(key, labels[key], view.requestType)).join('')}</select></label>`}

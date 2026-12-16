@@ -620,7 +620,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       </section>
       <section class="new-offer-follow" aria-labelledby="new-follow-heading"><h3 id="new-follow-heading">Opvolging en planning</h3>
         <div class="new-offer-pair"><label>Aanbesteding / opdracht<select name="requestType" required><option value="">Kies een optie</option><option value="aanbesteding">Aanbesteding</option><option value="opdracht">Opdracht</option></select></label>
-        <label>Prioriteit<select name="priority" aria-label="Prioriteit"><option value="">Onbekend</option><option value="laag">Laag</option><option value="gemiddeld">Gemiddeld</option><option value="hoog">Hoog</option></select></label>
+        <label>Kans<select name="priority" aria-label="Kans"><option value="">Onbekend</option><option value="laag">Laag</option><option value="gemiddeld">Gemiddeld</option><option value="hoog">Hoog</option></select></label>
         ${field('Contactdatum','contactDate','','date','')}
         ${field('Uitvoerweek','executionWeek','','week','pattern="[0-9]{4}-W[0-9]{2}" placeholder="2027-W04"')}</div>
       </section></div>

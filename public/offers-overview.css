@@ -102,9 +102,37 @@
 .offer-contact-soon, .offer-contact-this-week { font-weight: 600; }
 .offer-contact-later, .offer-contact-this-week { color: var(--offer-muted); }
 .offer-priority { display: inline-flex; align-items: center; gap: 7px; }
-.offer-priority-laag { color: #56606e; }
-.offer-priority-gemiddeld { color: #8a5a00; }
-.offer-priority-hoog { color: #b42318; font-weight: 700; }
+.offer-priority-laag,
+.offer-choices input[name=priority][value=laag],
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=laag]:checked),
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=laag] {
+  --chance-color: #166534;
+  --chance-tint: #e8f5eb;
+}
+.offer-priority-gemiddeld,
+.offer-choices input[name=priority][value=gemiddeld],
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=gemiddeld]:checked),
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=gemiddeld] {
+  --chance-color: #9a4105;
+  --chance-tint: #fff0df;
+}
+.offer-priority-hoog,
+.offer-choices input[name=priority][value=hoog],
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=hoog]:checked),
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=hoog] {
+  --chance-color: #b42318;
+  --chance-tint: #fde7e4;
+}
+.offer-priority { color: var(--chance-color); }
+.offer-priority-hoog { font-weight: 700; }
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) {
+  color: var(--chance-color, #14181f);
+  background-color: var(--chance-tint, white);
+}
+:is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option {
+  color: var(--chance-color, #14181f);
+  background-color: white;
+}
 .offer-bars { display: inline-flex; align-items: end; gap: 2px; height: 13px; }
 .offer-bars i { width: 3px; height: 5px; background: #cbd2dc; border-radius: 1px; }
 .offer-bars i:nth-child(2) { height: 8px; }
@@ -180,6 +208,10 @@
 .offer-choices input[type=radio] {position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
 .offer-choices label span {padding:10px 12px;min-height:44px;border-radius:8px;border:1px solid #cdd3db;background:white;color:#3a4250}
 .offer-choices input:checked+span {background:#14181f;color:white}
+.offer-choices input[name=priority]+span {
+  background:var(--chance-tint);border-color:var(--chance-color);color:var(--chance-color);
+}
+.offer-choices input[name=priority]:checked+span {background:var(--chance-color);color:white}
 .offer-choices input:focus-visible+span {outline:2px solid #245bce}
 .offer-choices b {font-size:11px}
 .offer-controls h3:not(:first-child) {margin-top:24px}

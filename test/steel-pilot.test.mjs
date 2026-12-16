@@ -96,7 +96,7 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   assert.equal((await seller.request('/api/state')).state.offerMonitor,undefined);
 });
 test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken bedrag',async t=>{
-  const row={calc:7,nativeId:17,name:'Test opdracht',customer:'Testklant',registeredAt:'2026-12-04T10:00:00Z'};
+  const row={calc:7,nativeId:17,name:'Test opdracht',customer:'Testklant',calculatorName:'Testcalculator',registeredAt:'2026-12-04T10:00:00Z'};
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,
     steelCalculator:({purpose,exchange,code})=>{
       const ticket=exchange(code,purpose);
@@ -114,6 +114,7 @@ test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken 
   const read=()=>u.request('/api/steel/state?view=offers');
   const job=(await read()).jobs.find(j=>j.sentCalc===7);
   assert.equal(job.sentAmountCents,123450);
+  assert.equal(job.calculatorName,'Testcalculator');
   const launch=await u.act('c-noord','openOfferCalculation',{job:job.id,calc:999});
   assert.match(launch.url,/\/api\/dashboard\/embedded-open$/);
   const target=await u.request('/api/steel/identity',{code:launch.code,purpose:'open'});

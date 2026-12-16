@@ -12,6 +12,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     job TEXT UNIQUE,version INTEGER,retry INTEGER NOT NULL DEFAULT 0)`);
   if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='request_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN request_type TEXT');
   if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='offer_type'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN offer_type TEXT');
+  if(!db.prepare('PRAGMA table_info(steel_sent_offers)').all().some(col=>col.name==='calculator_name'))db.exec('ALTER TABLE steel_sent_offers ADD COLUMN calculator_name TEXT');
   const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'});
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_customer(calc INTEGER PRIMARY KEY,customer_ref TEXT,contact_ref TEXT,contact_name TEXT)');
   if(!db.prepare('PRAGMA table_info(steel_sent_customer)').all().some(col=>col.name==='intake'))db.exec('ALTER TABLE steel_sent_customer ADD COLUMN intake TEXT');
@@ -174,6 +175,10 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
             offer_type=coalesce(excluded.offer_type,steel_sent_offers.offer_type) WHERE steel_sent_offers.job IS NULL`,
           row.calc,row.nativeId??null,row.companyName||'',row.name,row.caseId||null,row.customer||'',Number.isFinite(moved)?moved:null,Date.parse(row.registeredAt),
           ['aanbesteding','opdracht'].includes(row.requestType)?row.requestType:null,row.offerType==='DV'?'DV':null);
+        if(Object.hasOwn(row,'calculatorName')&&Number.isSafeInteger(row.nativeId)){
+          const name=typeof row.calculatorName==='string'?row.calculatorName.trim().slice(0,180)||null:null;
+          run('UPDATE steel_sent_offers SET calculator_name=? WHERE calc=? AND native_id=? AND calculator_name IS NOT ?',name,row.calc,row.nativeId,name);
+        }
       }
       for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
       for(const row of rows.filter(row=>row.intake&&row.customerRef)){

@@ -43,7 +43,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
   const money=cents=>cents==null?'—':currency.format(cents/100);
   dialog.innerHTML=`<header class="offer-wide-header">
     <div><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div>
-    <h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div>
+    <h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p><p class="offer-calculator">Calculator <strong>${esc(job.calculatorName||'Niet vastgelegd')}</strong></p></div>
     <div class="offer-header-actions"><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${money(row.amount)}</strong><span>excl. btw</span></div></div>
     <nav class="offer-documents" aria-label="Documenten"><span data-pdf>${pdfButton(pdf)}</span><span data-drawing-slot hidden></span></nav>
     <button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></div></header>
@@ -53,7 +53,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
       <div class="offer-wide-middle">${contactEditor()}
         <fieldset class="offer-controls offer-features" ${canEdit?'':'disabled'}><h3>Kenmerken</h3>
         ${choices('Aanbesteding / opdracht','requestType',[['aanbesteding','Aanbesteding'],['opdracht','Opdracht']],job.requestType)}
-        ${choices('Prioriteit','priority',[['laag','Laag'],['gemiddeld','Gemiddeld'],['hoog','Hoog']],job.offerPriority)}
+        ${choices('Kans','priority',[['laag','Laag'],['gemiddeld','Gemiddeld'],['hoog','Hoog']],job.offerPriority)}
         <label>Verwachte uitvoerweek<input type="week" name="executionWeek" value="${esc(job.executionWeek)}"></label></fieldset>
       </div>
       <div class="offer-wide-right"><section class="offer-client-card">

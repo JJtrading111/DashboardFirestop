@@ -328,7 +328,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const january1=new Date(week[1]+'-01-01').getUTCDay(),december31=new Date(week[1]+'-12-31').getUTCDay();
       if(week[2]==='53'&&january1!==4&&december31!==4)fail(400,'Dit jaar heeft geen week 53.');
     }
-    if(![null,'laag','gemiddeld','hoog'].includes(priority))fail(400,'Kies een geldige prioriteit.');
+    if(![null,'laag','gemiddeld','hoog'].includes(priority))fail(400,'Kies een geldige kans.');
     if(![null,'aanbesteding','opdracht'].includes(requestType))fail(400,'Kies Aanbesteding of Opdracht.');
     return {
       officialNumber:p.offerNumber?text(p.offerNumber,80):null,
@@ -406,12 +406,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return {id:c.id,name:c.name,lossReasons:lossChoices(),allowed:tasks.filter(t=>allowed(u,c.id,t)),mapped:!!cfg.nativeId,...(own?{threshold:cfg.threshold,sender:cfg.sender}:{}),...(admin?{config:cfg}:{})};
     });
     const jobs=[], leads=new Map(s.leads.map(lead=>[lead.id,lead]));
+    const userNames=new Map(s.users.map(user=>[user.id,user.name]));
     for(const c of configs){
       const own=chief(u)||u.companyId===c.id||hasCompanyScope(u)&&withinCompanyScope(u,c.id);
       const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
       for(const row of query(`SELECT j.*,(SELECT status FROM steel_project_status WHERE job=j.id) AS projectStatus,site.street,site.number,site.zip,site.city,site.lat,site.lng,pd.start_date AS projectStart,pd.end_date AS projectEnd,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
-        x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,(SELECT cents FROM steel_versions WHERE job=j.id AND v=x.version) AS sentAmountCents,
+        (SELECT p.calculatorId FROM calculation_preparations p WHERE p.offerId=j.id AND p.company=j.company) AS assignedCalculator,
+        x.calculator_name AS sentCalculator,x.calc AS sentCalc,x.moved AS movedAt,x.registered AS registeredAt,x.customer,x.version AS sentVersion,(SELECT cents FROM steel_versions WHERE job=j.id AND v=x.version) AS sentAmountCents,
         sc.customer_ref AS sourceCustomerRef,sc.contact_ref AS sourceContactRef,sc.contact_name AS sourceContactName,
         o.sequence AS offerSequence,o.kind AS offerType,o.official_number AS offerNumber,o.customer AS offerCustomer,o.customer_ref AS customerRef,o.contact_date AS contactDate,
         o.execution_week AS executionWeek,o.priority AS offerPriority,o.request_type AS requestType,o.manual_cents AS manualAmountCents
@@ -440,7 +442,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           (SELECT MAX(at) FROM steel_events WHERE job=f.job AND (event GLOB 'Niet gekregen · *' OR event GLOB 'Bellijst — do-not-call:*' OR event GLOB 'Bellijst — no-interest:*')) AS lostAt
           FROM steel_offer_followup f WHERE job=?`,row.id)||{};
         const manual=manualOffer(row);
-        jobs.push({...row,...followup,canAcceptManual:manual&&['ST','DV'].includes(row.offerType),uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manual,canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||!followup.restored&&contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
+        const {assignedCalculator,sentCalculator,...offer}=row;
+        const calculatorName=userNames.get(assignedCalculator)||sentCalculator||null;
+        jobs.push({...offer,...followup,calculatorName,canAcceptManual:manual&&['ST','DV'].includes(row.offerType),uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manual,canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||!followup.restored&&contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     for(const job of jobs){
@@ -1206,7 +1210,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const change=(title,value)=>title+(value?' gewijzigd naar '+value:' verwijderd');
         if(previous.contact_date!==details.contactDate)changes.push(history.contactDateChange(previous.contact_date,details.contactDate));
         add(previous.request_type!==details.requestType,change('Aanbesteding / opdracht',details.requestType&&label(details.requestType)));
-        add(previous.priority!==details.priority,change('Prioriteit',details.priority&&label(details.priority)));
+        add(previous.priority!==details.priority,change('Kans',details.priority&&label(details.priority)));
         const week=details.executionWeek?.split('-W');
         add(previous.execution_week!==details.executionWeek,change('Verwachte uitvoerweek',week&&'week '+Number(week[1])+' · '+week[0]));
         const currentCustomer=previous.customer||one('SELECT customer FROM steel_sent_offers WHERE job=?',j.id)?.customer||
