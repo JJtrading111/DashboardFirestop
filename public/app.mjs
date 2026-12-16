@@ -81,7 +81,7 @@ async function preparationDetails(root,id,today,back,companies,calculators){
   dialog.showModal();
   const message=dialog.querySelector('p');
   try{
-    const [{row,members,events},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
+    const [{row,members,events,fixedCalculators={}},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
     if(!dialog.open)return;
     const current=preparationStatusOf(row);
     const changeNames={company:'Bedrijf',offerNumber:'Offertenummer',kind:'Soort',name:'Projectnaam',projectType:'Projecttype',applicant:'Aanvrager',contact:'Contactpersoon',received:'Binnenkomst',deadline:'Indiening',serverUrl:'Stukken op server',status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
@@ -122,7 +122,8 @@ async function preparationDetails(root,id,today,back,companies,calculators){
     fields.targetCompany.onchange=()=>{
       const company=fields.targetCompany.value,select=fields.calculatorId;
       const available=company===row.company?members:calculators[company]||[];
-      const current=select.value;
+      const current=fixedCalculators[company]||select.value;
+      select.disabled=fields.status.value==='wachten_op_stukken'&&!!fixedCalculators[company];select.title=select.disabled?'Vaste calculator, instelbaar via Beheer':'';
       select.replaceChildren(new Option('Niet toegewezen',''),...available.map(c=>new Option(c.name,c.id)));
       if(available.some(c=>c.id===current))select.value=current;
     };
@@ -166,6 +167,8 @@ async function preparationDetails(root,id,today,back,companies,calculators){
     if(row.calculatorId&&!members.some(c=>c.id===row.calculatorId))
       fields.calculatorId.add(new Option('Niet meer beschikbaar',row.calculatorId));
     fields.calculatorId.value=row.calculatorId;
+    function fixedCalculator(){const fixed=fixedCalculators[fields.targetCompany.value];fields.calculatorId.disabled=fields.status.value==='wachten_op_stukken'&&!!fixed;if(fields.calculatorId.disabled)fields.calculatorId.value=fixed;fields.calculatorId.title=fields.calculatorId.disabled?'Vaste calculator, instelbaar via Beheer':'';}
+    fixedCalculator();fields.status.addEventListener('change',fixedCalculator);
     bindPreparationStatus(fields,today);
     fields.note.oninput=()=>{submit.textContent=fields.note.value.trim()?'Notitie toevoegen en opslaan':'Opslaan';};
     form.querySelector('[data-cancel]').onclick=()=>dialog.close();

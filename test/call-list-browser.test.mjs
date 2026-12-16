@@ -222,6 +222,6 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  assert.ok(Number(await admin.locator('[data-nav-section="nieuw"] .nav-count').innerText())>=2);
  await admin.locator('[data-attention-id="'+prep.id+'"]').click();await admin.locator('[data-attention-id="'+prep.id+'"]').waitFor({state:'detached'});
  assert.equal(ok(await request(owner,'/api/state')).state.preparationAttention.rows.some(r=>r.id===prep.id),false);
- const remaining=admin.locator('[data-attention-open]').first();await remaining.click();await admin.locator('.prep-detail').waitFor({state:'visible'});
+ const remaining=admin.locator('[data-attention-open]').first();await remaining.click();await admin.locator('.prep-detail').waitFor({state:'visible'});await admin.locator('.prep-detail [name=calculatorId]').waitFor();assert.equal(await admin.locator('.prep-detail [name=calculatorId]').isDisabled(),true);
  assert.deepEqual(errors,[]);
 });

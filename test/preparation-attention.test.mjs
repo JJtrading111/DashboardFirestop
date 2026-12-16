@@ -23,6 +23,8 @@ test('vaste calculator krijgt nieuwe en bestaande aanvragen en vijf werkdagen te
  f.setClock('2026-12-11T20:00:00Z');assert.equal(f.api.list(f.a).rows[0].unseenReminder,false);
  f.setClock('2026-12-14T09:00:00Z');assert.equal(f.api.list(f.a).rows[0].unseenReminder,true);
  f.api.acknowledge(f.a,{id:'oud',action:'seen'});assert.deepEqual(f.api.list(f.a).rows.map(r=>r.id),['nieuw']);
+ const history=f.db.prepare('SELECT count(*) AS n FROM preparation_events').get().n;
+ f.api.acknowledge(f.a,{id:'oud',action:'seen'});assert.equal(f.db.prepare('SELECT count(*) AS n FROM preparation_events').get().n,history);
  const reopened=preparationAttention(f.options);assert.deepEqual(reopened.list(f.a).rows.map(r=>r.id),['nieuw']);
 });
 test('wekelijkse stukkencontrole herhaalt na bevestiging en stopt wanneer de stukken binnen zijn',t=>{
