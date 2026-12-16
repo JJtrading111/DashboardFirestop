@@ -242,7 +242,9 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  await pb.locator('.cl-warning').waitFor({state:'visible'});assert.match(await pb.locator('.cl-warning').innerText(),/VerkoperA heeft deze belactie ook openstaan/);
  await pb.locator('.cl-warning button').click();await pb.locator('steel-workspace[popup-only] [data-offer-close]').first().click();await pb.locator('steel-workspace[popup-only]').waitFor({state:'detached'});
  await queueOffer.locator('[name=contactDate]').fill(nextDay);await queueOffer.locator('[value=updateOffer]').click();
- await queueOffer.locator('[data-offers-message]').filter({hasText:'Opgeslagen'}).waitFor();
+ await queueOffer.locator('[data-offers-message]').filter({hasText:'Opgeslagen'}).waitFor({state:'attached'});
+ console.log('OFFER_MODAL_DIAGNOSTIC',JSON.stringify(await queueOffer.locator('[data-offers-message]').evaluate(node=>{const chain=[];for(let e=node;e;e=e.parentElement){const s=getComputedStyle(e),r=e.getBoundingClientRect();chain.push({tag:e.tagName,cls:e.className,hidden:e.hidden,open:e.open,display:s.display,visibility:s.visibility,rect:[r.x,r.y,r.width,r.height]});}return chain;})));
+ assert.equal((await request(a,'/api/steel/state?view=offers')).json().jobs.find(j=>j.id===created.offerId).contactDate,nextDay);
  await queueOffer.locator('[data-offer-close]').first().click();await queueOffer.waitFor({state:'detached'});
  assert.equal(new URL(pa.url()).hash,'#calls');await pa.locator('[data-cl-refresh]').click();
  assert.equal(ok(await request(a,'/api/call-list')).items.some(i=>i.jobId===created.offerId),false);
