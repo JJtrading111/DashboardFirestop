@@ -1,0 +1,20 @@
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export function attentionHTML(data,companies){
+ if(!data?.rows?.length)return '';
+ return '<section class="panel prep-followups" data-preparation-attention><h2>Nieuwe aanvragen en stukken controleren <span class="badge">'+data.count+'</span></h2><p>Markeer een aanvraag als gezien. Na vijf werkdagen wordt een ongeziene aanvraag opnieuw uitgelicht. Zolang de stukken ontbreken volgt iedere week een controle.</p><div>'+data.rows.map(r=>
+  '<article class="prep-attention-row"><button type="button" class="button secondary" data-attention-open="'+esc(r.id)+'"><strong>'+esc(r.name)+'</strong><span>'+esc(companies.find(c=>c.id===r.company)?.name||'')+' · '+esc(r.applicant)+' · '+esc(r.offerNumber)+'</span></button><span class="badge '+(r.unseenReminder||r.reviewDue?'amber':'blue')+'">'+(r.unseenReminder?'Nog niet gezien · vijf werkdagen verstreken':r.unseen?'Nieuwe aanvraag':'Wekelijkse stukkencontrole')+'</span>'+(r.reviewDue&&r.unseen?'<p>Controleer ook of de stukken inmiddels zijn ontvangen.</p>':'')+'<button type="button" class="button primary" data-attention-id="'+esc(r.id)+'" data-attention-ack="'+(r.unseen?'seen':'reviewed')+'">'+(r.unseen?'Gezien':'Controle uitgevoerd · stukken ontbreken')+'</button></article>'
+ ).join('')+'</div><p data-attention-status role="status"></p></section>';
+}
+export function mountAttentionSettings(root,{api,onChanged}){
+ let stopped=false,loading=false;const dirty=new Set();
+ root.innerHTML='<section class="panel"><div class="panel-head"><h2>Vaste calculator per bedrijf</h2></div><div class="panel-body"><p>Nieuwe aanvragen bij Wachten op stukken worden automatisch toegewezen aan de vaste calculator. Wijzigingen gelden ook voor bestaande aanvragen die nog op stukken wachten.</p><p>Ongezien: herinnering na vijf werkdagen. Ontbrekende stukken: iedere zeven dagen opnieuw controleren. De meldingen verschijnen in de controlekamer en bij Nieuw.</p><div data-attention-settings-rows></div><p data-attention-settings-status role="status"></p></div></section>';
+ async function refresh(){if(stopped||loading||dirty.size)return;loading=true;try{
+  const result=await api('/api/steel/action',{method:'POST',body:{action:'preparationAttentionSettings'}});if(stopped)return;
+  root.querySelector('[data-attention-settings-rows]').innerHTML=result.companies.map(c=>'<form data-attention-company="'+esc(c.id)+'" class="prep-calculator-setting"><label class="field"><span>'+esc(c.name)+'</span><select name="calculator" required><option value="">Kies een vaste calculator</option>'+c.calculators.map(u=>'<option value="'+esc(u.id)+'" '+(c.userId===u.id?'selected':'')+'>'+esc(u.name)+'</option>').join('')+'</select></label><button class="button secondary" type="submit">Opslaan</button>'+(c.calculators.length?'':'<p>Geef eerst een gebruiker calculatierechten en toegang tot Nieuw voor dit bedrijf.</p>')+'</form>').join('');
+ }catch(e){if(!stopped)root.querySelector('[data-attention-settings-status]').textContent=e.message;}finally{loading=false;}}
+ root.addEventListener('change',e=>{const form=e.target.closest('[data-attention-company]');if(form)dirty.add(form.dataset.attentionCompany);});
+ root.addEventListener('submit',async e=>{const form=e.target.closest('[data-attention-company]');if(!form)return;e.preventDefault();e.stopPropagation();const button=form.querySelector('button');if(button.disabled)return;button.disabled=true;
+  const message=root.querySelector('[data-attention-settings-status]');try{await api('/api/steel/action',{method:'POST',body:{action:'preparationAttentionSettings',save:true,company:form.dataset.attentionCompany,userId:form.elements.calculator.value}});if(stopped)return;dirty.delete(form.dataset.attentionCompany);message.textContent='Vaste calculator opgeslagen.';await onChanged();}catch(e){message.textContent=e.message;}finally{button.disabled=false;}
+ });
+ void refresh();return {refresh,isEditing:()=>dirty.size>0,destroy(){stopped=true;}};
+}

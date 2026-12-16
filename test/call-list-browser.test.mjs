@@ -212,5 +212,16 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  assert.equal(await pa.locator('.offers-dialog').count(),0);await pa.locator('.cl-commitment-dialog [type=submit]').click();await pa.getByText('Toezegging opgeslagen onder Nieuw → Wachten op stukken.',{exact:true}).waitFor();
  const dismissible=await makeLead('Popup sluiten via achtergrond');await pa.locator('[data-cl-refresh]').click();await pa.locator('.cl-row').filter({hasText:dismissible.title}).locator('[data-cl-open]').click();
  await pa.locator('.cl-dialog').waitFor({state:'visible'});await pa.mouse.click(1,1);await pa.locator('.cl-dialog').waitFor({state:'detached'});
+
+ await admin.goto(origin+'/#settings');await admin.reload();
+ const calculatorSetting=admin.locator('[data-attention-company="c-noord"]');await calculatorSetting.locator('select').selectOption('u-admin');await calculatorSetting.locator('[type=submit]').click();
+ await admin.getByText('Vaste calculator opgeslagen.',{exact:true}).waitFor();
+ const attention=ok(await request(owner,'/api/state')).state.preparationAttention;assert.ok(attention.rows.some(r=>r.id===prep.id));
+ assert.equal((await request(a,'/api/steel/action',{action:'preparationAttentionSettings',save:true,company:'c-noord',userId:a.user.id})).status,403);
+ await admin.goto(origin+'/#dashboard');await admin.reload();await admin.locator('[data-preparation-attention]').waitFor();
+ assert.ok(Number(await admin.locator('[data-nav-section="nieuw"] .nav-count').innerText())>=2);
+ await admin.locator('[data-attention-id="'+prep.id+'"]').click();await admin.locator('[data-attention-id="'+prep.id+'"]').waitFor({state:'detached'});
+ assert.equal(ok(await request(owner,'/api/state')).state.preparationAttention.rows.some(r=>r.id===prep.id),false);
+ const remaining=admin.locator('[data-attention-open]').first();await remaining.click();await admin.locator('.prep-detail').waitFor({state:'visible'});
  assert.deepEqual(errors,[]);
 });

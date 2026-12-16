@@ -1,3 +1,4 @@
+import {preparationAttention} from './preparation-attention.mjs';
 import {createPurchaseOrders} from './purchase-orders.mjs';
 import {geocode} from '../uren/db/clock.mjs';
 import {mailImages} from './mail-images.mjs';
@@ -147,6 +148,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const projectDay=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Europe/Amsterdam'});
   const numbers=offerNumbering({db,settings,fail});
   const preparations=preparationQueue(db,customerStore,fail,numbers);
+  const attention=preparationAttention({db,readState,canCalculate,fail,now:ts});
   function offerMonitor(user, appState){
     if(!chief(user)||!hasRouteAccess(user,'dashboard'))return undefined;
     const showOffers=hasRouteAccess(user,'offers');
@@ -689,6 +691,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   async function act(session,p){
     const u=session.user,s=readState(),cid=p.company,co=s.companies.find(c=>c.id===cid);
     if(cid&&!withinCompanyScope(u,cid))fail(403,'Dit bedrijf is niet toegewezen.');
+    if(p.action==='preparationAttentionSettings')return transaction(()=>attention.settings(u,p.save?{company:p.company,userId:p.userId}:null));
+    if(p.action==='preparationAcknowledge')return transaction(()=>attention.acknowledge(u,{id:p.id,action:p.actionType}));
+    attention.sync();
     if(['preparationList','preparationSave','preparationOpen','preparationDocuments','preparationDelete','preparationDetail','preparationUpdate','preparationFollowUps'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id));
       if(!hasRouteAccess(u,'nieuw')||!companies.length)fail(403,'Je hebt geen calculatierechten.');
@@ -862,7 +867,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return transaction(()=>{
         const existing=one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',cid,lead.id);
         if(existing)return {id:existing.id,existingOffer:true};
-        return preparations.requestLead(lead,cid,projectDay.format(ts()),u);
+        const result=preparations.requestLead(lead,cid,projectDay.format(ts()),u);attention.sync();return result;
       });
     }
     if(p.action==='createOffer'){
@@ -1397,8 +1402,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const lead=requireVisibleLead(readState(),leadId,user,companyId);
     if(one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,leadId))fail(409,'Voor deze lead bestaat al een offertetraject.');
     if(!selection?.customerId||!selection?.contactId||!preparations.contacts(selection.customerId).some(person=>person.id===selection.contactId))fail(400,'Kies een klant en een contactpersoon uit het klantenbestand.');
-    return preparations.requestLead(lead,companyId,projectDay.format(ts()),user,selection).id;
+    const result=preparations.requestLead(lead,companyId,projectDay.format(ts()),user,selection);attention.sync();return result.id;
   }
-  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment};
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list};
 }
 

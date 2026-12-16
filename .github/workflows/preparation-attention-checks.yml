@@ -1,0 +1,24 @@
+name: Preparation attention checks
+on:
+  push:
+    branches: ['feature/preparation-attention']
+  pull_request:
+    paths: ['steel/preparation-attention.mjs','test/preparation-attention.test.mjs']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix uren --ignore-scripts
+      - run: npm ci --prefix scraper
+      - run: npm install --no-save --ignore-scripts html2canvas@1.4.1
+      - run: cp node_modules/html2canvas/dist/html2canvas.min.js public/html2canvas.mjs
+      - run: cd scraper && npx playwright install --with-deps chromium
+      - run: node --check public/app.mjs && node --check server.mjs && node --check steel/workflow.mjs && node --check public/preparation-attention-ui.mjs
+      - run: node --test test/preparation-attention.test.mjs test/preparations.test.mjs test/call-list.test.mjs test/call-list-browser.test.mjs test/call-list-search.test.mjs
