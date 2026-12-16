@@ -145,9 +145,12 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       return {id:row.id};
     },
     get:id=>active.get(id),
-    requestLead(lead,company,today,user){
+    requestLead(lead,company,today,user,selection=null){
       const existing=db.prepare('SELECT id FROM calculation_preparations WHERE company=? AND leadId=?').get(company,lead.id);
-      if(existing)return {id:existing.id};
+      if(existing){
+        if(selection)db.prepare("UPDATE calculation_preparations SET customerId=?,contactId=?,applicant=?,revision=revision+1 WHERE id=? AND status='wachten_op_stukken' AND offerId IS NULL").run(selection.customerId,selection.contactId,customerStore.linkedName(selection.customerId),existing.id);
+        return {id:existing.id};
+      }
       const applicant=String(lead.organization||'').trim();
       const matches=customerStore.list().customers.filter(c=>c.values.name.trim().toLocaleLowerCase('nl')===applicant.toLocaleLowerCase('nl'));
       const id=randomUUID(),at=Date.now();
@@ -155,6 +158,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
         VALUES(?,?,'ST',?,?,?,?,?,?,?,'wachten_op_stukken')`).run(id,company,lead.title||lead.name,matches.length===1?matches[0].id:'',applicant,today,'',at,lead.id);
       const offerNumber=numbers.assign('prep:'+id,company,'ST',at);
       db.prepare('UPDATE calculation_preparations SET offerNumber=? WHERE id=?').run(offerNumber,id);
+      if(selection)db.prepare('UPDATE calculation_preparations SET customerId=?,contactId=?,applicant=? WHERE id=?').run(selection.customerId,selection.contactId,customerStore.linkedName(selection.customerId),id);
       record(id,user,{status:['','wachten_op_stukken']});
       return {id};
     },
@@ -269,3 +273,4 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     }
   };
 }
+

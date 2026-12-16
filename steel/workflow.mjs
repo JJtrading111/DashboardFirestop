@@ -1359,5 +1359,14 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(run('INSERT OR IGNORE INTO steel_jobs(id,company,lead,name,created) VALUES(?,?,?,?,?)',job,companyId,lead.id,lead.title||lead.name,at).changes)numbers.assign(job,companyId,'ST',at);
     return one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,lead.id).id;
   }
-  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer};
+  function requestCallCommitment(user,companyId,leadId,selection){
+    if(!hasRouteAccess(user,'offers')||!hasRouteAccess(user,'customers'))fail(403,'Geen toegang tot offertes of het klantenbestand.');
+    need(user,companyId,'aanvragen');
+    const lead=requireVisibleLead(readState(),leadId,user,companyId);
+    if(one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,leadId))fail(409,'Voor deze lead bestaat al een offertetraject.');
+    if(!selection?.customerId||!selection?.contactId||!preparations.contacts(selection.customerId).some(person=>person.id===selection.contactId))fail(400,'Kies een klant en een contactpersoon uit het klantenbestand.');
+    return preparations.requestLead(lead,companyId,projectDay.format(ts()),user,selection).id;
+  }
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment};
 }
+

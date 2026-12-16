@@ -763,12 +763,12 @@ export function createApp(options={}){
  const steelHours=steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetForCompany);
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore,projectHours});
- const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer,archiveLead});
+ const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer,requestCommitment:steel.requestCallCommitment,archiveLead});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['call-list-rules.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+  ...['call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');

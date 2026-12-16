@@ -1,6 +1,7 @@
+import {chooseCommitmentCustomer} from './call-list-commitment.mjs';
 import {callCategories,defaultCallOrder} from './call-list-rules.mjs';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const outcomes={'unanswered':'Niet opgenomen',reached:'Gesproken',offer:'Offerte maken','no-interest':'Geen interesse','do-not-call':'Niet meer bellen'};
+const outcomes={'unanswered':'Niet opgenomen',reached:'Gesproken',offer:'Offerte maken',commitment:'Toezegging voor offerte','no-interest':'Geen interesse','do-not-call':'Niet meer bellen'};
 const date=(value,dateOnly=false)=>value?new Intl.DateTimeFormat('nl-NL',{timeZone:dateOnly?'UTC':'Europe/Amsterdam',day:'numeric',month:'short',year:'numeric',...(!dateOnly?{hour:'2-digit',minute:'2-digit'}:{})}).format(new Date(dateOnly?value+'T12:00:00Z':value)):'Zelf uitzoeken';
 function stylesheet(){if(!document.querySelector('link[data-call-list-style]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/call-list.css';link.dataset.callListStyle='';document.head.append(link);}}
 const matrix=(companies,values,config=null)=>`<div class="cl-scroll"><table class="cl-matrix"><thead><tr><th>Bedrijf</th>${defaultCallOrder.map(k=>'<th>'+esc(callCategories[k])+'</th>').join('')}</tr></thead><tbody>${companies.map(c=>`<tr><th scope="row">${esc(c.name)}<br><button type="button" class="cl-text" data-cl-company="${esc(c.id)}">Alles aan / uit</button></th>${defaultCallOrder.map(k=>`<td><input type="checkbox" name="${esc(c.id)}:${k}" data-company="${esc(c.id)}" data-category="${k}" aria-label="${esc(c.name+' — '+callCategories[k])}" ${values?.[c.id]?.[k]!==false?'checked':''} ${config&&(config.enabled[k]===false||config.companies?.[c.id]?.[k]===false)?'disabled':''}></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -130,17 +131,17 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
       dialog.innerHTML=`<form data-cl-outcome><header><div><span class="badge">${esc(callCategories[current.category])}</span><h2>${esc(current.title)}</h2><p>${esc(current.companyName)} · ${esc(current.organization)}${current.city?' · '+esc(current.city):''}</p>${originHTML(current)}</div><div class="cl-dialog-tools"><button type="button" class="button ghost" data-cl-close aria-label="Belactie sluiten">Sluiten</button></div></header>
         <div class="cl-call-layout">${callLeadHTML(result.leadDetails)}<section class="cl-dialog-body" aria-labelledby="cl-outcome-title"><h3 id="cl-outcome-title">Belactie afwerken</h3>${contactEditorHTML(current)}
         ${!result.leadDetails&&current.description?'<details><summary>Projectomschrijving</summary><p class="cl-description">'+esc(current.description)+'</p></details>':''}${current.subject?'<p>'+esc(current.subject)+'</p>':''}${current.note?'<div class="cl-last-note"><strong>Laatste notitie</strong><p>'+esc(current.note)+'</p></div>':''}
-        <label class="field"><span>Uitkomst</span><select name="outcome">${Object.entries(outcomes).filter(([key])=>key!=='offer'||current.kind==='lead'&&current.canOffer).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')}</select></label>
+        <label class="field"><span>Uitkomst</span><select name="outcome">${Object.entries(outcomes).filter(([key])=>!['offer','commitment'].includes(key)).map(([key,label])=>'<option value="'+key+'">'+esc(label)+'</option>').join('')}</select></label>
         <label class="field" data-cl-next><span>Volgende beldatum en tijd</span><input type="datetime-local" name="dueAt" required><small>Het tijdstip volgt de tijdzone van je apparaat.</small></label>
         <label class="field"><span>Notitie (verplicht)</span><textarea name="note" maxlength="4000" rows="4" required placeholder="Wie heb je gesproken en wat is afgesproken?"></textarea></label>
         <p data-cl-dialog-error role="alert" class="cl-error"></p>
         <details><summary>Eerdere belacties</summary>${result.history.map(h=>'<div class="cl-history"><strong>'+esc(h.name)+' · '+esc(date(h.at))+'</strong><p>'+esc(outcomes[h.outcome]||h.outcome)+' — '+esc(h.note)+'</p></div>').join('')||'<p>Nog geen eerdere belacties vastgelegd.</p>'}</details></section></div>
-        <footer><div class="cl-footer-secondary">${current.category==='new'?'<button type="button" class="button danger" data-cl-delete>Verwijder deze lead</button>':''}<button type="button" class="button secondary" data-cl-skip-dialog>Overslaan</button></div><button type="submit" class="button primary">Opslaan en volgende</button></footer></form>`;
+        <footer><div class="cl-footer-secondary">${current.category==='new'?'<button type="button" class="button danger" data-cl-delete>Verwijder deze lead</button>':''}<button type="button" class="button secondary" data-cl-skip-dialog>Overslaan</button></div>${current.kind==='lead'&&current.canOffer?'<button type="button" class="button primary" data-cl-commitment>Toezegging voor offerte</button>':''}<button type="submit" class="button primary">Opslaan en volgende</button></footer></form>`;
       root.append(dialog);dialog.showModal();status('');
       const activeDialog=dialog;let contactSaving=false,actionSaving=false,unavailable=false,savedContact=contactFromItem(current);
       const readContact=()=>Object.fromEntries([['companyName','contactCompany'],['name','contactName'],['email','contactEmail'],['phone','contactPhone']].map(([key,name])=>[key,activeDialog.querySelector('[name='+name+']').value.trim()]));
       const contactChanged=()=>JSON.stringify(readContact())!==JSON.stringify(savedContact);
-      const busy=()=>{if(dialog!==activeDialog)return;activeDialog.querySelectorAll('[data-cl-contact-editor] input,[data-cl-save-contact],[type=submit]').forEach(control=>{control.disabled=contactSaving||actionSaving||unavailable;});};
+      const busy=()=>{if(dialog!==activeDialog)return;activeDialog.querySelectorAll('[data-cl-contact-editor] input,[data-cl-save-contact],[data-cl-commitment],[type=submit]').forEach(control=>{control.disabled=contactSaving||actionSaving||unavailable;});};
       async function saveContactDetails(){
         if(contactSaving||actionSaving||unavailable)return;
         const inputs=[...activeDialog.querySelectorAll('[data-cl-contact-editor] input')];for(const input of inputs)if(!input.checkValidity()){input.reportValidity();return;}
@@ -157,7 +158,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
       }
       activeDialog.addEventListener('input',event=>{if(!event.target.closest('[data-cl-contact-editor]'))return;const draft=readContact();activeDialog.querySelector('[data-cl-contact-links]').innerHTML=contactLinksHTML({phone:draft.phone,email:draft.email});const message=activeDialog.querySelector('[data-cl-contact-status]');message.classList.remove('cl-error');message.textContent=contactChanged()?'Nog niet opgeslagen.':'';});
       dialog.querySelector('[name=dueAt]').min=localInput(Date.now()+60000);
-      dialog.addEventListener('cancel',e=>{e.preventDefault();closeDialog();});
+      dialog.addEventListener('cancel',e=>{e.preventDefault();if(!contactSaving&&!actionSaving)closeDialog();});
       dialog.addEventListener('change',e=>{if(e.target.name==='outcome'){const next=['unanswered','reached'].includes(e.target.value);dialog.querySelector('[data-cl-next]').hidden=!next;dialog.querySelector('[name=dueAt]').required=next;}});
       dialog.addEventListener('click',e=>{
         if(contactSaving||actionSaving)return;
@@ -167,6 +168,25 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
         else if(e.target.closest('[data-cl-skip-dialog]')){skip(current);closeDialog();void refresh();}
         else if(e.target.closest('[data-cl-offer]')){window.open('/?belactieOfferte='+encodeURIComponent(current.jobId)+'#offers','_blank','noopener');}
       });
+      activeDialog.querySelector('[data-cl-commitment]')?.addEventListener('click',async()=>{
+        if(contactSaving||actionSaving||unavailable)return;
+        const note=activeDialog.querySelector('[name=note]'),error=activeDialog.querySelector('[data-cl-dialog-error]');
+        if(!note.value.trim()){error.textContent='Vul een notitie in bij de toezegging.';note.focus();return;}
+        const changedContact=contactChanged()?readContact():null,selected=current;
+        for(const input of activeDialog.querySelectorAll('[data-cl-contact-editor] input'))if(!input.checkValidity()){input.reportValidity();return;}
+        actionSaving=true;busy();error.textContent='';
+        try{
+          const selection=await chooseCommitmentCustomer(activeDialog,{api,item:{...selected,...(changedContact?{contactCompany:changedContact.companyName,contactName:changedContact.name,email:changedContact.email}:{})}});
+          if(!selection||stopped||dialog!==activeDialog)return;
+          await request('/process',{key:selected.key,companyId:selected.companyId,revision:selected.revision,tab,outcome:'commitment',note:note.value,...selection,...(changedContact?{contact:changedContact}:{})});
+          if(stopped)return;closeDialog();await onChanged();await refresh();status('Toezegging opgeslagen onder Nieuw → Wachten op stukken.');
+        }catch(e){if(dialog===activeDialog)error.textContent=e.message;}finally{actionSaving=false;busy();}
+      });
+      let pressedBackdrop=false;
+      const outside=e=>{const r=activeDialog.getBoundingClientRect();return e.target===activeDialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
+      activeDialog.addEventListener('pointerdown',e=>{pressedBackdrop=e.button===0&&outside(e);});
+      activeDialog.addEventListener('pointercancel',()=>{pressedBackdrop=false;});
+      activeDialog.addEventListener('click',e=>{if(pressedBackdrop&&outside(e)&&!contactSaving&&!actionSaving&&!deleteDialog&&!warning){closeDialog();void refresh();}pressedBackdrop=false;});
       dialog.addEventListener('submit',async e=>{
         e.preventDefault();e.stopPropagation();const form=e.target,submit=form.querySelector('[type=submit]');if(submit.disabled||contactSaving||actionSaving)return;
         const values=Object.fromEntries(new FormData(form)),selected=current;

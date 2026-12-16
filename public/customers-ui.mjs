@@ -41,11 +41,11 @@ function customerTableColumns(fields) {
 }
 
 export function openNewCustomerDialog(parent,{fields,name,api,onSelect}){
-  openOfferDirectoryDialog(parent,{fields,name,api,onSelect:(result)=>onSelect(result.customer)});
+  return openOfferDirectoryDialog(parent,{fields,name,api,onSelect:(result)=>onSelect(result.customer)});
 }
 
 export function openNewContactDialog(parent,{fields,customer,api,onSelect}){
-  openOfferDirectoryDialog(parent,{fields,customer,api,onSelect});
+  return openOfferDirectoryDialog(parent,{fields,customer,api,onSelect});
 }
 
 function openOfferDirectoryDialog(parent,{fields,name,customer,api,onSelect}){
@@ -104,6 +104,7 @@ function openOfferDirectoryDialog(parent,{fields,name,customer,api,onSelect}){
     }finally{busy=false;save.disabled=cancel.disabled=false;}
   });
   dialog.showModal();
+  return dialog;
 }
 
 export function mountCustomers(root, {api}) {
@@ -452,3 +453,4 @@ export function mountCustomerFields(root, {api}) {
     message('');
   }).catch(error => { if (root.isConnected) message(error.message,true); });
 }
+

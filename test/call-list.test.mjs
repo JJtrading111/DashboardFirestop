@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {buildControlekamer} from '../public/controlekamer-model.mjs';
 import {createCallList} from '../call-list.mjs';
 import {addWorkdays,callbackForUser,callListConfig,callDay} from '../public/call-list-rules.mjs';
 import {isLeadVisibleToCompany,callEligibility,buildCallReport,buildLeadActivity} from '../public/model.mjs';
@@ -19,7 +20,7 @@ function fixture(t){
  CREATE TABLE steel_project_sites(job TEXT PRIMARY KEY,street TEXT,number TEXT,zip TEXT,city TEXT);`);
  let state={companies:['a','b'].map(id=>({id,name:'Bedrijf '+id,columns:[{id:'nieuw',name:'Nieuw'},{id:'offerte',name:'Offerte'}]})),users:[user('A'),user('B'),user('C','b'),user('u-admin',null,{role:'hoofdbeheerder'})],settings:{cooldownHours:0},leads:[lead('follow'),lead('fresh')],workspaces:{a:{follow:workspace({callbacks:[{id:'cb',assigneeId:'A',dueAt:'2026-12-04T10:00:00Z',done:false}]})}},callLog:[],feed:[]};
  let clock=NOW;
- const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',archiveLead:(s,actor,leadId,reason)=>{const lead=s.leads.find(l=>l.id===leadId);(s.archivedLeads??=[]).push({...lead,deletedById:actor.id,deletionReason:reason});s.leads=s.leads.filter(l=>l.id!==leadId);return {deleted:true,leadId};},now:()=>clock});
+ const api=createCallList({db,readState:()=>structuredClone(state),writeState:s=>{state=structuredClone(s);},transaction:fn=>{db.exec('BEGIN');const before=structuredClone(state);try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');state=before;throw e;}},fail:(status,message)=>{throw Object.assign(Error(message),{status});},requestOffer:()=> 'created-offer',requestCommitment:(actor,company,lead,selection)=>{if(!selection.customerId||!selection.contactId)throw Object.assign(Error('Kies klant en contactpersoon'),{status:400});return 'created-preparation';},archiveLead:(s,actor,leadId,reason)=>{const lead=s.leads.find(l=>l.id===leadId);(s.archivedLeads??=[]).push({...lead,deletedById:actor.id,deletionReason:reason});s.leads=s.leads.filter(l=>l.id!==leadId);return {deleted:true,leadId};},now:()=>clock});
  function offer(id,{company='a',upsell=false,issued=true,day='2026-12-08',won=null,closed=0}={}){
   db.prepare('INSERT INTO steel_jobs VALUES(?,?,?,?,?)').run(id,company,null,'Offerte '+id,won);
   db.prepare('INSERT INTO steel_offer_details VALUES(?,?,?,?,?)').run(id,upsell?'DV':'ST',id,day,'Klant');
@@ -188,6 +189,18 @@ test('niet meer bellen sluit opvolging af, nieuwe scraperleads verschijnen vanze
  const result=f.api.process(f.b,{...fresh,outcome:'offer',note:'Een offerte aangevraagd.'});assert.equal(result.offerId,'created-offer');assert.equal(f.state.workspaces.a.fresh.status,'offerte');
  assert.equal(f.api.list(f.b).items.some(x=>x.leadId==='fresh'),false);
 });
+test('een toezegging registreert één gesprek en verplaatst de lead naar de offerte-pijplijn via de stukkenwachtrij',t=>{
+ const f=fixture(t),item=f.api.list(f.a).items[0],input={...item,outcome:'commitment',note:'Klant heeft stukken toegezegd.'},before=structuredClone(f.state);
+ const quoteCount=state=>buildControlekamer(state,{companyId:'a',now:NOW}).pipeline.columns.find(c=>c.name==='Offerte').count;
+ assert.throws(()=>f.api.process(f.a,input),{status:400});assert.deepEqual(f.state,before);
+ const result=f.api.process(f.a,{...input,customerId:'customer',contactId:'contact'});
+ assert.equal(result.preparationId,'created-preparation');assert.equal(result.offerId,null);
+ const w=f.state.workspaces.a.follow;assert.equal(w.status,'offerte');assert.equal(w.commitment,true);assert.equal(w.calculation,false);assert.equal(w.callbacks.some(cb=>!cb.done),false);
+ assert.equal(w.calls.length,1);assert.equal(w.notes.length,1);assert.equal(f.api.list(f.a).items.some(i=>i.leadId==='follow'),false);
+ assert.equal(quoteCount(f.state),quoteCount(before)+1);
+ assert.throws(()=>f.api.process(f.a,{...input,customerId:'customer',contactId:'contact'}),{status:409});
+});
+
 test('offertedatum en ontvangers worden samen verzet; een toekomstig tijdstip verschijnt vandaag niet te vroeg',t=>{
  const f=fixture(t);f.offer('quote');
  const item=f.api.list(f.a).items.find(x=>x.jobId==='quote');

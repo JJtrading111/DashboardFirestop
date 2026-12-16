@@ -4,7 +4,7 @@ import {callCategories,defaultCallOrder,callListConfig,callCategoryEnabled,callb
 
 const iso=value=>new Date(value).toISOString();
 const revision=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function createCallList({db,readState,writeState,transaction,fail,requestOffer,archiveLead,now=()=>Date.now()}) {
+export function createCallList({db,readState,writeState,transaction,fail,requestOffer,requestCommitment,archiveLead,now=()=>Date.now()}) {
   db.exec(`CREATE TABLE IF NOT EXISTS call_list_preferences(user TEXT PRIMARY KEY,json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS call_list_history(id TEXT PRIMARY KEY,company TEXT NOT NULL,item TEXT NOT NULL,lead TEXT,user TEXT NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL,note TEXT NOT NULL,due TEXT);
     CREATE INDEX IF NOT EXISTS call_list_history_item ON call_list_history(company,item,at);
@@ -177,15 +177,15 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     return transaction(()=>{
       const {s,row}=find(user,input);
       if(input.revision!==row.revision)fail(409,'Een collega heeft deze belactie gewijzigd. Sluit de actie en vernieuw de bellijst. Je notitie is nog niet opgeslagen.');
-      const outcomes=['unanswered','reached','offer','no-interest','do-not-call'];
+      const outcomes=['unanswered','reached','offer','commitment','no-interest','do-not-call'];
       if(!outcomes.includes(input.outcome))fail(400,'Kies een geldige gespreksuitkomst.');
       if(typeof input.note!=='string'||!input.note.trim()||input.note.trim().length>4000)fail(400,'Vul een notitie in (maximaal 4000 tekens).');
       const note=input.note.trim(),instant=now(),at=iso(instant),reschedule=['unanswered','reached'].includes(input.outcome),due=reschedule?Date.parse(input.dueAt):null;
       if(reschedule&&(!Number.isFinite(due)||due<=instant||due>instant+3650*86400000))fail(400,'Kies een volgende beldatum in de toekomst.');
-      if(input.outcome==='offer'&&!hasRouteAccess(user,'offers'))fail(403,'Je hebt geen toegang tot offertes.');
-      if(input.outcome==='offer'&&row.kind==='offer')fail(400,'Deze actie hoort al bij een offerte. Open de bestaande offerte.');
+      if(['offer','commitment'].includes(input.outcome)&&!hasRouteAccess(user,'offers'))fail(403,'Je hebt geen toegang tot offertes.');
+      if(['offer','commitment'].includes(input.outcome)&&row.kind==='offer')fail(400,'Deze actie hoort al bij een offerte. Open de bestaande offerte.');
       if(input.contact!==undefined)applyContact(s,user,row,normalizeContact(input.contact));
-      let offerId=null;
+      let offerId=null,preparationId=null;
       const call={id:randomUUID(),leadId:row.leadId||null,...(row.leadId?{noteId:randomUUID()}:{}),...(row.jobId?{jobId:row.jobId}:{}),companyId:row.companyId,userId:user.id,userName:user.name,at,outcome:input.outcome==='unanswered'?'unanswered':'reached',detail:note};
       s.callLog.push(call);
       if(row.kind==='lead') {
@@ -199,6 +199,12 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         if(input.outcome==='offer') {
           offerId=requestOffer(user,row.companyId,row.leadId);w.calculation=true;w.calculationAt=at;
           w.status=s.companies.find(c=>c.id===row.companyId).columns.find(c=>c.id==='offerte'||c.name.toLowerCase()==='offerte')?.id||w.status;
+        }
+        if(input.outcome==='commitment'){
+          preparationId=requestCommitment(user,row.companyId,row.leadId,{customerId:input.customerId,contactId:input.contactId});
+          w.commitment=true;w.commitmentAt=at;w.calculation=false;w.callListDisposition='commitment';
+          w.status=s.companies.find(c=>c.id===row.companyId).columns.find(c=>c.id==='offerte'||c.name.toLowerCase()==='offerte')?.id||w.status;
+          for(const callback of w.callbacks){callback.done=true;callback.completedAt=at;callback.completedById=user.id;}
         }
         if(['no-interest','do-not-call'].includes(input.outcome)) {
           w.callListDisposition=input.outcome;
@@ -222,7 +228,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       }
       run('INSERT INTO call_list_history VALUES(?,?,?,?,?,?,?,?,?)',randomUUID(),row.companyId,row.key,row.leadId||null,user.id,instant,input.outcome,note,reschedule?iso(due):null);
       if(input.tab)close(user,input);
-      return {ok:true,offerId};
+      return {ok:true,offerId,...(preparationId?{preparationId}:{})};
     });
   }
   function remove(user,input){return transaction(()=>{
