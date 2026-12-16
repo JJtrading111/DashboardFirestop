@@ -24,6 +24,9 @@ jobs:
       - run: node --test test/lead-call-popup.test.mjs test/preparation-attention.test.mjs test/preparations.test.mjs test/call-list.test.mjs test/call-list-browser.test.mjs test/call-list-search.test.mjs
         env:
           CALL_LIST_SCREENSHOTS: /tmp/lead-popup
+      - name: Capture desktop preview
+        if: always()
+        run: node -e "const f=require('fs');if(f.existsSync('/tmp/lead-popup-lead.png'))console.log('LEAD_PREVIEW_BASE64='+f.readFileSync('/tmp/lead-popup-lead.png').toString('base64'));"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

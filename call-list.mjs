@@ -135,12 +135,13 @@ export function createCallList({db,readState,writeState,transaction,fail,request
       const sourceNames=s.sources?.filter(source=>[lead.source,...(lead.sourceIds||[])].includes(source.id)).map(source=>source.name)||[];
       const created=Date.parse(lead.createdAt);
       if(Number.isFinite(created))log(s,row.companyId,lead.id,null,'Lead binnengekomen via bron '+(sourceNames.join(', ')||lead.source||'onbekend'),created,'created:'+row.companyId+':'+lead.id);
-      if(workspace.ownerId&&!one('SELECT id FROM call_list_lead_events WHERE company=? AND lead=? AND text LIKE ? LIMIT 1',row.companyId,lead.id,'Toegewezen aan %'))log(s,row.companyId,lead.id,null,'Toegewezen aan '+userName(workspace.ownerId),Number.isFinite(created)?created:now(),'assignment:'+row.companyId+':'+lead.id);
       const fullCalls=(workspace.calls||[]).map(call=>({...s.callLog.find(c=>c.id===call.id),...call,userName:call.userName||userName(call.userId)}));
-      const events=all('SELECT id,at,name AS author,text FROM call_list_lead_events WHERE company=? AND lead=? ORDER BY at DESC,id DESC',row.companyId,lead.id);
+      
       const existing=(s.feed||[]).filter(f=>f.companyId===row.companyId&&f.leadId===lead.id&&!['note','call'].includes(f.type)).map(f=>({id:'feed:'+f.id,at:Date.parse(f.at),author:f.authorName||'Systeem',text:f.text})).filter(f=>Number.isFinite(f.at));
+      for(const event of existing)log(s,row.companyId,lead.id,{name:event.author},event.text,event.at,event.id);
+      const events=all('SELECT id,at,name AS author,text FROM call_list_lead_events WHERE company=? AND lead=? ORDER BY at DESC,id DESC',row.companyId,lead.id);
       leadDetails={lead,companyName:company.name,companyColor:company.color,sourceNames,statusName:workspace.commitment?'Toezegging voor offerte':company.columns.find(c=>c.id===(workspace.status||company.columns[0]?.id))?.name||workspace.status||'',ownerName:workspace.ownerId?userName(workspace.ownerId):workspace.formerOwner?.name||'Niet toegewezen',contact:effectiveLeadContact(lead,workspace),
-        events:[...events,...existing],workspace:{priority:workspace.priority||'medium',commitment:!!workspace.commitment,calculation:!!workspace.calculation,contactName:workspace.contactName||'',contactPhone:workspace.contactPhone||'',contactEmail:workspace.contactEmail||'',notes:workspace.notes||[],calls:fullCalls,callbacks:(workspace.callbacks||[]).map(cb=>({...cb,assigneeName:cb.assigneeId?userName(cb.assigneeId):'Niet toegewezen'}))}};
+        events,workspace:{priority:workspace.priority||'medium',commitment:!!workspace.commitment,calculation:!!workspace.calculation,contactName:workspace.contactName||'',contactPhone:workspace.contactPhone||'',contactEmail:workspace.contactEmail||'',notes:workspace.notes||[],calls:fullCalls,callbacks:(workspace.callbacks||[]).map(cb=>({...cb,assigneeName:cb.assigneeId?userName(cb.assigneeId):'Niet toegewezen'}))}};
     }
     return {history,leadDetails};
   }
