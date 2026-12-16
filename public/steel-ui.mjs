@@ -381,6 +381,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     void this.load();
   }
   disconnectedCallback(){
+    if(this.hasAttribute('popup-only')){this.shadowRoot.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());this.dispatchEvent(new CustomEvent('offer-popup-closed'));return;}
     if(this.view==='offer-settings'){
       const editor=this.offerEditor;
       if(editor)queueMicrotask(()=>{
@@ -403,11 +404,12 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const [session,state]=await Promise.all([this.api('session'),this.api(this.isOfferPage?'steel/state?view=offers':'steel/state')]);if(!this.isConnected)return;
       if(!session.authenticated||session.user.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan.');
       this.csrf=session.csrfToken;this.data=state;
-      const d=draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
+      const d=!this.hasAttribute('popup-only')&&draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
       if(d){this.cid=d.cid;this.pickedUser=d.user;this.reminderCompany=d.reminderCompany;if(d.projectFilters)this.projectFilters=d.projectFilters;}
-      this.draw();
+      this.draw();if(!this.isConnected)return;
+      if(this.hasAttribute('popup-only')&&!this.shadowRoot.querySelector('dialog[open]'))throw Error('Deze offerte is niet meer beschikbaar voor dit bedrijf.');
       if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;}
-    }catch(e){if(this.isConnected)this.msg(e.message);}
+    }catch(e){if(this.isConnected){this.msg(e.message);if(this.hasAttribute('popup-only'))this.dispatchEvent(new CustomEvent('offer-popup-error',{detail:e}));}}
   }
   draw(){
     const d=this.data,view=this.view;
@@ -479,6 +481,22 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const permitted=new Set(companies.map(company=>company.id));
     if(this.offerView.companyId&&!permitted.has(this.offerView.companyId))this.offerView.companyId='';
     this.offerJobs=this.data.jobs.filter(job=>permitted.has(job.company));
+    if(this.hasAttribute('popup-only')){
+      this.offerJobs=this.offerJobs.filter(job=>job.company===this.getAttribute('company'));
+      this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
+      root.querySelector('#body').replaceChildren();
+      let dialog=root.querySelector('dialog.offers-dialog');
+      if(!dialog){dialog=document.createElement('dialog');dialog.className='offers-dialog';dialog.setAttribute('aria-labelledby','offer-dialog-title');root.append(dialog);
+        dialog.addEventListener('close',()=>{this.offerDialogId=null;this.dispatchEvent(new CustomEvent('offer-popup-closed'));});
+      }
+      if(this.offerDialogId&&!this.offerJobs.some(job=>job.id===this.offerDialogId)){
+        if(dialog.open){dialog.close();this.dispatchEvent(new CustomEvent('offer-popup-closed'));return;}
+        throw Error('Deze offerte is niet meer beschikbaar voor dit bedrijf.');
+      }
+      if(this.offerDialogId)this.openOffer(this.offerDialogId);
+      if(dialog.open)this.dispatchEvent(new CustomEvent('offer-popup-opened'));
+      return;
+    }
     const archive=this.offerView.archive;
     this.offerRows=this.offerJobs.filter(job=>archive?!!job.lossReason:!job.won&&!job.closed).map(offerRow);
     this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));

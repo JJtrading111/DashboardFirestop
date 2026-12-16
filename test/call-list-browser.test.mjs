@@ -231,5 +231,20 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  await admin.locator('[data-attention-id="'+prep.id+'"]').click();await admin.locator('[data-attention-id="'+prep.id+'"]').waitFor({state:'detached'});
  assert.equal(ok(await request(owner,'/api/state')).state.preparationAttention.rows.some(r=>r.id===prep.id),false);
  const remaining=admin.locator('[data-attention-open]').first();await remaining.click();await admin.locator('.prep-detail').waitFor({state:'visible'});await admin.locator('.prep-detail [name=calculatorId]').waitFor();assert.equal(await admin.locator('.prep-detail [name=calculatorId]').isDisabled(),true);await admin.locator('[data-attention-dialog] [data-attention-ack]').click();await admin.getByText('Aanvraag als gezien gemarkeerd.',{exact:true}).waitFor();
+
+ const dueDay=new Date(Date.now()-86400000).toISOString().slice(0,10),nextDay=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
+ ok(await request(owner,'/api/steel/action',{action:'updateOffer',company:'c-noord',job:created.offerId,contactDate:dueDay}));
+ await pa.goto(origin+'/#calls');await pa.reload();await pa.locator('.cl-row').filter({hasText:'Offerte via bellijst'}).locator('[data-cl-open]').click();
+ const queueOffer=pa.locator('steel-workspace[popup-only]');await queueOffer.locator('#offer-dialog-title').waitFor({state:'visible'});
+ assert.equal(await queueOffer.locator('#offer-dialog-title').innerText(),'Offerte via bellijst');assert.equal(await queueOffer.locator('.offer-wide-columns').count(),1);
+ assert.equal(await pa.locator('.cl-dialog').count(),0);assert.equal(new URL(pa.url()).hash,'#calls');
+ await pb.goto(origin+'/#calls');await pb.reload();await pb.locator('.cl-row').filter({hasText:'Offerte via bellijst'}).locator('[data-cl-open]').click();
+ await pb.locator('.cl-warning').waitFor({state:'visible'});assert.match(await pb.locator('.cl-warning').innerText(),/VerkoperA heeft deze belactie ook openstaan/);
+ await pb.locator('.cl-warning button').click();await pb.locator('steel-workspace[popup-only] [data-offer-close]').first().click();await pb.locator('steel-workspace[popup-only]').waitFor({state:'detached'});
+ await queueOffer.locator('[name=contactDate]').fill(nextDay);await queueOffer.locator('[value=updateOffer]').click();
+ await queueOffer.locator('[data-offers-message]').filter({hasText:'Opgeslagen'}).waitFor();
+ await queueOffer.locator('[data-offer-close]').first().click();await queueOffer.waitFor({state:'detached'});
+ assert.equal(new URL(pa.url()).hash,'#calls');await pa.locator('[data-cl-refresh]').click();
+ assert.equal(ok(await request(a,'/api/call-list')).items.some(i=>i.jobId===created.offerId),false);
  assert.deepEqual(errors,[]);
 });

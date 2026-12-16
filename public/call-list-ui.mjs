@@ -60,6 +60,7 @@ export function filterCallItems(items,query=''){
 export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer=()=>{},onTrajectory=()=>{},upcoming=false}){
   stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,deleteDialog=null,timer=null,current=null,filterDirty=false,opening=false;
   const skipped=new Map(),tab=crypto.randomUUID();
+  let offerPanel=null;
   let query='';
   const request=(path,body)=>api('/api/call-list'+path,{method:'POST',body});
   const identity=item=>item.companyId+'|'+item.key;
@@ -98,6 +99,7 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   }
   function cleanup(){
     clearInterval(timer);timer=null;
+    const panel=offerPanel;offerPanel=null;panel?.remove();
     if(current)void request('/close',{tab}).catch(()=>{});
     current=null;warning?.remove();warning=null;deleteDialog?.remove();deleteDialog=null;
   }
@@ -123,12 +125,34 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     });
   }
   function localInput(value){const d=new Date(value),pad=v=>String(v).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());}
+  function standardOfferPopup(item,peers){
+    return new Promise((resolve,reject)=>{
+      const panel=document.createElement('steel-workspace');offerPanel=panel;
+      panel.setAttribute('view','offers');panel.setAttribute('popup-only','');panel.setAttribute('viewer',root.dataset.viewer);panel.setAttribute('company',item.companyId);panel.offerDialogId=item.jobId;
+      let settled=false;
+      const finish=error=>{if(settled)return;settled=true;if(offerPanel===panel)offerPanel=null;panel.remove();warning?.close();warning?.remove();warning=null;error?reject(error):resolve();};
+      panel.addEventListener('offer-popup-closed',()=>finish());
+      panel.addEventListener('offer-popup-error',e=>finish(e.detail));
+      panel.addEventListener('offer-popup-opened',()=>{
+        if(!peers.length||warning||stopped)return;
+        warning=document.createElement('dialog');warning.className='cl-warning';warning.innerHTML='<h2>Belactie ook geopend</h2>'+peers.map(name=>'<p>'+esc(name)+' heeft deze belactie ook openstaan.</p>').join('')+'<button type="button" class="button primary">Doorgaan</button>';
+        const dismiss=()=>{warning?.close();warning?.remove();warning=null;panel.shadowRoot.querySelector('[data-offer-close]')?.focus();};warning.querySelector('button').onclick=dismiss;warning.oncancel=e=>{e.preventDefault();dismiss();};root.append(warning);warning.showModal();
+      },{once:true});
+      root.append(panel);
+    });
+  }
   async function open(item){
     if(opening||dialog)return;opening=true;status('Belactie openen…');
     try{
       const result=await request('/open',{key:item.key,companyId:item.companyId,tab});
       if(stopped){void request('/close',{tab});return;}
-      current=result.item;dialog=document.createElement('dialog');dialog.className='cl-dialog'+(result.leadDetails?' cl-dialog-with-lead':'');
+      current=result.item;
+      if(current.kind==='offer'){
+        timer=setInterval(()=>{if(!current||stopped)return;void request('/open',{key:current.key,companyId:current.companyId,tab,heartbeat:true}).catch(()=>{clearInterval(timer);timer=null;});},25000);
+        try{await standardOfferPopup(current,result.peers);}finally{cleanup();}
+        if(stopped)return;await onChanged();opening=false;await refresh();return;
+      }
+      dialog=document.createElement('dialog');dialog.className='cl-dialog'+(result.leadDetails?' cl-dialog-with-lead':'');
       const leadPopup=current.kind==='lead'&&!!result.leadDetails;
       if(leadPopup)dialog.classList.add('lc-dialog');
       const legacyHTML=`<form data-cl-outcome><header><div><span class="badge">${esc(callCategories[current.category])}</span><h2>${esc(current.title)}</h2><p>${esc(current.companyName)} · ${esc(current.organization)}${current.city?' · '+esc(current.city):''}</p>${originHTML(current)}</div><div class="cl-dialog-tools"><button type="button" class="button ghost" data-cl-close aria-label="Belactie sluiten">Sluiten</button></div></header>
