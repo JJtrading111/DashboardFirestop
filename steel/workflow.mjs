@@ -1,3 +1,4 @@
+import {createOfferHistory} from './offer-history.mjs';
 import {preparationAttention} from './preparation-attention.mjs';
 import {createPurchaseOrders} from './purchase-orders.mjs';
 import {geocode} from '../uren/db/clock.mjs';
@@ -66,6 +67,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     db.exec('ALTER TABLE steel_offer_followup ADD COLUMN restored INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS steel_sent_drawings(company TEXT NOT NULL,calc INTEGER NOT NULL,pdf BLOB NOT NULL,PRIMARY KEY(company,calc))');
   db.exec('CREATE TABLE IF NOT EXISTS steel_uploaded_offers(job TEXT PRIMARY KEY,name TEXT NOT NULL,pdf BLOB NOT NULL)');
+  const history=createOfferHistory(db,transaction,fail);
   const images=mailImages(db,fail);
   const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
   db.exec('CREATE TABLE IF NOT EXISTS steel_reminder_profiles(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
@@ -310,7 +312,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const current=one('SELECT manual_cents FROM steel_offer_details WHERE job=?',job).manual_cents;
     if(String(current??'')!==original)fail(409,'Het offertebedrag is intussen gewijzigd. Open de offerte opnieuw.');
     if(current===cents)return null;
-    const entry={at:ts(),actor:u.name,event:'Offertebedrag excl. btw: '+offerMoney(current)+' → '+offerMoney(cents)};
+    const entry={at:ts(),actor:u.name,event:'Offertebedrag gewijzigd naar '+offerMoney(cents)+' · was '+offerMoney(current)};
     run('UPDATE steel_offer_details SET manual_cents=? WHERE job=?',cents,job);
     run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',job,entry.at,entry.actor,entry.event);
     return entry;
@@ -532,7 +534,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         try{
           const version=one('SELECT pdf FROM steel_versions WHERE job=? AND v=?',d.job,d.v);
           await mail.send({sender:d.sender_id||'',from:d.sender,to:d.email,subject:d.subject,text:d.message,html:d.html,...(d.inline_images?{inlineImages:JSON.parse(d.inline_images)}:{}),pdf:Buffer.from(version.pdf).toString('base64')});
-          transaction(()=>{run("UPDATE steel_mail SET status='aangeboden',error='',sent_at=? WHERE id=?",ts(),d.id);
+          transaction(()=>{
+            const firstSend=d.kind==='offerte'&&!one("SELECT 1 FROM steel_mail WHERE job=? AND kind='offerte' AND status='aangeboden' LIMIT 1",d.job);
+            run("UPDATE steel_mail SET status='aangeboden',error='',sent_at=? WHERE id=?",ts(),d.id);
+            if(firstSend)event(d.job,{name:d.actor},'Status gewijzigd naar Offerte verzonden · opvolgen',d.email);
             if(d.automatic)event(d.job,{name:'Systeem'},'Automatische offerteherinnering verzonden aan '+d.email+' · herinnering '+d.reminder_step+' · versie '+d.v,d.email);
             if(d.kind==='offerte')run('UPDATE steel_contacts SET due=? WHERE job=? AND email=?',ts()+settings(j.company).reminderWeeks*7*86400000,j.id,d.email);
             else if(d.kind==='handmatige herinnering'){
@@ -1078,7 +1083,18 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const source=sentOffers.drawingSource(j.id,cid);
       let calculation=null,calculationError=null;
       if(source){try{calculation=await sentOffers.summary(source);}catch(error){calculationError=error.status?error.message:'De Calculator is tijdelijk niet bereikbaar. Probeer opnieuw te laden.';console.warn('Projectcalculatie niet geladen',{job:j.id,calc:source.calc,status:error.status||502});}}
-      return {job,purchaseOrders:purchaseOrders.files(j.id),extras:query('SELECT * FROM steel_project_extras WHERE job=? ORDER BY created,id',j.id),projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject' AS label FROM steel_offer_followup WHERE job=? AND trim(coalesce(note,''))<>''",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+      return {job,purchaseOrders:purchaseOrders.files(j.id),extras:query('SELECT * FROM steel_project_extras WHERE job=? ORDER BY created,id',j.id),projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),invoices:query('SELECT * FROM steel_project_invoices WHERE job=? ORDER BY day DESC,created DESC,id DESC',j.id),infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject · '||actor AS label FROM steel_offer_contact_history WHERE job=? AND trim(note)<>'' ORDER BY saved DESC",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),hours:projectHours?.(cid,j.id)??null,canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')};
+    }
+    const offerHistory=(company=co)=>history.read(j.id,u.id,
+      one('SELECT registered FROM steel_sent_offers WHERE job=?',j.id)?.registered??j.created,company.name);
+    if(p.action==='offerHistory'){
+      if(!assigned(u,cid)||!hasRouteAccess(u,'offers')&&!hasRouteAccess(u,'archive'))fail(403,'Geen toegang tot deze offerte.');
+      return offerHistory();
+    }
+    if(p.action==='saveOfferContact'){
+      if(!managesOffer(u,cid))need(u,cid,'aanvragen');
+      const contact=transaction(()=>history.record(j.id,u,p.contact));
+      return {contact,history:offerHistory()};
     }
     if(p.action==='acceptManualOffer'||p.action==='changeOfferAmount'){
       const acceptingOffer=p.action==='acceptManualOffer';
@@ -1149,13 +1165,19 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(pdf.length>2600000||pdf.subarray(0,5).toString('ascii')!=='%PDF-')fail(400,'Kies een geldige PDF van maximaal 2,6 MB.');
         fileName=text(p.offerPdfName,180);
       }
-      const details=offerDetails(p),previous=one('SELECT customer_ref FROM steel_offer_details WHERE job=?',j.id);
+      const details=offerDetails(p),previous=one('SELECT * FROM steel_offer_details WHERE job=?',j.id);
       const ref=useOfferCustomer(u,p,details,previous.customer_ref);
       const clean=(value,max)=>value?text(value,max):'';
       const name=clean(p.contactName,180),phone=clean(p.phone,80),address=clean(p.email,254),note=clean(p.note,2000);
       if(address&&!email(address))fail(400,'Vul een geldig e-mailadres in.');
-      transaction(()=>{
-        if(changeAmount)updateManualAmount(j.id,u,details.manualCents,p.originalAmountCents);
+      const changes=[];
+      const contact=transaction(()=>{
+        const add=(changed, message)=>{if(changed)changes.push(message);};
+        if(changeAmount){
+          const entry=updateManualAmount(j.id,u,details.manualCents,p.originalAmountCents);
+          if(entry)changes.push(null);
+        }
+        const targetCompany=s.companies.find(company=>company.id===(move?p.targetCompany:cid));
         if(move){
           if(!movableOffer(j))fail(409,'Deze offerte is al gekoppeld aan een traject, calculatie of project.');
           const target=p.targetCompany;
@@ -1165,24 +1187,48 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
             fail(409,'Het offertenummer is al in gebruik bij het gekozen bedrijf.');
           run('UPDATE steel_jobs SET company=? WHERE id=?',target,j.id);
           run('UPDATE offer_issued SET company=? WHERE job=?',target,j.id);
-          event(j.id,u,'Offerte overgezet naar '+s.companies.find(company=>company.id===target).name);
+          changes.push('Eigen bedrijf gewijzigd naar '+targetCompany.name);
         }
         if(pdf){
           run('INSERT INTO steel_uploaded_offers VALUES(?,?,?) ON CONFLICT(job) DO UPDATE SET name=excluded.name,pdf=excluded.pdf',j.id,fileName,pdf);
-          event(j.id,u,'Offerte-pdf toegevoegd · '+fileName);
+          changes.push('Offerte-pdf toegevoegd · '+fileName);
         }
         run('UPDATE steel_offer_details SET customer=?,customer_ref=?,contact_date=?,execution_week=?,priority=?,request_type=? WHERE job=?',
           details.customer,ref,details.contactDate,details.executionWeek,details.priority,details.requestType,j.id);
-        const previous=one('SELECT note,contactRole FROM steel_offer_followup WHERE job=?',j.id);
-        const role=Object.hasOwn(p,'contactRole')?clean(p.contactRole,120):previous?.contactRole||'';
-        if(role&&role!==previous?.contactRole&&!customerStore.schema().contact.find(field=>field.key==='role')?.options.some(([value,,hidden])=>value===role&&!hidden))
+        const person=one('SELECT * FROM steel_offer_followup WHERE job=?',j.id)||{};
+        const role=Object.hasOwn(p,'contactRole')?clean(p.contactRole,120):person.contactRole||'';
+        if(role&&role!==person.contactRole&&!customerStore.schema().contact.find(field=>field.key==='role')?.options.some(([value,,hidden])=>value===role&&!hidden))
           fail(400,'Kies een geldige functie.');
-        run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note,contactRole) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note,contactRole=excluded.contactRole',j.id,name,phone,address,note,role);
+        run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note,contactRole) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note,contactRole=excluded.contactRole',j.id,name,phone,address,Object.hasOwn(p,'note')?note:person.note??null,role);
         if(ref&&name&&hasRouteAccess(u,'customers')&&customerStore.linkedName(ref))
-          customerStore.rememberOfferContact(ref,{name,phone,email:address,role,updateRole:role!==previous?.contactRole});
-        if(note&&previous?.note!==note)event(j.id,u,note);
+          customerStore.rememberOfferContact(ref,{name,phone,email:address,role,updateRole:role!==person.contactRole});
+        const label=value=>value[0].toUpperCase()+value.slice(1);
+        const change=(title,value)=>title+(value?' gewijzigd naar '+value:' verwijderd');
+        if(previous.contact_date!==details.contactDate)changes.push(history.contactDateChange(previous.contact_date,details.contactDate));
+        add(previous.request_type!==details.requestType,change('Aanbesteding / opdracht',details.requestType&&label(details.requestType)));
+        add(previous.priority!==details.priority,change('Prioriteit',details.priority&&label(details.priority)));
+        const week=details.executionWeek?.split('-W');
+        add(previous.execution_week!==details.executionWeek,change('Verwachte uitvoerweek',week&&'week '+Number(week[1])+' · '+week[0]));
+        const currentCustomer=previous.customer||one('SELECT customer FROM steel_sent_offers WHERE job=?',j.id)?.customer||
+          s.leads.find(lead=>lead.id===j.lead)?.organization||'';
+        add((previous.customer_ref??null)!==ref||currentCustomer!==(details.customer||''),change('Klant',details.customer));
+        add((person.contactName||'')!==name,change('Contactpersoon',name));
+        add((person.phone||'')!==phone,change('Telefoon contactpersoon',phone));
+        add((person.email||'')!==address,change('E-mail contactpersoon',address));
+        if((person.contactRole||'')!==role){
+          const roles=customerStore.schema().contact.find(field=>field.key==='role')?.options;
+          changes.push(change('Functie contactpersoon',roles?.find(([key])=>key===role)?.[1]||role));
+        }
+        for(const entry of changes)if(entry)event(j.id,u,entry);
+        if(note&&person.note!==note)history.recordNote(j.id,u,note);
+        return history.record(j.id,u,p.contact);
       });
-      return {ok:true};
+      return {ok:true,logged:changes.length,contact,history:offerHistory(s.companies.find(company=>company.id===(move?p.targetCompany:cid))),
+        offer:{company:move?p.targetCompany:cid,customer:details.customer,customerRef:ref,contactDate:details.contactDate,
+          executionWeek:details.executionWeek,offerPriority:details.priority,requestType:details.requestType,
+          contactName:name,contactRole:one('SELECT contactRole FROM steel_offer_followup WHERE job=?',j.id)?.contactRole,phone,email:address,
+          manualAmountCents:one('SELECT manual_cents FROM steel_offer_details WHERE job=?',j.id)?.manual_cents,
+          ...(pdf?{uploadedOffer:fileName}:{})}};
     }
     if(p.action==='restoreOffer'){
       if(!hasRouteAccess(u,'archive'))fail(403,'Geen toegang tot het archief.');
@@ -1213,7 +1259,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         sentOffers.queueArchive(j.id);
       });
       void sentOffers.drainArchives().catch(error=>console.warn('Archiveren wordt opnieuw geprobeerd:',error.message));
-      return {ok:true};
+      return {ok:true,history:offerHistory()};
     }
     if(p.action==='saveOfferDetails'){
       need(u,cid,'aanvragen');
@@ -1229,7 +1275,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const marked=one('SELECT version FROM steel_sent_offers WHERE job=?',j.id);
     if(p.action==='followNote'||p.action==='followRecipient'){
       need(u,cid,'aanvragen');if(!marked||j.won)fail(409,'Dit dossier is niet open voor opvolging.');
-      if(p.action==='followNote')event(j.id,u,text(p.note,2000));
+      if(p.action==='followNote')transaction(()=>history.recordNote(j.id,u,text(p.note,2000)));
       else{
         const recipient=String(p.to||'').trim().toLowerCase();
         if(!email(recipient))fail(400,'Vul een geldig e-mailadres in.');
@@ -1303,7 +1349,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND email=? AND kind='herinnering' AND status='wacht'",j.id,recipient);
       }
       if(p.action==='lost')run('UPDATE steel_offer_followup SET restored=0 WHERE job=?',j.id);
-      event(j.id,u,p.action==='note'?text(p.note,2000):p.action==='award'?'Opdracht gegund':'Afgewezen',recipient);});return {ok:true};
+      if(p.action==='note')history.recordNote(j.id,u,text(p.note,2000),recipient);
+      else event(j.id,u,p.action==='award'?'Opdracht gegund':'Afgewezen',recipient);});return {ok:true};
     }
     if(p.action==='scheduleProject'||p.action==='prepareProject'){
       need(u,cid,'plannen');

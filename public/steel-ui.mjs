@@ -499,7 +499,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const calc=Number(new URLSearchParams(location.search).get('acceptCalc'));
     if(calc>0 && this.view==='offers' && !this.acceptanceOpened)this.showAcceptance(calc);
   }
-  showAcceptance(calc,parentDialog=null,jobId=null){
+  showAcceptance(calc,parentDialog=null,jobId=null,beforeAccept=null){
     const job=this.offerJobs.find(j=>jobId?j.id===jobId:j.sentCalc===calc);
     const manual=!!job?.canAcceptManual;
     const price=manual?job.manualAmountCents:job?.sentAmountCents;
@@ -540,6 +540,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
         const cents=Math.round(form.elements.price.valueAsNumber*100);
         const source=manual?{action:'acceptManualOffer',originalAmountCents:String(job.manualAmountCents??'')}:
           {action:'acceptSentOffer',calc,version:job.sentVersion};
+        if(beforeAccept)await beforeAccept();
         const result=await this.api('steel/action',{...source,company:job.company,job:job.id,cents});
         outcome='Geaccepteerd voor '+money(result.cents)+'. De offerte staat bij Projecten → Wachten op order.';
         dialog.close();
@@ -1086,29 +1087,10 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(action==='createCalc')p.embedded=true;
     this.busy=true;button.disabled=true;
     try{
-      if(action==='updateOffer'){
-        const file=fd.get('offerFile');
-        delete p.offerFile;
-        if(file?.name){
-          if(file.size>2600000)throw Error('Kies een PDF van maximaal 2,6 MB.');
-          p.offerPdfName=file.name;
-          p.offerPdf=await new Promise((resolve,reject)=>{
-            const reader=new FileReader();
-            reader.onload=()=>resolve(String(reader.result).split(',')[1]);
-            reader.onerror=()=>reject(Error('De PDF kon niet worden gelezen.'));
-            reader.readAsDataURL(file);
-          });
-        }
-      }
       const result=await this.api('steel/action',p);
-      if(action==='updateOffer'&&p.targetCompany&&p.targetCompany!==p.company&&this.offerView.companyId)this.offerView.companyId=p.targetCompany;
       if(action==='createCalc'){document.querySelector('ms-calculator')?.open(result);return;}
       if(action==='catalog'){this.catalog=result;this.draw();this.shadowRoot.querySelector('details').open=true;return;}
       if(action==='list'){this.calcs=result;this.calcJob=p.job;this.draw();return;}
-      if(action==='updateOffer'&&this.offerDialogId===p.job){
-        this.offerDialogId=null;
-        form.closest('dialog[open]')?.close();
-      }
       if(action==='createOffer'){
         this.preparation=null;
         this.offerDialogId=result.id;
