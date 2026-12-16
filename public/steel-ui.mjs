@@ -499,8 +499,10 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const calc=Number(new URLSearchParams(location.search).get('acceptCalc'));
     if(calc>0 && this.view==='offers' && !this.acceptanceOpened)this.showAcceptance(calc);
   }
-  showAcceptance(calc,parentDialog=null){
-    const job=this.offerJobs.find(j=>j.sentCalc===calc);
+  showAcceptance(calc,parentDialog=null,jobId=null){
+    const job=this.offerJobs.find(j=>jobId?j.id===jobId:j.sentCalc===calc);
+    const manual=!!job?.canAcceptManual;
+    const price=manual?job.manualAmountCents:job?.sentAmountCents;
     const dialog=parentDialog?document.createElement('dialog'):this.shadowRoot.querySelector('.offers-dialog');
     if(parentDialog){
       dialog.className='offers-dialog';
@@ -508,9 +510,11 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       parentDialog.after(dialog);
     }
     const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
-    const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!job.sentVersion||job.sentAmountCents==null?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
+    const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!manual&&(!job.sentVersion||price==null)?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
+    const pdfQuery=job?.uploadedOffer&&manual?'uploaded=1':job?.sentVersion?'version='+job.sentVersion:'';
+    const pdfLink=pdfQuery?'<a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;'+pdfQuery+'&amp;open=1">Offerte openen</a>':'';
     dialog.innerHTML='<h2 id="'+(parentDialog?'acceptance-title':'offer-dialog-title')+'">Offerte akkoord</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
-      (issue?'<p>'+escape(issue)+'</p>':'<form><a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;version='+job.sentVersion+'&amp;open=1">Offerte openen</a><label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(job.sentAmountCents/100).toFixed(2)+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
+      (issue?'<p>'+escape(issue)+'</p>':'<form>'+pdfLink+'<label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(price==null?'':(price/100).toFixed(2))+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
       '<p>Na akkoord staat deze offerte bij Projecten → Wachten op order. Voeg daar de inkooporder toe om door te zetten naar de planning.</p><p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
     if(!parentDialog)this.acceptanceOpened=true;
     let outcome='';
@@ -533,7 +537,10 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const button=form.querySelector('button');button.disabled=true;finish.disabled=true;
       const status=dialog.querySelector('[data-status]');
       try{
-        const result=await this.api('steel/action',{action:'acceptSentOffer',company:job.company,job:job.id,calc,version:job.sentVersion,cents:Math.round(form.elements.price.valueAsNumber*100)});
+        const cents=Math.round(form.elements.price.valueAsNumber*100);
+        const source=manual?{action:'acceptManualOffer',originalAmountCents:String(job.manualAmountCents??'')}:
+          {action:'acceptSentOffer',calc,version:job.sentVersion};
+        const result=await this.api('steel/action',{...source,company:job.company,job:job.id,cents});
         outcome='Geaccepteerd voor '+money(result.cents)+'. De offerte staat bij Projecten → Wachten op order.';
         dialog.close();
         if(!parentDialog)window.close();

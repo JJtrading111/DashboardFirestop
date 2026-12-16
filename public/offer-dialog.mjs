@@ -25,6 +25,10 @@ function noteLinks(value){
   return html+esc(text.slice(end));
 }
 
+function historyEntry(entry){
+  return `<p>${dateTime.format(entry.at)} · ${esc(entry.actor)} · ${noteLinks(entry.event)}</p>`;
+}
+
 function documentLink(label,caption,url) {
   const content=`<strong>${label} ↗</strong><small>${url?caption:'Niet beschikbaar'}</small>`;
   return url?`<a class="offer-document" href="${esc(url)}" target="_blank" rel="noopener">${content}</a>`:`<span class="offer-document" aria-disabled="true">${content}</span>`;
@@ -36,15 +40,14 @@ function status(job){
 export function showOfferDetail(host,dialog,job,canEdit){
   const row=offerRow(job), company=host.data.companies.find(c=>c.id===job.company);
   const pdf=job.uploadedOffer?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&uploaded=1':job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
+  const active=!job.closed&&!job.won;
+  const canChangePrice=active&&job.canEditAmount;
   dialog.innerHTML=`<header><div class="offer-identity"><span class="offer-kind offer-kind-${esc(row.type)}">${esc(row.type)}</span><strong>${esc(row.number)}</strong><span data-status></span></div><button type="button" data-offer-close aria-label="Pop-up sluiten">×</button></header>
     <div class="offer-heading"><div><h2 id="offer-dialog-title">${esc(job.name)}</h2><p data-company-title></p></div><div class="offer-price"><small>Offertebedrag</small><div><strong class="offer-total">${row.amount==null?'—':currency.format(row.amount/100)}</strong><span>excl. btw</span></div></div></div>
     <nav class="offer-documents" aria-label="Documenten">${documentLink('Offerte openen',job.uploadedOffer?'Geüploade PDF':'PDF · versie '+job.version,pdf)}<span data-drawing-slot hidden></span></nav>
     <form data-detail><input type="hidden" name="company" value="${esc(job.company)}"><input type="hidden" name="job" value="${esc(job.id)}">
     ${job.canManageOffer?`<fieldset class="offer-controls"><legend>Offertebeheer</legend>
       ${job.canMoveOffer?`<label>Eigen bedrijf<select name="targetCompany" aria-label="Eigen bedrijf">${host.data.companies.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===job.company?' selected':'')+'>'+esc(c.name)+'</option>').join('')}</select></label>`:`<p><small>Eigen bedrijf</small>${esc(company.name)}</p>`}
-      ${job.canEditAmount?`<label>Offertebedrag (€ excl. btw)
-        <input name="manualAmount" inputmode="decimal" placeholder="0,00" maxlength="16" value="${job.manualAmountCents==null?'':(job.manualAmountCents/100).toFixed(2).replace('.',',')}">
-      </label>`:''}
       ${pdf?'':`<label>Offerte-PDF toevoegen<input type="file" name="offerFile" accept=".pdf,application/pdf"></label>
       <small>Maximaal 2,6 MB</small>`}
     </fieldset>`:''}
@@ -54,9 +57,9 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <label>Verwachte uitvoerweek<input type="week" name="executionWeek" value="${esc(job.executionWeek)}"></label>
     <h3>Opvolging</h3><label>Opvolgnotitie<textarea name="note" rows="4" maxlength="2000" placeholder="Wat is er besproken en wat is de volgende stap?">${esc(job.note)}</textarea></label>
     <label>Nieuwe contact datum<input type="date" name="contactDate" value="${esc(job.contactDate)}"></label><small data-relative></small></fieldset>
-    <h4>Geschiedenis</h4><div data-history style="overflow-wrap:anywhere;white-space:pre-line">${(job.events||[]).map(e=>`<p>${dateTime.format(e.at)} · ${esc(e.actor)} · ${noteLinks(e.event)}</p>`).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
+    <h4>Geschiedenis</h4><div data-history style="overflow-wrap:anywhere;white-space:pre-line">${(job.events||[]).map(historyEntry).join('')}<p>${esc(company.name)} · geregistreerd op ${dateTime.format(job.registeredAt??job.created)}</p></div></section>
     <aside><h3>Klant</h3><div data-directory></div><label>Bedrijf<input name="customer" value="${esc(row.company)}" maxlength="180" readonly></label><div data-company-contact></div><div data-person></div></aside></div>
-    <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button>${canEdit&&job.lossReason&&!job.won&&host.view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}${job.sentCalc&&!job.closed&&!job.won&&company.allowed.includes('gunnen')?'<button type="button" data-accept>Offerte akkoord</button>':''}${job.calc&&!job.closed&&!job.won&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}<span></span>${job.issued&&job.version&&!job.won&&!job.closed&&company.allowed.includes('verzenden')?'<button type="button" data-manual-reminder>Herinnering versturen</button>':''}<button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
+    <p data-offers-message aria-live="polite"></p><footer><button type="button" data-loss ${canEdit&&!job.won&&!job.closed?'':'hidden'}>Offerte niet gekregen</button>${canEdit&&job.lossReason&&!job.won&&host.view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}${(job.sentCalc||job.canAcceptManual)&&active&&company.allowed.includes('gunnen')?'<button type="button" data-accept>Offerte akkoord</button>':''}${job.calc&&!job.closed&&!job.won&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}${canChangePrice?'<button type="button" data-change-price>Prijs wijzigen</button>':''}<span></span>${job.issued&&job.version&&!job.won&&!job.closed&&company.allowed.includes('verzenden')?'<button type="button" data-manual-reminder>Herinnering versturen</button>':''}<button type="button" data-offer-close>Sluiten</button>${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</footer></form>
     <dialog class="offer-customer-picker" aria-labelledby="offer-picker-title">
       <h2 id="offer-picker-title">Klantenbestand</h2>
       <label>Zoek een klant<input type="search" data-customer-search placeholder="Bedrijfsnaam, plaats of postcode"></label>
@@ -66,15 +69,16 @@ export function showOfferDetail(host,dialog,job,canEdit){
     <dialog class="offer-loss" aria-labelledby="loss-title"><h2 id="loss-title">Offerte niet gekregen</h2><p>${esc(row.number)} · ${esc(job.name)}</p>
     ${job.calc?'<p>Na bevestiging gaat de gekoppelde offerte ook naar Archief in de Calculator.</p>':''}
     <label>Reden<select data-reason aria-label="Reden">${option('','Kies een reden')}${[...company.lossReasons,'Andere reden'].map(r=>option(r,r)).join('')}</select></label><small>De redenen in deze lijst stel je in via Beheer.</small>
-    <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>`;
+    <label>Andere reden of toelichting<textarea rows="3" maxlength="2000" data-explanation></textarea></label><small data-required></small><p data-loss-error role="alert"></p><footer><button type="button" data-cancel>Annuleren</button><button type="button" data-report disabled>Melden als niet gekregen</button></footer></dialog>
+    ${canChangePrice?`<dialog class="offer-loss" data-price-dialog aria-labelledby="offer-price-title">
+      <h2 id="offer-price-title">Prijs wijzigen</h2>
+      <form data-price-form>
+        <label>Offertebedrag excl. btw (€)<input required name="amount" inputmode="decimal" maxlength="16" placeholder="0,00"></label>
+        <p data-price-error role="alert"></p>
+        <footer><button type="button" data-price-cancel>Annuleren</button><button class="offers-primary">Opslaan</button></footer>
+      </form>
+    </dialog>`:''}`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
-  if(el.manualAmount){
-    form.addEventListener('formdata',event=>{
-      const input=el.manualAmount;
-      if(input.value.trim()===input.defaultValue)event.formData.delete('manualAmount');
-      else event.formData.set('originalAmountCents',String(job.manualAmountCents??''));
-    });
-  }
   if(job.calc){
     const slot=q('[data-drawing-slot]');
     host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
@@ -198,7 +202,43 @@ export function showOfferDetail(host,dialog,job,canEdit){
     window.open('/?'+query+'#calculator','_blank','noopener');
   };
   const accept=q('[data-accept]');
-  if(accept)accept.onclick=()=>host.showAcceptance(job.sentCalc,dialog);
+  if(accept)accept.onclick=()=>host.showAcceptance(job.sentCalc,dialog,job.id);
+  if(canChangePrice){
+    const priceDialog=q('[data-price-dialog]'),priceForm=q('[data-price-form]');
+    const status=q('[data-price-error]'),cancel=q('[data-price-cancel]');
+    const amount=priceForm.elements.amount,submit=priceForm.querySelector('button[type="submit"], .offers-primary');
+    q('[data-change-price]').onclick=()=>{
+      amount.value=job.manualAmountCents==null?'':(job.manualAmountCents/100).toFixed(2).replace('.',',');
+      status.textContent='';
+      priceDialog.showModal();
+      amount.select();
+    };
+    cancel.onclick=()=>priceDialog.close();
+    priceDialog.oncancel=e=>{if(submit.disabled)e.preventDefault();};
+    priceForm.onsubmit=async e=>{
+      e.preventDefault();
+      e.stopPropagation();
+      if(submit.disabled)return;
+      submit.disabled=true;
+      cancel.disabled=true;
+      status.textContent='';
+      try{
+        const {cents,entry}=await host.api('steel/action',{action:'changeOfferAmount',company:job.company,job:job.id,
+          manualAmount:amount.value,originalAmountCents:String(job.manualAmountCents??'')});
+        job.manualAmountCents=cents;
+        if(entry){
+          job.events=[entry,...(job.events||[])];
+          q('[data-history]').insertAdjacentHTML('afterbegin',historyEntry(entry));
+        }
+        q('.offer-total').textContent=currency.format(cents/100);
+        host.offerRows=host.offerRows.map(item=>item.id===row.id?offerRow(job):item);
+        host.drawOfferResults();
+        q('[data-offers-message]').textContent='Offertebedrag opgeslagen.';
+        priceDialog.close();
+      }catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;cancel.disabled=false;}
+    };
+  }
   const restore=q('[data-restore]');
   if(restore)restore.onclick=async()=>{
     if(host.busy||!confirm('Offerte '+row.number+' terugzetten naar de lijst Offertes? Niet-opgeslagen wijzigingen gaan verloren.'))return;

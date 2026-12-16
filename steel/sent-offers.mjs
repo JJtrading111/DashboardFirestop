@@ -133,14 +133,19 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     const offer=one(`SELECT x.job,x.customer,j.won FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job
       JOIN steel_settings s ON s.company=j.company AND s.native_id=x.native_id WHERE x.calc=? AND x.native_id=?`,calc,nativeId);
     if(!offer)return false;
-    if(run('INSERT OR IGNORE INTO steel_accepted_offers(job,cents) VALUES(?,?)',offer.job,cents).changes){
-      run('UPDATE steel_jobs SET won=coalesce(won,?),winner=coalesce(winner,?) WHERE id=?',at,offer.customer,offer.job);
-      if(!offer.won)run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',offer.job,'Wachten op order');
-      createDvUpsell(offer.job,at);
-      run('UPDATE steel_contacts SET due=NULL WHERE job=?',offer.job);
-      run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND kind='herinnering' AND status='wacht'",offer.job);
-      run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',offer.job,at,actor||'Calculator','Offerte geaccepteerd voor project');
-    }
+    recordAcceptance({job:offer.job,winner:offer.customer,cents,at,actor:actor||'Calculator',wasWon:offer.won});
+    return true;
+  }
+  // The caller records acceptance and any related changes in one transaction.
+  function recordAcceptance({job,winner,cents,at,actor,wasWon=false}){
+    if(!run('INSERT OR IGNORE INTO steel_accepted_offers(job,cents) VALUES(?,?)',job,cents).changes)return false;
+    run('UPDATE steel_jobs SET won=coalesce(won,?),winner=coalesce(winner,?) WHERE id=?',at,winner,job);
+    if(!wasWon)run('INSERT INTO steel_project_status VALUES(?,?) ON CONFLICT(job) DO UPDATE SET status=excluded.status',job,'Wachten op order');
+    createDvUpsell(job,at);
+    run('UPDATE steel_contacts SET due=NULL WHERE job=?',job);
+    run("UPDATE steel_mail SET status='vervallen' WHERE job=? AND kind='herinnering' AND status='wacht'",job);
+    const amount=(cents/100).toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
+    run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',job,at,actor,'Offerte geaccepteerd voor project · '+amount+' excl. btw');
     return true;
   }
   async function accept(calc,nativeId,cents,actor){
@@ -217,5 +222,5 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     return attachments;
   }
   const pending=()=>db.prepare('SELECT calc,name,company_name AS companyName FROM steel_sent_offers WHERE job IS NULL ORDER BY registered DESC').all();
-  return {summary:source=>fetchFromCalculator('project-summary',source.calc,source.native_id,source.recorded?{variantId:source.variant}:null),drawingSource,workDrawing,rememberVariant,synchronize,pending,exchange,accept,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
+  return {summary:source=>fetchFromCalculator('project-summary',source.calc,source.native_id,source.recorded?{variantId:source.variant}:null),drawingSource,workDrawing,rememberVariant,synchronize,pending,exchange,accept,recordAcceptance,queueArchive,drainArchives,checkDrawing:(calc,nativeId)=>fetchFromCalculator('drawing-check',calc,nativeId),handles:purpose=>servicePurposes.has(purpose),failed:()=>failed};
 }
