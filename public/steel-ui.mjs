@@ -483,6 +483,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     this.offerJobs=this.data.jobs.filter(job=>permitted.has(job.company));
     if(this.hasAttribute('popup-only')){
       this.offerJobs=this.offerJobs.filter(job=>job.company===this.getAttribute('company'));
+      this.offerRows=this.offerJobs.filter(job=>!job.won&&!job.closed).map(offerRow);
       this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
       root.querySelector('#body').replaceChildren();
       let dialog=root.querySelector('dialog.offers-dialog');
@@ -576,6 +577,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     dialog.showModal();
   }
   drawOfferResults(){
+    if(this.hasAttribute('popup-only'))return;
     renderOfferResults(this.shadowRoot,this.offerRows,this.offerView);
   }
   offerClick(event){
