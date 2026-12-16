@@ -208,7 +208,113 @@ async function showPreparationFollowUps(){
     if(slot.isConnected&&error.status!==403){slot.hidden=false;slot.textContent=error.message;}
   }
 }
+const preparationRoots=new WeakSet();
+function bindPreparationDialogs(root){
+  if(preparationRoots.has(root))return;
+  preparationRoots.add(root);
+  let pressed;
+  function outside(event){
+    const dialog=event.target;
+    if(!dialog.matches('dialog.offers-dialog[open]'))return;
+    const rect=dialog.getBoundingClientRect();
+    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)return dialog;
+  }
+  root.addEventListener('pointerdown',event=>{pressed=outside(event);},true);
+  root.addEventListener('click',event=>{
+    const dialog=pressed;
+    pressed=null;
+    if(!dialog||dialog!==outside(event)||dialog.querySelector('[type=submit]:disabled'))return;
+    if(dialog.requestClose)dialog.requestClose();
+    else if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close();
+  },true);
+}
+
+function bindPreparationTable(table,viewer,rows,names,calculators,offerCompanies){
+  const key='nieuw.table.v1.'+viewer;
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(key));}catch{}
+  const heads=[...table.tHead.rows[0].cells],body=table.tBodies[0];
+  const items=rows.map((r,i)=>({
+    tr:body.rows[i],
+    values:[r.kind+' '+(r.projectType||''),names.get(r.company),r.offerNumber,r.name,r.applicant,
+      r.received,r.deadline,preparationStatuses[preparationStatusOf(r)],r.followUp,
+      calculators[r.company]?.find(c=>c.id===r.calculatorId)?.name,
+      r.serverUrl?'Aanwezig':'Ontbreekt',preparationBlocked(r)?0:offerCompanies.includes(r.company)?2:1]
+  }));
+  const collator=new Intl.Collator('nl',{numeric:true,sensitivity:'base'});
+  let active=saved?.sort,dir=saved?.dir===-1?-1:1;
+  const clamp=n=>Math.max(80,Math.min(1200,Math.round(n)));
+  const widths=heads.map((th,i)=>Number.isFinite(saved?.widths?.[i])?clamp(saved.widths[i]):null);
+  const remember=()=>{try{localStorage.setItem(key,JSON.stringify({sort:active,dir,widths}));}catch{}};
+  function sort(){
+    heads.forEach((head,i)=>{
+      if(i===active)head.setAttribute('aria-sort',dir===1?'ascending':'descending');
+      else head.removeAttribute('aria-sort');
+      head.querySelector('span').textContent=i===active?(dir===1?'↑':'↓'):'↕';
+    });
+    if(!heads[active])return;
+    const sorted=items.slice().sort((a,b)=>{
+      const x=a.values[active]??'',y=b.values[active]??'';
+      if(x===''||y==='')return Number(x==='')-Number(y==='');
+      return dir*collator.compare(x,y);
+    });
+    for(const item of sorted)body.append(item.tr);
+  }
+  const group=document.createElement('colgroup');
+  const cols=heads.map(()=>group.appendChild(document.createElement('col')));
+  table.prepend(group);
+  const base=[145,125,155,250,220,165,155,190,140,150,270,400];
+  function layout(){
+    const free=widths.filter(w=>w===null).length;
+    const total=base.reduce((sum,w,i)=>sum+(widths[i]??w),0);
+    const extra=Math.max(0,table.parentElement.clientWidth-total)/(free||1);
+    const sizes=base.map((w,i)=>widths[i]??(w+extra));
+    table.style.width=sizes.reduce((a,b)=>a+b,0)+'px';
+    cols.forEach((col,i)=>{
+      col.style.width=sizes[i]+'px';
+      heads[i].lastElementChild.setAttribute('aria-valuenow',Math.round(sizes[i]));
+    });
+  }
+  heads.forEach((head,i)=>{
+    const label=head.textContent;
+    head.innerHTML='<button type="button">'+esc(label)+' <span aria-hidden="true"></span></button><div class="offer-resize" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="80" aria-valuemax="1200"></div>';
+    const handle=head.lastElementChild;
+    handle.setAttribute('aria-label','Breedte '+label);
+    handle.title='Sleep voor breedte · dubbelklik om te herstellen';
+    head.firstElementChild.onclick=()=>{
+      dir=active===i?-dir:1;
+      active=i;
+      sort();remember();
+    };
+    handle.ondblclick=()=>{widths[i]=null;layout();remember();};
+    handle.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+      e.preventDefault();
+      widths[i]=clamp(head.offsetWidth+(e.key==='ArrowRight'?10:-10));
+      layout();remember();
+    };
+    handle.onpointerdown=e=>{
+      if(e.button!==0)return;
+      e.preventDefault();
+      const start=e.clientX,width=head.offsetWidth;
+      handle.setPointerCapture(e.pointerId);
+      handle.onpointermove=move=>{
+        widths[i]=clamp(width+move.clientX-start);
+        layout();
+      };
+      handle.onlostpointercapture=()=>{handle.onpointermove=null;remember();};
+    };
+  });
+  sort();layout();
+  const observer=new ResizeObserver(()=>{
+    if(table.isConnected)layout();
+    else observer.disconnect();
+  });
+  observer.observe(table.parentElement);
+}
+
 async function mountPreparation(root,viewer,start,notice='',filter='all'){
+  bindPreparationDialogs(root);
   root.innerHTML=`<header class="offers-header"><h1>Nieuw</h1><button type="button" class="offers-primary" data-new disabled><span aria-hidden="true">+</span> Nieuw traject</button></header>
     <div class="offers-toolbar"><strong data-count></strong><button type="button" class="button secondary" data-refresh>Vernieuwen</button></div>
     <div class="prep-filters" aria-label="Filter op status"></div><p role="status"></p><div class="offers-table-frame"><div class="offers-scroll" tabindex="0" aria-label="Nieuwe trajecten"><table><thead><tr>
@@ -236,6 +342,8 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
       ${!preparationBlocked(row)&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}
       <button type="button" class="button secondary small" data-remove-preparation="${esc(row.id)}" aria-label="Traject ${esc(row.name)} verwijderen">Verwijderen</button></div></td></tr>`).join('')||
       '<tr><td colspan="12" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
+    const trs=root.querySelectorAll('[data-trajectory]');
+    bindPreparationTable(root.querySelector('table'),viewer,rows,names,calculators,offerCompanies);
     const filters=root.querySelector('.prep-filters');
     const groups={all:'Alle trajecten',...preparationStatuses};
     filters.innerHTML=Object.entries(groups).map(([key,label])=>{
@@ -245,7 +353,6 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
     function applyFilter(key){
       filter=key;
       for(const button of filters.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.filter===key));
-      const trs=root.querySelectorAll('[data-trajectory]');
       let shown=0;
       rows.forEach((row,index)=>{
         trs[index].hidden=key!=='all'&&preparationStatusOf(row)!==key;
