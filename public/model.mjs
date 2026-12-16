@@ -11,6 +11,7 @@ export const navigationSections=[
  {key:'calculator',title:'Calculator',shape:'calculator',chiefOnly:true,directRoute:'calculator',items:[['calculator','Calculator','calculator']]},
  {key:'offers',title:'Offertes',shape:'mail',directRoute:'offers',items:[['offers','Offertes','mail']]},
  {key:'projects',title:'Projecten',shape:'building',items:[['projects','Projecten','building'],['waiting-orders','Wachten op order','clock']]},
+ {key:'onderhoud',title:'Onderhoud',shape:'shield',items:[['maintenance','Overzicht','grid'],['maintenance-inspect','Inspecteren','check']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]},
  {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['dv-offer-texts','Offerteteksten DV','mail'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]}
 ];

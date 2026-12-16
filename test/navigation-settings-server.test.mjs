@@ -46,7 +46,7 @@ test('menu order is persisted for all accounts, including an account with settin
  const f=await fixture(t),seller=await f.member();
  const order={sections:['calculator','management','sales','uren','offers','projects'],items:{sales:['reports','kanban'],management:['settings','team']}};
  const result=accepted(await f.owner.action('navigation.update',{order})).result.navigationOrder;
- assert.deepEqual(result.sections,['home','calculator','management','calls','sales','uren','offers','projects','nieuw']);assert.deepEqual(result.items.sales.slice(0,2),['reports','kanban']);
+ assert.deepEqual(result.sections,['home','calculator','management','calls','sales','uren','offers','projects','nieuw','onderhoud']);assert.deepEqual(result.items.sales.slice(0,2),['reports','kanban']);
  assert.deepEqual(result.items.home,['dashboard']);
  assert.equal(result.items.sales.length,navigationSections.find(section=>section.key==='sales').items.length);
  accepted(await f.owner.action('user.menu-access',{userId:seller.user.id,permissions:{settings:false}}));
