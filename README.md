@@ -73,6 +73,24 @@ Bij een uitnodigingslink staan onder de twee wachtwoordvelden de voorwaarden: **
 
 De hoofdbeheerder kan bij **Instellingen → Belwachttijd tussen bedrijven** kiezen tussen uren en dagen. Wisselen rekent de bestaande duur om (48 uur = 2 dagen); sla de instelling op om duur en gekozen eenheid voor alle bedrijven te bewaren. De maximale wachttijd is 365 dagen. De uitzondering voor de eigen terugbelafspraak blijft gelden.
 
+## Onderhoud & hercertificering
+
+Het menu **Onderhoud** volgt objecten met een brandwerend certificaat (DV-doorvoeringen of ST-staalconstructie) van verlopend certificaat tot herstel. Het staat standaard alleen aan voor hoofdbeheer; zet het per gebruiker aan onder **Instellingen → Toegang per gebruiker**. Gebruikers zien alleen dossiers van hun eigen bedrijf of hun toegewezen bedrijven.
+
+**Onderhoud → Overzicht** toont per dossier de fase, het certificaat, de eerstvolgende stap met datum en de klantactiviteit. Bovenaan kies je het bedrijf waar je mee bezig bent; die keuze wordt per gebruiker in deze browser onthouden tot je een ander bedrijf of **Alle bedrijven** kiest. De fasen zijn Te plannen, Uitgenodigd, Ingepland, Inspectie bezig, Rapportage, Klaar voor calculatie, Offerte bij klant, Akkoord en Gecertificeerd. Een dossier gaat met de knop bij **Volgende stap** door naar de volgende fase; het systeem legt daarbij de datum van uitnodigen, inspectie, rapport en offerte vast.
+
+**Onderhoud → Inspecteren** is gemaakt voor de telefoon. De inspecteur kiest het object, maakt per onderdeel foto's (de telefoon verkleint ze tot maximaal 1600 pixels), tikt **Goed** of **Afkeur** en kiest bij afkeur een reden. Een afkeur zonder foto en reden wordt niet opgeslagen. Aantal, maat en wand gaan als gegevens mee naar de calculator. De locatie van het vorige onderdeel staat alvast ingevuld.
+
+In het dossier maak je per ontvanger een **persoonlijke klantlink** voor het inspectierapport of de offerte. De link is alleen direct na aanmaken zichtbaar; de server bewaart uitsluitend een hash. **Mailtekst kopiëren** geeft een tekst met de knoptekst "Bekijk het inspectierapport" of "Bekijk de offerte". Op `/klant/<link>` ziet de klant de onderdelen met foto's en, bij een offerte, het bedrag en wat er hersteld wordt. De klant geeft akkoord met naam, optioneel functie, ordernummer en voorkeursperiode, een vinkje voor de voorwaarden en een **handtekening met muis of vinger**. Het akkoord wordt met tijdstip en offertenummer vastgelegd; daarna staat het dossier op Akkoord. Een link is in te trekken.
+
+Het dossier toont per link hoe vaak hij geopend is, hoe lang en op welk deel van de pagina. De pagina meldt elke 15 seconden dat hij zichtbaar is; één melding telt hooguit 60 seconden. Er worden geen cookies of gegevens van derden gebruikt. Vermeld deze meting in de privacyverklaring.
+
+### Automatische tijdlijn
+
+Onder **Beheer → Instellingen → Onderhoud · automatische tijdlijn** stelt hoofdbeheer de termijnen in: wanneer een object in Te plannen komt en wanneer uitnodiging, herinnering, bevestiging, rapport, herstelofferte, herinnering offerte en beltaak aan de beurt zijn. Elke stap telt een aantal dagen vóór of na een vast moment (vervaldatum certificaat, verzenden uitnodiging, afspraak, inspectie, verzenden rapport of offerte) en kan uit. Kies **Standaard** of een bedrijf; een bedrijf met een eigen tijdlijn gebruikt die, anders de standaard. **Terug naar standaard** verwijdert de eigen tijdlijn van een bedrijf. De uitnodiging kan niet eerder vallen dan het moment waarop het object in Te plannen komt.
+
+De tijdlijn bepaalt nu de eerstvolgende stap en datum in het overzicht en dossier. Mails worden nog niet automatisch verstuurd; kopieer de mailtekst met de persoonlijke link en verstuur die zelf.
+
 ## Uitnodigen
 
 1. Meld je aan via `/login` met de beheerlogin uit Railway Variables. Zonder ingesteld beheerwachtwoord kun je het eerste beheeraccount via een eenmalige activatielink activeren.

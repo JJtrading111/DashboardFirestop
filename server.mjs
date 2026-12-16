@@ -7,6 +7,7 @@ import {urenHandler} from './uren/dashboard.mjs';
 import {steelHourStores} from './steel/hours.mjs';
 import {createCustomerStore} from './customer-store.mjs';
 import {createDvProducts} from './dv-products.mjs';
+import {createMaintenance,MAINTENANCE_STAGES,REJECTION_REASONS} from './maintenance.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomUUID,createHash,scrypt as scryptCallback,scryptSync,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
@@ -206,6 +207,7 @@ export function createApp(options={}){
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
  const customerStore=createCustomerStore({db,transaction,fail,text});
  const dvProducts=createDvProducts({db,transaction,fail,text});
+ const maintenance=createMaintenance({db,transaction,fail,text});
  function excludeLeadImports(s,lead,deletedAt){
   const insert=db.prepare('INSERT OR IGNORE INTO lead_import_exclusions(provider,scope_id,external_id,lead_id,deleted_at) VALUES(?,?,?,?,?)');
   const exclude=(provider,sourceId,externalId)=>{if(externalId)insert.run(provider,provider==='bouwberichten'?'':sourceId,externalId,lead.id,deletedAt);};
@@ -770,7 +772,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs'].map(file=>['/'+file,file])]);
+  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -916,6 +918,67 @@ export function createApp(options={}){
     const result=contacts?customerStore.saveContact(customerId,input):customerStore.saveCustomer(input);
     if(result.duplicate)return json(res,409,{...result,error:contacts?'Er bestaat al een contactpersoon met deze naam.':'Er staat al een klant op dit adres.'});
     return json(res,200,result);
+   }
+   const klantPath=/^\/api\/klant\/([A-Za-z0-9_-]{40,64})(?:\/(bezoek|akkoord|foto\/([\da-f-]{36})))?$/.exec(url.pathname);
+   if(klantPath){
+    // Persoonlijke klantpagina voor rapport en offerte: alleen met het token uit de mail.
+    const [,token,action,photoId]=klantPath;
+    rate('klant:'+ip,600,60000);
+    if(!action&&req.method==='GET'){const companies=readState().companies;return json(res,200,maintenance.customerView(token,id=>companies.find(c=>c.id===id)?.name??''));}
+    if(action?.startsWith('foto')&&req.method==='GET'){const image=maintenance.customerPhoto(token,photoId);headers(res,true);res.writeHead(200,{'Content-Type':image.mime,'Cache-Control':'private, max-age=600'});res.end(image.bytes);return;}
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    checkOrigin(req);
+    if(action==='bezoek'){rate('klant-bezoek:'+ip,240,60000);return json(res,200,maintenance.recordVisit(token,await body(req,2048)));}
+    rate('klant-akkoord:'+ip,20,60000);
+    return json(res,200,maintenance.accept(token,await body(req,256*1024)));
+   }
+   const maintenanceCompanies=actor=>readState().companies.filter(c=>actor.role==='hoofdbeheerder'?withinCompanyScope(actor,c.id):c.id===actor.companyId||hasCompanyScope(actor)&&withinCompanyScope(actor,c.id));
+   const maintenanceAccess=actor=>{const ids=new Set(maintenanceCompanies(actor).map(c=>c.id));return companyId=>ids.has(companyId);};
+   if(url.pathname==='/api/maintenance-settings'){
+    const session=authorized(req),actor=session.user;
+    requireSection(actor,'onderhoud');
+    const companies=readState().companies.filter(c=>withinCompanyScope(actor,c.id));
+    if(req.method==='GET')return json(res,200,{...maintenance.timelineSettings(companies),editable:isNavigationAdmin(actor)&&hasRouteAccess(actor,'settings')});
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    rate('maintenance-settings:'+actor.id,60,60000);
+    const input=await body(req,8192),current=authorized(req).user;
+    if(!isNavigationAdmin(current)||!hasRouteAccess(current,'settings'))fail(403,'Alleen hoofdbeheer kan de tijdlijn aanpassen.');
+    return json(res,200,{...maintenance.saveTimeline(input,current,companies),editable:true});
+   }
+   const maintenancePhoto=/^\/api\/maintenance\/foto\/([\da-f-]{36})$/.exec(url.pathname);
+   if(maintenancePhoto&&req.method==='GET'){
+    const session=authorized(req);requireSection(session.user,'onderhoud');
+    const allowed=maintenanceAccess(session.user);
+    const image=maintenance.photo(maintenancePhoto[1],dossierId=>allowed(maintenance.dossierCompany(dossierId)));
+    headers(res,true);res.writeHead(200,{'Content-Type':image.mime,'Cache-Control':'private, max-age=600'});res.end(image.bytes);return;
+   }
+   const maintenancePath=/^\/api\/maintenance(?:\/([\da-f-]{36}))?$/.exec(url.pathname);
+   if(maintenancePath){
+    const session=authorized(req),actor=session.user,dossierId=maintenancePath[1];
+    requireSection(actor,'onderhoud');
+    if(req.method==='GET'){
+     const allowed=maintenanceAccess(actor);
+     if(dossierId)return json(res,200,maintenance.details(dossierId,allowed));
+     return json(res,200,{dossiers:maintenance.list(allowed),companies:maintenanceCompanies(actor).map(({id,name,color})=>({id,name,color})),
+      stages:MAINTENANCE_STAGES,reasons:REJECTION_REASONS});
+    }
+    if(!['POST','DELETE'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    rate('maintenance:'+actor.id,240,60000);
+    const input=await body(req,26*1024*1024),current=authorized(req).user;
+    requireSection(current,'onderhoud');
+    const allowed=maintenanceAccess(current);
+    if(req.method==='DELETE'){if(!dossierId)fail(405,'Deze methode is niet toegestaan.');return json(res,200,maintenance.remove(dossierId,input.version,allowed));}
+    if(!dossierId)return json(res,200,maintenance.create(input.values??{},input.companyId,allowed));
+    switch(input.action){
+     case 'update':return json(res,200,maintenance.update(dossierId,input,allowed));
+     case 'advance':return json(res,200,maintenance.advance(dossierId,input,allowed));
+     case 'part':return json(res,200,maintenance.savePart(dossierId,input,current,allowed));
+     case 'link':{const result=maintenance.createLink(dossierId,input,current,allowed);return json(res,200,{...result.details,newLink:{url:(canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`)+'/klant/'+result.token,kind:input.kind}});}
+     case 'revoke':return json(res,200,maintenance.revokeLink(dossierId,input.linkId,allowed));
+     default:fail(400,'Onbekende handeling.');
+    }
    }
    if(url.pathname==='/api/dv-products/uurtarief'&&req.method==='POST'){
     // Het uurtarief bij de artikelen; de Calculator vult het in bij arbeid.
@@ -1075,6 +1138,10 @@ export function createApp(options={}){
    if(url.pathname==='/api/auth/logout'){const session=cookieSession(req);if(session){csrf(req,session);db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session.token_hash);}setCookie(res,'',{remove:true});return json(res,200,{authenticated:false});}
    if(url.pathname==='/api/action'){const session=authorized(req);csrf(req,session);rate(`action:${session.user.id}`,300,60000);const p=await body(req,384*1024);if(typeof p.type!=='string'||typeof p.companyId!=='string'||!p.payload||typeof p.payload!=='object'||Array.isArray(p.payload))fail(400,'Dit verzoek bevat ongeldige gegevens.');if(p.type.startsWith('invitation.'))rate(`invite:${session.user.id}`,40);return json(res,200,action(session.user,p.type,p.companyId,p.payload,publicOrigin||`${secureCookies?'https':'http'}://${req.headers.host}`));}
    fail(404,'Deze functie bestaat niet.');
+  }
+  if(['GET','HEAD'].includes(req.method)&&/^\/klant\/[A-Za-z0-9_-]{40,64}$/.test(url.pathname)){
+   // De klantpagina zelf bevat geen gegevens; die komen pas met het token via /api/klant.
+   headers(res);res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(req.method==='HEAD'?undefined:readFileSync(path.join(ROOT,'public','onderhoud-klant.html')));return;
   }
   if(!['GET','HEAD'].includes(req.method))fail(405,'Deze methode is niet toegestaan.');const asset=assets.get(url.pathname);if(!asset)fail(404,'Deze pagina bestaat niet.');headers(res);res.writeHead(200,{'Content-Type':contentTypes[path.extname(asset)]});res.end(req.method==='HEAD'?undefined:asset==='index.html'?dashboardHTML:readFileSync(path.join(ROOT,'public',asset)));
  }catch(error){const status=error instanceof ApiError?error.status:500;if(status===500)console.error('Request failed:',error?.name||'Error');if(!res.headersSent)json(res,status,{error:status===500?'Er ging iets mis. Probeer het opnieuw.':error.message});else res.end();}};
