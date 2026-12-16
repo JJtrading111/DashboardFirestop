@@ -81,7 +81,7 @@ async function preparationDetails(root,id,today,back,companies,calculators){
   dialog.showModal();
   const message=dialog.querySelector('p');
   try{
-    const [{row,members,events,fixedCalculators={}},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
+    const [{row,members,events,fixedCalculators={},attention=null},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
     if(!dialog.open)return;
     const current=preparationStatusOf(row);
     const changeNames={company:'Bedrijf',offerNumber:'Offertenummer',kind:'Soort',name:'Projectnaam',projectType:'Projecttype',applicant:'Aanvrager',contact:'Contactpersoon',received:'Binnenkomst',deadline:'Indiening',serverUrl:'Stukken op server',status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
@@ -96,6 +96,7 @@ async function preparationDetails(root,id,today,back,companies,calculators){
       return `<li><strong>${esc(event.author)}</strong> · ${esc(new Date(event.created).toLocaleString('nl-NL',{timeZone:'Europe/Amsterdam',dateStyle:'short',timeStyle:'short'}))}${changes}${event.note?`<p>${esc(event.note)}</p>`:''}</li>`;
     }
     dialog.querySelector('h2').textContent=row.name;
+    if(attention)dialog.insertAdjacentHTML('beforeend','<section data-attention-dialog><p>'+(attention.unseenReminder?'Deze aanvraag is na vijf werkdagen nog niet gezien.':attention.unseen?'Nieuwe aanvraag voor jou.':'Wekelijkse controle: zijn de stukken al ontvangen?')+'</p><button type="button" class="button primary" data-attention-id="'+esc(row.id)+'" data-attention-ack="'+(attention.unseen?'seen':'reviewed')+'">'+(attention.unseen?'Gezien':'Controle uitgevoerd · stukken ontbreken')+'</button><p data-attention-status role="status"></p></section>');
     message.textContent=[row.offerNumber,row.applicant].filter(Boolean).join(' · ');
     dialog.insertAdjacentHTML('beforeend',`<form>
       <label>Bedrijf<select name="targetCompany" required>${companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -2643,6 +2644,6 @@ document.addEventListener('click',async event=>{
  const open=event.target.closest('[data-attention-open]'),ack=event.target.closest('[data-attention-ack]');
  if(open){linkedPreparation=open.dataset.attentionOpen;navTo('nieuw');return;}
  if(!ack||ack.disabled)return;ack.disabled=true;
- try{await api('/api/steel/action',{method:'POST',body:{action:'preparationAcknowledge',id:ack.dataset.attentionId,actionType:ack.dataset.attentionAck}});await refreshState(ui.companyId,{force:true});}
+ try{await api('/api/steel/action',{method:'POST',body:{action:'preparationAcknowledge',id:ack.dataset.attentionId,actionType:ack.dataset.attentionAck}});const section=ack.closest('[data-attention-dialog]');if(section){section.querySelector('[data-attention-status]').textContent=ack.dataset.attentionAck==='seen'?'Aanvraag als gezien gemarkeerd.':'Controle vastgelegd. Over zeven dagen volgt de volgende controle zolang de stukken ontbreken.';ack.remove();}await refreshState(ui.companyId,{force:true});}
  catch(error){const status=document.querySelector('[data-attention-status]');if(status)status.textContent=error.message;ack.disabled=false;}
 });

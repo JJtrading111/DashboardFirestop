@@ -703,7 +703,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const row=typeof p.id==='string'&&preparations.get(p.id);
         if(!row||!companies.some(c=>c.id===row.company))fail(404,'Traject niet gevonden.');
         const members=calculators(row.company);
-        if(p.action==='preparationDetail')return {...preparations.detail(p.id,companies),members,fixedCalculators:attention.defaults(companies)};
+        if(p.action==='preparationDetail')return {...preparations.detail(p.id,companies),members,fixedCalculators:attention.defaults(companies),attention:attention.list(u).rows.find(row=>row.id===p.id)||null};
         const target=p.targetCompany??row.company;
         if(!companies.some(c=>c.id===target))fail(403,'Kies een bedrijf waarvoor je mag calculeren.');
         if(target!==row.company&&row.leadId&&one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',target,row.leadId))
