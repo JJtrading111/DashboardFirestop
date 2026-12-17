@@ -47,4 +47,4 @@ jobs:
       - run: npm install --no-save --ignore-scripts html2canvas@1.4.1
       - run: cp node_modules/html2canvas/dist/html2canvas.min.js public/html2canvas.mjs
       - run: cd scraper && npx playwright install --with-deps chromium
-      - run: node --test test/bug-reports-browser.test.mjs
+      - run: node --test test/bug-reports-browser.test.mjs test/email-settings-browser.test.mjs
