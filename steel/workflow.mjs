@@ -13,9 +13,9 @@ import {createEmailSettings,emailTrajectories} from './email-settings.mjs';
 import {sentOfferImport} from './sent-offers.mjs';
 import {hasCompanyScope,withinCompanyScope,isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
 
-export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder'];
+export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder','administratie','zzp','inspecteur'];
 export const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
-const standard={verkoper:['aanvragen','gunnen'],calculator:['calculeren','verzenden'],projectleider:['plannen','melding'],bedrijfsbeheerder:tasks};
+const standard={verkoper:['aanvragen','gunnen'],calculator:['calculeren','verzenden'],projectleider:['plannen','melding'],bedrijfsbeheerder:tasks,administratie:[],zzp:[],inspecteur:[]};
 const defaultSettings={lossReasons:["Prijs te hoog","Gegund aan een andere partij","Project gaat niet door","Planning niet haalbaar"],nativeId:null,sender:'',threshold:80,hoursPerDay:8,planningPercent:150,reminderWeeks:10,autoReminder:false,subject:'Offerte staalbekleding – {project}',message:'Geachte relatie,\n\nBijgaand ontvangt u onze offerte voor {project}.\n\nMet vriendelijke groet,\n{bedrijf}',reminder:'Geachte relatie,\n\nHeeft u nog vragen over onze offerte voor {project}? Wij horen graag van u.\n\nMet vriendelijke groet,\n{bedrijf}',roles:standard};
 const calculator='https://firestop-calculatie-production.up.railway.app';
 const email=v=>typeof v==='string'&&v.length<=254&&/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(v);
@@ -71,7 +71,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   db.exec('CREATE TABLE IF NOT EXISTS steel_uploaded_offers(job TEXT PRIMARY KEY,name TEXT NOT NULL,pdf BLOB NOT NULL)');
   const history=createOfferHistory(db,transaction,fail);
   const images=mailImages(db,fail);
-  const settings=cid=>({...defaultSettings,...JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}')});
+  const settings=cid=>{const saved=JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}');return {...defaultSettings,...saved,roles:{...standard,...saved.roles}};};
   db.exec('CREATE TABLE IF NOT EXISTS steel_reminder_profiles(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
   for(const [name,type] of [['html','TEXT'],['automatic','INTEGER NOT NULL DEFAULT 0'],['sent_at','INTEGER']]){
     if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name===name))db.exec('ALTER TABLE steel_mail ADD COLUMN '+name+' '+type);
@@ -924,7 +924,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       p={planningPercent:previous.planningPercent,subject:previous.subject,message:previous.message,reminder:previous.reminder,reminderWeeks:previous.reminderWeeks,autoReminder:previous.autoReminder,...p};
       if(!Number.isSafeInteger(p.planningPercent)||p.planningPercent<1)fail(400,'Vul een positief geheel planningspercentage in.');
       if(p.sender&&!email(p.sender)||!number(p.threshold,1,100)||!number(p.hoursPerDay,0.1,100)||!Number.isInteger(p.reminderWeeks)||!number(p.reminderWeeks,1,104)||p.nativeId!=null&&(!Number.isSafeInteger(p.nativeId)||p.nativeId<1))fail(400,'Controleer afzender, Calculator-bedrijf en grenzen.');
-      const roles={};for(const r of steelRoles){const perms=p.roles?.[r];if(!Array.isArray(perms)||perms.some(t=>!tasks.includes(t)))fail(400,'Ongeldige rolrechten.');roles[r]=[...new Set(perms)];}
+      const roles={};for(const r of steelRoles){const perms=p.roles?.[r]??(['administratie','zzp','inspecteur'].includes(r)?previous.roles[r]:undefined);if(!Array.isArray(perms)||perms.some(t=>!tasks.includes(t)))fail(400,'Ongeldige rolrechten.');roles[r]=[...new Set(perms)];}
       if(p.nativeId&&one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',p.nativeId,cid))fail(409,'Dit Calculator-bedrijf is al gekoppeld.');
       const rawReasons=Array.isArray(p.lossReasons)?p.lossReasons.map(reason=>text(reason,120)).join('\n'):p.lossReasons;
       if(rawReasons!==undefined&&(typeof rawReasons!=='string'||rawReasons.length>4000))fail(400,'Controleer de lijst met redenen.');

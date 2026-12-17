@@ -34,16 +34,28 @@ export function accessAreaForRoute(route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  return routeAccess[route]||(section?.access??section?.key);
 }
+// De bestaande beheerniveaus blijven intern apart voor veilige bedrijfsgrenzen.
+export const dashboardRoleNames=Object.freeze({hoofdbeheerder:'Beheerder',bedrijfsbeheerder:'Beheerder',calculator:'Calculator',verkoper:'Verkoper',administratie:'Administratie',zzp:'ZZP',inspecteur:'Inspecteur'});
+export const dashboardRoles=Object.freeze(Object.keys(dashboardRoleNames));
+export const dossierRoles=Object.freeze(['beheerder','calculator','verkoper','administratie','zzp','inspecteur']);
+export const dossierRole=role=>['hoofdbeheerder','bedrijfsbeheerder'].includes(role)?'beheerder':role;
+export const roleName=role=>dashboardRoleNames[role]||role;
+const workRoleRoutes={
+ calculator:['calculator','nieuw','offers','customers'],
+ administratie:['offers','projects','waiting-orders','customers'],
+ zzp:['uren'],
+ inspecteur:['maintenance-inspect']
+};
 export const isAccessOwner=user=>user?.id==='u-admin'&&user.role==='hoofdbeheerder';
 export function defaultSectionAccess(user,key){
  const area=accessAreas.find(area=>area.key===key);
- return !!area&&(area.enabled||user?.role==='hoofdbeheerder');
+ return !!area&&(workRoleRoutes[user?.role]?workRoleRoutes[user.role].some(route=>accessAreaForRoute(route)===key):area.enabled||user?.role==='hoofdbeheerder');
 }
 function legacySectionAccess(user,key){
  const area=accessAreas.find(area=>area.key===key);
  if(!user||!area)return false;
  if(isAccessOwner(user))return true;
- if(area.chiefOnly&&user.role!=='hoofdbeheerder')return false;
+ if(area.chiefOnly&&user.role!=='hoofdbeheerder'&&user.role!=='calculator')return false;
  const override=user.sectionAccess?.[key];
  return typeof override==='boolean'?override:defaultSectionAccess(user,key);
 }
@@ -58,11 +70,12 @@ export function hasRouteAccess(user,route){
  if(route==='upcoming-calls')return hasRouteAccess(user,'calls')&&user.menuAccess?.['upcoming-calls']!==false;
  if(route==='nieuw')return hasRouteAccess(user,'calculator')&&user.menuAccess?.nieuw!==false;
  if(route==='archive'&&!hasRouteAccess(user,'offers'))return false;
- if(route==='archive')return user.menuAccess?.archive!==false;
+ if(route==='archive')return user.menuAccess?.archive!==false&&(!workRoleRoutes[user.role]||user.menuAccess?.archive===true);
  const override=user.menuAccess?.[route];
  if(typeof override==='boolean')return override;
  if(route==='users')return hasRouteAccess(user,'team');
  if(route==='uren')return !!user.urenRole;
+ if(workRoleRoutes[user.role]){const area=accessAreaForRoute(route),override=user.sectionAccess?.[area];return typeof override==='boolean'?override:workRoleRoutes[user.role].includes(route);}
  if(['offers','projects'].includes(route)&&user.sectionAccess?.leads===false&&user.sectionAccess?.[route]!==true)return false;
  if(chiefDefaultRoutes.has(route)&&user.role!=='hoofdbeheerder')return false;
  return legacySectionAccess(user,accessAreaForRoute(route));
@@ -89,7 +102,7 @@ export function orderedNavigation(settings={}){
 
 
 const HOUR = 3600000;
-const roles = ['hoofdbeheerder', 'bedrijfsbeheerder', 'verkoper'];
+const roles = dashboardRoles;
 const uid = prefix => `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const iso = value => new Date(value).toISOString();
 export const callOutcomeNames = Object.freeze({ reached: 'Gesproken', unanswered: 'Geen gehoor', voicemail: 'Voicemail ingesproken' });

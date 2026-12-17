@@ -653,3 +653,17 @@ ms-calculator p,ms-calculator button{margin:1rem}
 @media (max-width: 550px) {
   .email-settings-route, .email-settings-sender { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Gebruikersdossiers en documentmeldingen */
+.dossier-heading,.dossier-alert{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.dossier-heading{margin-bottom:18px}.dossier-heading p,.dossier-alert p{margin:4px 0 0}
+.dossier-form{padding:16px;border:1px solid #dce6f2;border-radius:8px;margin:12px 0 18px;background:#f8fafd}
+.dossier-form h3{margin:0 0 14px}.dossier-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.dossier-table{margin-top:14px}.dossier-table table{min-width:610px}.dossier-table td:first-child{overflow-wrap:anywhere;max-width:230px}
+.dossier-alerts{display:grid;gap:8px}.dossier-alert{padding:12px;border:1px solid #dce6f2;border-radius:8px}.dossier-alert>div{flex:1;min-width:180px}
+.dossier-recipient-roles{display:flex;flex-wrap:wrap;gap:6px 14px}.dossier-recipient-roles .check-row{white-space:nowrap}
+.dossier-settings input[type=number]{width:85px}.dossier-settings table{min-width:640px}
+.document-notification{color:#985b18!important;border-color:#e4c594!important;background:#fff2db!important;display:inline-flex;align-items:center;gap:5px}
+.dossier-global-company{max-width:440px;margin-top:18px}
+[data-document-notifications]:empty{display:none}
+@media(max-width:620px){.document-notification-label{display:none}}
