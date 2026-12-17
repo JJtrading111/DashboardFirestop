@@ -63,12 +63,50 @@ test('menu order and per-user section visibility work through the real browser a
   }
   assert.deepEqual(f.errors,[]);
  });
+ await t.test('Uitklapbare rij, zoeken, rolfilters, waarschuwing en gezamenlijke opslag',async t=>{
+  const f=await fixture(t);await f.navigate('users');
+  const page=f.page;
+  await page.getByRole('searchbox',{name:'Zoek op naam, e-mailadres, rol of bedrijf'}).fill('Verkoper Noord');
+  assert.equal(await page.locator('[data-up-open]').count(),1);
+  await page.getByRole('searchbox').clear();
+  await page.getByRole('button',{name:'Open de gegevens van Verkoper Noord',exact:true}).click();
+  const panel=page.locator('#up-panel-'+f.seller.user.id);
+  await panel.getByRole('checkbox',{name:f.otherCompany.name+' zichtbaar',exact:true}).check();
+  await panel.getByRole('checkbox',{name:'Calculeren voor '+f.otherCompany.name,exact:true}).check();
+  await panel.getByRole('status').getByText('Nog niet opgeslagen').waitFor();
+  await page.getByRole('button',{name:'Open de gegevens van Collega Noord',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Niet-opgeslagen wijzigingen'});
+  await dialog.getByRole('button',{name:'Annuleren'}).click();
+  assert.equal(await panel.count(),1);
+  await page.getByRole('button',{name:'Open de gegevens van Collega Noord',exact:true}).click();
+  await dialog.getByRole('button',{name:'Opslaan',exact:true}).click();
+  await page.getByRole('button',{name:'Sluit de gegevens van Collega Noord',exact:true}).waitFor();
+  const saved=(await f.snapshot()).users.find(u=>u.id===f.seller.user.id);
+  assert.ok(saved.visibleCompanyIds.includes(f.otherCompany.id));
+  assert.ok(saved.calcCompanies.includes(f.otherCompany.id));
+  await page.getByRole('button',{name:'Open de gegevens van Verkoper Noord',exact:true}).click();
+  await panel.locator('[data-up-choice="role"][data-value="hoofdbeheerder"]').click();
+  for(const checkbox of await panel.getByRole('checkbox').all()){assert.equal(await checkbox.isChecked(),true);assert.equal(await checkbox.isDisabled(),true);}
+  await panel.getByRole('button',{name:'Ongedaan maken'}).click();
+  await panel.getByRole('checkbox',{name:f.otherCompany.name+' zichtbaar',exact:true}).uncheck();
+  assert.equal(await panel.getByRole('checkbox',{name:'Calculeren voor '+f.otherCompany.name,exact:true}).isChecked(),false);
+  assert.equal(await panel.getByRole('checkbox',{name:'Calculeren voor '+f.otherCompany.name,exact:true}).isDisabled(),true);
+  await panel.getByRole('button',{name:'Wijzigingen opslaan'}).click();
+  await panel.getByText('Opgeslagen',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Gebruiker uitnodigen'}).click();
+  await page.locator('[data-invite-choice="role"][data-value="hoofdbeheerder"]').click();
+  await page.locator('[data-invite-choice="companyId"][data-value=""]').click();
+  assert.equal(await page.locator('#invite-form [name=role]').inputValue(),'hoofdbeheerder');
+  assert.equal(await page.locator('#invite-form [name=companyId]').inputValue(),'');
+  assert.deepEqual(f.errors,[]);
+ });
  await t.test('Bedrijfszichtbaarheid bundelt toegewezen bedrijven en laat nieuwe bedrijven uit tot toewijzing',async t=>{
   const f=await fixture(t);await f.navigate('users');
-  const form=f.page.locator('[data-visible-companies="'+f.seller.user.id+'"]');
-  await form.locator('input[value="'+f.otherCompany.id+'"]').check();
-  await form.getByRole('button',{name:'Opslaan'}).click();
-  await f.page.getByText('Zichtbare bedrijven opgeslagen.',{exact:true}).waitFor();
+  await f.page.getByRole('button',{name:'Open de gegevens van Verkoper Noord',exact:true}).click();
+  const panel=f.page.locator('#up-panel-'+f.seller.user.id);
+  await panel.getByRole('checkbox',{name:f.otherCompany.name+' zichtbaar',exact:true}).check();
+  await panel.getByRole('button',{name:'Wijzigingen opslaan',exact:true}).click();
+  await panel.getByText('Opgeslagen',{exact:true}).waitFor();
   const added=(await f.action('company.create',{name:'Nieuw werkbedrijf'})).result.company;
   assert.deepEqual((await f.snapshot(f.seller)).companies.map(c=>c.id).sort(),['c-noord',f.otherCompany.id].sort());
   await f.action('user.visible-companies',{userId:f.seller.user.id,companies:[f.otherCompany.id]});
@@ -80,6 +118,8 @@ test('menu order and per-user section visibility work through the real browser a
   const steel=await f.dispatch('/api/steel/state',{headers});
   assert.deepEqual(steel.json().companies.map(c=>c.id),[f.otherCompany.id]);
   assert.equal(steel.json().companies[0].allowed.includes('calculeren'),false);
+  const offers=await f.dispatch('/api/steel/state?view=offers',{headers});
+  assert.deepEqual(offers.json().companies,[]);
   assert.equal((await f.requestAction('note.add',{leadId:f.lead.id,text:'Verborgen'},'c-noord',f.seller)).status,403);
   assert.equal((await f.requestAction('user.visible-companies',{userId:f.seller.user.id,companies:[added.id]},f.otherCompany.id,f.seller)).status,403);
   await f.action('user.visible-companies',{userId:f.seller.user.id,companies:[]});

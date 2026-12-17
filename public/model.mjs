@@ -85,7 +85,9 @@ export function hasSectionAccess(user,key){
  return navigationSections.some(section=>section.items.some(([route])=>accessAreaForRoute(route)===key&&hasRouteAccess(user,route)));
 }
 export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!legacySectionAccess(user,area.key))||navigationSections.some(section=>section.items.some(([route])=>hasRouteAccess({...user,sectionAccess:undefined,menuAccess:undefined},route)&&!hasRouteAccess(user,route)));
-export const hasCompanyScope=user=>!isAccessOwner(user)&&Array.isArray(user?.visibleCompanyIds);
+export const hasCompanyScope=user=>user?.role!=='hoofdbeheerder'&&Array.isArray(user?.visibleCompanyIds);
+// Zonder expliciete bedrijfsselectie is het eigen bedrijf zichtbaar.
+export const visibleCompanyIds=(user,companies)=>companies.filter(c=>user?.role==='hoofdbeheerder'||(hasCompanyScope(user)?user.visibleCompanyIds.includes(c.id):c.id===user?.companyId)).map(c=>c.id);
 export const withinCompanyScope=(user,id)=>!hasCompanyScope(user)||user.visibleCompanyIds.includes(id);
 export const isNavigationAdmin=user=>isAccessOwner(user)||user?.role==='hoofdbeheerder'&&!hasCompanyScope(user)&&!hasAccessRestrictions(user);
 

@@ -108,6 +108,9 @@ test('zichtbare offertes kunnen worden opgevolgd zonder aanvraagrechten',async t
   const {user}=await viewer.request('/api/auth/activate',{token:invite.token,name:'Calculator',password});
   await admin.cmd(own,'user.menu-access',{userId:user.id,permissions:{offers:true}});
   await admin.cmd(own,'user.visible-companies',{userId:user.id,companies:[own,visible]});
+  assert.ok(!(await viewer.state()).jobs.some(job=>job.id===b.id));
+  await viewer.act(visible,'saveOfferContact',{job:b.id,contact:{id:randomUUID(),day:'2026-12-17',kind:'note',note:'Geen toegang'}},403);
+  await admin.cmd(own,'user.calc-companies',{userId:user.id,companies:[own,visible]});
   const state=await viewer.state();
   assert.ok(state.jobs.find(job=>job.id===a.id)?.canFollowOffer);
   assert.ok(state.jobs.find(job=>job.id===b.id)?.canFollowOffer);
@@ -382,7 +385,8 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   const initial=await admin.state();
   const configure=(cid,nid)=>admin.act(cid,'settings',{...initial.companies.find(c=>c.id===cid).config,nativeId:nid,sender:'offertes@example.test',threshold:25});
   await configure(A,15);await configure(B,16);
-  await admin.cmd(B,'user.menu-access',{userId:foreign.id,permissions:{calculator:false,uren:false}});
+  await admin.cmd(B,'user.menu-access',{userId:foreign.id,permissions:{calculator:false,uren:false,offers:false,projects:false}});
+  await admin.cmd(B,'user.visible-companies',{userId:foreign.id,companies:[A,B]});
   await admin.act(B,'access',{user:foreign.id,roles:['verkoper'],companies:[A]});
   await foreign.act(A,'open',{},403);
   await admin.request('/uren/api/directory',{id:foreign.id,role:'worker'});
@@ -482,7 +486,7 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   await admin.act(A,'projectFileSave',{...file,name:'Anders.pdf'},409);
   const fileUrl='/api/steel/project-file?job='+job+'&id='+fileId;
   assert.equal((await admin.request(fileUrl)).toString(),'%PDF-meerwerk');
-  await foreign.request(fileUrl,undefined,403);
+  await foreign.request(fileUrl,undefined,404);
   await admin.request('/api/steel/project-file?job=onbekend&id='+fileId,undefined,404);
 
   await foreign.act(A,'projectInvoiceSave',{job,invoiceId:randomUUID(),revision:0,number:'F',day,amount:'100'},403);

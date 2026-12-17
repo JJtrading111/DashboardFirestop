@@ -16,7 +16,7 @@ import {promisify} from 'node:util';
 import {mkdirSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,hasCompanyScope,withinCompanyScope,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner,navigationSections,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles} from './public/model.mjs';
+import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,hasCompanyScope,withinCompanyScope,visibleCompanyIds,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner,navigationSections,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles} from './public/model.mjs';
 import {normalizeBouwberichtenFilterUrl} from './public/bouwberichten-filters.mjs';
 import {createScraperBroker} from './scraper/broker.mjs';
 import {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './public/selected-contact.mjs';
@@ -351,7 +351,7 @@ export function createApp(options={}){
         company:company.name,tasks:tasks.filter(task=>steel.allowed(account,company.id,task))
       })).filter(entry=>entry.tasks.length);
       // Bedrijven waarvoor deze gebruiker mag calculeren; sturen de pagina Gebruikers aan.
-      if(isNavigationAdmin(actor))user.calcCompanies=steel.calcCompanies(account);
+      user.calcCompanies=steel.calcCompanies(account).filter(id=>view.state.companies.some(c=>c.id===id));
     }
   }
   if(actor.role==='hoofdbeheerder'&&isNavigationAdmin(actor)&&hasRouteAccess(actor,'team'))view.state.companyInstallation=onboarding.list(actor);
@@ -680,9 +680,10 @@ export function createApp(options={}){
    case'user.visible-companies':{
     requireNavigationAdmin(actor);
     const target=s.users.find(u=>u.id===p.userId);
-    if(!target||isAccessOwner(target))fail(403,'Dit account kan niet worden aangepast.');
+    if(!target||target.role==='hoofdbeheerder')fail(403,'Een beheerder van alle bedrijven ziet altijd alle bedrijven.');
     if(!Array.isArray(p.companies)||p.companies.some(id=>!s.companies.some(c=>c.id===id)))fail(400,'Kies bestaande bedrijven.');
     target.visibleCompanyIds=[...new Set(p.companies)];
+    steel.pruneCalcCompanies(target,target.visibleCompanyIds);
     addFeed(s,actor,cid,'Zichtbare bedrijven gewijzigd voor '+target.name+'.');
     result={companies:target.visibleCompanyIds};break;
    }
@@ -691,6 +692,7 @@ export function createApp(options={}){
     const target=s.users.find(user=>user.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');
     if(target.role==='hoofdbeheerder')fail(403,'Een hoofdbeheerder calculeert voor alle bedrijven.');
     if(!Array.isArray(p.companies)||p.companies.some(id=>!s.companies.some(company=>company.id===id)))fail(400,'Kies geldige bedrijven.');
+    if(p.companies.some(id=>!visibleCompanyIds(target,s.companies).includes(id)))fail(400,'Maak een bedrijf eerst zichtbaar voordat je calculatierechten toewijst.');
     const companies=steel.setCalcCompanies(target,p.companies);
     // Zonder eigen keuze stond het Calculator-menu nog op de standaard; met bedrijven hoort het aan te staan.
     if(companies.length&&target.menuAccess?.calculator===undefined)target.menuAccess={...target.menuAccess,calculator:true};
@@ -729,7 +731,7 @@ export function createApp(options={}){
     addFeed(s,actor,target.companyId||null,`Gebruiker verwijderd: ${target.name}`);
     break;
    }
-   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);target.role=p.role;if(roleChanged){delete target.menuAccess;delete target.sectionAccess;if(p.role==='zzp'){target.urenRole='worker';delete target.urenAgency;}}if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
+   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);if(target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')delete target.visibleCompanyIds;target.role=p.role;if(roleChanged){delete target.menuAccess;delete target.sectionAccess;if(p.role==='zzp'){target.urenRole='worker';delete target.urenAgency;}}if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
    case'source.create':{requireChief(actor);const name=sourceName(s,p.name),connection=sourceConnection(p),definition=sourceDefinition(p),source={id:id('source'),name,kind:'lead',...connection,...definition,enabled:false,importConfigured:false,importEnabled:false,lastImportAt:null,lastImportCounts:null,lastImportError:null};s.sources.push(source);addFeed(s,actor,null,`Bron toegevoegd: ${source.name}`);result={source};break;}
    case'source.update':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');if(source.id==='outlook')fail(400,'Deze bron kan niet worden aangepast.');const name=p.name===undefined?source.name:sourceName(s,p.name,source.id),connection=sourceConnection(p),definition=sourceDefinition(p,source);if(definition.filterUrl!==source.filterUrl||definition.provider!==source.provider)scraperBroker.invalidate(source.id,{disconnect:definition.provider!=='bouwberichten'});Object.assign(source,{name,...connection,...definition,enabled:source.importEnabled&&!!source.lastImportAt});addFeed(s,actor,null,`Bron bijgewerkt: ${source.name}`);result={source};break;}
    case'source.delete':{requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');scraperBroker.invalidate(source.id,{disconnect:true});db.prepare('DELETE FROM source_import_credentials WHERE source_id=?').run(source.id);Object.assign(source,{deleted:true,url:'',username:'',filterUrl:'',filterParameters:[],filterSummary:'',enabled:false,importConfigured:false,importEnabled:false});addFeed(s,actor,null,`Bron verwijderd: ${source.name}`);result={source};break;}
@@ -1062,8 +1064,8 @@ export function createApp(options={}){
    if(url.pathname.startsWith('/api/steel/')){
     const session=authorized(req);
     if(url.pathname==='/api/steel/state'&&req.method==='GET'){
-     if(url.searchParams.get('view')==='offers'&&hasRouteAccess(session.user,'offers')){await steel.sentOffers.synchronize();return json(res,200,steel.state(authorized(req).user));}
-     return json(res,200,steel.state(session.user));
+     if(url.searchParams.get('view')==='offers'&&hasRouteAccess(session.user,'offers')){await steel.sentOffers.synchronize();return json(res,200,steel.state(authorized(req).user,'offers'));}
+     return json(res,200,steel.state(session.user,url.searchParams.get('view')||''));
     }
     if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req,4000000)));}
     if(url.pathname==='/api/steel/purchase-order'&&req.method==='POST'){

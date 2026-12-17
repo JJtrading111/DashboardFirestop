@@ -72,6 +72,9 @@ test('de hoofdbeheerder legt per gebruiker de calculatiebedrijven vast', async t
   assert.deepEqual((await seller.offers()).companies.map(c=>c.id),[f.noord]);
   assert.deepEqual((await f.owner.users()).find(u=>u.id===seller.user.id).calcCompanies,[f.noord]);
 
+  // Een niet-zichtbaar bedrijf kan niet worden toegewezen.
+  assert.equal((await f.owner.action('user.calc-companies',{userId:seller.user.id,companies:[f.zuid]})).status,400);
+  ok(await f.owner.action('user.visible-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
   // Alleen het andere bedrijf: de offertes van het eigen bedrijf verdwijnen.
   ok(await f.owner.action('user.calc-companies',{userId:seller.user.id,companies:[f.zuid]}));
   const other=await seller.offers();
@@ -109,6 +112,7 @@ test('zonder toegewezen bedrijf werken de offerteacties en de Calculator-aanmeld
 
 test('de Calculator krijgt alleen de toegewezen bedrijven mee', async t => {
   const f=await fixture(t), seller=await f.member();
+  ok(await f.owner.action('user.visible-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
   ok(await f.owner.action('user.calc-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
   const open=ok(await seller.act('','openWorkspace'));
   const both=ok(await f.owner.request('/api/steel/identity',{method:'POST',body:{code:open.code,purpose:'open'}}));
@@ -134,4 +138,28 @@ test('alleen een onbeperkte hoofdbeheerder stelt calculatiebedrijven in', async 
   assert.equal((await f.owner.action('user.calc-companies',{userId:f.owner.user.id,companies:[]})).status,403);
   // De hoofdbeheerder zelf blijft alles zien.
   assert.equal((await f.owner.offers()).companies.length,2);
+});
+
+
+test('alle bedrijfsbeheerders en berekeningsselecties volgen de gekozen bedrijfsgrenzen', async t=>{
+ const f=await fixture(t), chief=await f.member('hoofdbeheerder'), seller=await f.member();
+ assert.equal((await f.owner.action('user.visible-companies',{userId:chief.user.id,companies:[f.noord]})).status,403);
+ assert.deepEqual((await f.owner.users()).find(u=>u.id===chief.user.id).calcCompanies.sort(),[f.noord,f.zuid].sort());
+ ok(await f.owner.action('user.visible-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
+ ok(await f.owner.action('user.calc-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
+ ok(await f.owner.action('user.visible-companies',{userId:seller.user.id,companies:[f.noord]}));
+ assert.deepEqual((await f.owner.users()).find(u=>u.id===seller.user.id).calcCompanies,[f.noord]);
+ assert.equal((await seller.act(f.zuid,'open')).status,403);
+ ok(await f.owner.action('user.visible-companies',{userId:seller.user.id,companies:[f.noord,f.zuid]}));
+ assert.deepEqual((await f.owner.users()).find(u=>u.id===seller.user.id).calcCompanies,[f.noord]);
+ assert.deepEqual((await seller.offers()).companies.map(c=>c.id),[f.noord]);
+ ok(await f.owner.action('user.update',{userId:seller.user.id,role:'hoofdbeheerder',companyId:''}));
+ const promoted=(await f.owner.users()).find(u=>u.id===seller.user.id);
+ assert.equal(promoted.visibleCompanyIds,undefined);
+ assert.deepEqual(promoted.calcCompanies.sort(),[f.noord,f.zuid].sort());
+ ok(await f.owner.action('user.update',{userId:seller.user.id,role:'calculator',companyId:f.noord}));
+ const demoted=(await f.owner.users()).find(u=>u.id===seller.user.id);
+ assert.equal(demoted.visibleCompanyIds,undefined);
+ assert.deepEqual(demoted.calcCompanies,[f.noord]);
+ assert.equal(demoted.menuAccess,undefined);
 });

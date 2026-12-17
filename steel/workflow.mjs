@@ -11,7 +11,7 @@ import {steelIdentity} from './identity.mjs';
 import {createMailer} from './mail.mjs';
 import {createEmailSettings,emailTrajectories} from './email-settings.mjs';
 import {sentOfferImport} from './sent-offers.mjs';
-import {hasCompanyScope,withinCompanyScope,isNavigationAdmin,hasRouteAccess} from '../public/model.mjs';
+import {hasCompanyScope,withinCompanyScope,isNavigationAdmin,hasRouteAccess,visibleCompanyIds} from '../public/model.mjs';
 
 export const steelRoles=['verkoper','calculator','projectleider','bedrijfsbeheerder','administratie','zzp','inspecteur'];
 export const tasks=['aanvragen','calculeren','verzenden','gunnen','plannen','melding'];
@@ -111,14 +111,15 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
    */
   function calcCompanies(u){
     if(!u)return [];
-    const companies=readState().companies.filter(c=>withinCompanyScope(u,c.id));
-    if(chief(u))return companies.map(c=>c.id);
+    const companies=visibleCompanyIds(u,readState().companies);
+    if(chief(u))return companies;
     const grant=grants(u);
     const ids=Array.isArray(grant.calc)?grant.calc:[...(grant.companies||[]),u.companyId];
-    return [...new Set(ids.filter(id=>companies.some(c=>c.id===id)))];
+    return [...new Set(ids.filter(id=>companies.includes(id)))];
   }
   /** Mag deze gebruiker dit bedrijf zien? Niet toegewezen betekent: geen offertes en calculaties. */
-  const assigned=(u,cid)=>!!u&&!!cid&&(hasCompanyScope(u)?withinCompanyScope(u,cid):chief(u)||calcCompanies(u).includes(cid));
+  const assigned=(u,cid)=>!!u&&!!cid&&calcCompanies(u).includes(cid);
+  const projectAssigned=(u,cid)=>!!u&&!!cid&&(hasCompanyScope(u)?withinCompanyScope(u,cid):assigned(u,cid));
   function allowed(u,cid,task){
     if(!u||!cid||!withinCompanyScope(u,cid))return false;
     const route={aanvragen:'offers',calculeren:'calculator',verzenden:'offers',gunnen:'offers',plannen:'projects',melding:'dashboard'}[task];
@@ -126,7 +127,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(['aanvragen','calculeren'].includes(task)&&!moduleEnabled(cid,'ST')&&!moduleEnabled(cid,'DV'))return false;
     if(task==='plannen'&&!moduleEnabled(cid,'planning'))return false;
     if(chief(u))return true;
-    if(!assigned(u,cid))return false;
+    if(!(task==='plannen'||task==='melding'?projectAssigned(u,cid):assigned(u,cid)))return false;
     const grant=grants(u);
     const roles=grant.roles||[u.role];
     // Is er bij Gebruikers een keuze vastgelegd, dan beslist die over calculeren;
@@ -137,11 +138,17 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   /** Vastleggen voor welke bedrijven iemand mag calculeren (pagina Gebruikers). */
   function setCalcCompanies(user,ids){
-    const known=readState().companies.map(c=>c.id);
+    const known=visibleCompanyIds(user,readState().companies);
     const calc=[...new Set(ids.filter(id=>known.includes(id)))];
     const grant=grants(user);
     run('INSERT INTO steel_access VALUES(?,?) ON CONFLICT(user) DO UPDATE SET json=excluded.json',user.id,JSON.stringify({...grant,calc}));
     return calc;
+  }
+  function pruneCalcCompanies(user,visible){
+    const grant=grants(user);
+    if(Array.isArray(grant.calc))grant.calc=grant.calc.filter(cid=>visible.includes(cid));
+    if(Array.isArray(grant.companies))grant.companies=grant.companies.filter(cid=>visible.includes(cid));
+    if(Object.keys(grant).length)run('INSERT INTO steel_access VALUES(?,?) ON CONFLICT(user) DO UPDATE SET json=excluded.json',user.id,JSON.stringify(grant));
   }
   db.exec('CREATE TABLE IF NOT EXISTS steel_loss_choices(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL)');
   function lossChoices(){
@@ -295,7 +302,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   db.exec("CREATE INDEX IF NOT EXISTS steel_loss_event_dates ON steel_events(job,at) WHERE event GLOB 'Niet gekregen · *'");
   function event(job,u,action,to=''){run('INSERT INTO steel_events(job,at,actor,event,email) VALUES(?,?,?,?,?)',job,ts(),u.name,action,to);}
   function context(u,cid,route){
-    if(!chief(u)&&cid!==u.companyId||!hasRouteAccess(u,route))fail(403,'Geen toegang tot dit bedrijfsdossier.');
+    if(!chief(u)&&cid!==u.companyId||!hasRouteAccess(u,route)||route==='offers'&&!assigned(u,cid))fail(403,'Geen toegang tot dit bedrijfsdossier.');
   }
   const number=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
   function text(v,n){if(typeof v!=='string'||!v.trim()||v.trim().length>n)fail(400,'Controleer de ingevulde tekst.');return v.trim();}
@@ -423,10 +430,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       UNION ALL SELECT 1 FROM steel_dv_upsells WHERE offer=? OR project=?
       UNION ALL SELECT 1 FROM steel_mail WHERE job=? LIMIT 1`,j.id,j.id,j.id,j.id,j.id);
   }
-  function state(u){
+  function state(u,view=''){
     const s=readState(),admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     // Alleen bedrijven waarvoor deze gebruiker mag calculeren; de rest blijft verborgen.
-    const configs=s.companies.filter(c=>assigned(u,c.id)).map(c=>{
+    const configs=s.companies.filter(c=>assigned(u,c.id)||view!=='offers'&&hasRouteAccess(u,'projects')&&projectAssigned(u,c.id)).map(c=>{
       const cfg=settings(c.id),own=chief(u)||u.companyId===c.id||hasCompanyScope(u)&&withinCompanyScope(u,c.id);
       return {id:c.id,name:c.name,lossReasons:lossChoices(),allowed:tasks.filter(t=>allowed(u,c.id,t)),mapped:!!cfg.nativeId,...(own?{threshold:cfg.threshold,sender:cfg.sender}:{}),...(admin?{config:cfg}:{})};
     });
@@ -959,6 +966,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const target=s.users.find(v=>v.id===p.user&&v.status==='actief');
       const extra=p.companies===undefined?null:p.companies;
       if(!target||chief(target)||!Array.isArray(p.roles)||extra&&!Array.isArray(extra)||p.roles.some(x=>!steelRoles.includes(x))||extra?.some(id=>!s.companies.some(c=>c.id===id)))fail(400,'Controleer de gekozen gebruiker en rechten.');
+      if(extra?.some(id=>!visibleCompanyIds(target,s.companies).includes(id)))fail(400,'Maak een bedrijf eerst zichtbaar voordat je calculatierechten toewijst.');
       // De calculatiebedrijven staan bij Gebruikers; dit formulier laat ze ongemoeid.
       const grant=grants(target);
       transaction(()=>{run('INSERT INTO steel_access VALUES(?,?) ON CONFLICT(user) DO UPDATE SET json=excluded.json',target.id,JSON.stringify({...grant,roles:[...new Set(p.roles)],companies:[...new Set(extra??grant.companies??[])]}));
@@ -1607,6 +1615,6 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
   };
-  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail,installation};
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,pruneCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail,installation};
 }
 

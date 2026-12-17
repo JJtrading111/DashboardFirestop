@@ -54,7 +54,7 @@ test('menu grants preserve the chief-only routes without changing role or compan
 
 test('DV templates are administered by a chief with access to settings and all companies',()=>{
  assert.equal(hasRouteAccess(user('hoofdbeheerder'),'dv-offer-texts'),true);
- assert.equal(hasRouteAccess(user('hoofdbeheerder',{visibleCompanyIds:['c-noord']}),'dv-offer-texts'),false);
+ assert.equal(hasRouteAccess(user('hoofdbeheerder',{visibleCompanyIds:['c-noord']}),'dv-offer-texts'),true);
  assert.equal(hasRouteAccess(user('hoofdbeheerder',{menuAccess:{settings:false,'dv-offer-texts':true}}),'dv-offer-texts'),false);
 });
 
