@@ -30,7 +30,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   let data = null, company = remembered(), stage = 'alle', kind = 'alle', query = '';
   let openId = null, detail = null, loading = false, busy = false, message = '', newLink = null;
   let draft = null; // concept van een onderdeel tijdens het inspecteren
-  let destroyed = false;
+  let destroyed = false, mailNotice = '';
 
   const companyName = id => data?.companies.find(c => c.id === id)?.name ?? '';
   const stageName = key => data?.stages.find(([k]) => k === key)?.[1] ?? key;
@@ -42,7 +42,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     stage = 'alle'; draw();
   }
   async function call(path, options = {}) {
-    busy = true; message = ''; draw();
+    busy = true; message = ''; mailNotice = ''; draw();
     try { return await api(path, options); }
     catch (error) { message = error.message; return null; }
     finally { busy = false; }
@@ -63,7 +63,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     if (!detail) openId = null;
     draw(); root.scrollIntoView?.({block:'start'});
   }
-  function close() { openId = null; detail = null; newLink = null; draft = null; message = ''; draw(); void refresh(); }
+  function close() { mailNotice = ''; openId = null; detail = null; newLink = null; draft = null; message = ''; draw(); void refresh(); }
 
   function companyChips() {
     if (!data || data.companies.length < 2) return '';
@@ -152,6 +152,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
         <h1>${esc(d.objectName)}</h1><p>${esc([d.address,d.city].filter(Boolean).join(', ')) || 'Nog geen adres'}${d.contactName ? ' · ' + esc(d.contactName) : ''}</p></div></div>
       <ol class="mt-steps" aria-label="Voortgang">${stages.map(([key,label],i) => `<li class="${i < at ? 'done' : i === at ? 'current' : ''}"><span>${i < at ? '✓' : i + 1}</span>${esc(label)}</li>`).join('')}</ol>
       ${message ? `<p class="mt-error" role="alert">${esc(message)}</p>` : ''}
+      ${mailNotice?`<p class="muted" role="status">${esc(mailNotice)}</p>`:''}
       <section class="panel mt-next"><div><strong>Volgende stap: ${esc(d.next.label)}</strong><span class="${d.next.late ? 'mt-late' : 'muted'}">${d.next.due ? day(d.next.due) + ' · ' + relative(daysUntil(d.next.due)) : ''}</span></div><div class="mt-actions">${stageActions(d)}</div></section>
       <div class="mt-columns"><div class="mt-col">
       <section class="panel"><div class="panel-head"><h2>Gegevens</h2></div><form class="panel-body" data-edit>
@@ -265,7 +266,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
       const next = await call('/api/maintenance/' + detail.id, {method:'POST', body:{
         action:'sendLink',token:newLink.token,from:detail.mailFrom,to:detail.contactEmail
       }});
-      if(next){detail=next;newLink=null;message='De mail is aangeboden bij de mailprovider.';void refresh();}
+      if(next){detail=next;newLink=null;mailNotice='De mail is aangeboden bij de mailprovider.';void refresh();}
       return draw();
     }
     if (target.dataset.copy && newLink) {

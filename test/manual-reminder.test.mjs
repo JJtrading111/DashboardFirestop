@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {createCallList} from '../call-list.mjs';
 import {steelWorkflow} from '../steel/workflow.mjs';
 
 test('een handmatige herinnering gebruikt het eigen sjabloon en stelt dezelfde automatische stap uit',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  createCallList({db});
   const company={id:'a',name:'Testbedrijf'};
   const user={id:'u-admin',role:'hoofdbeheerder',name:'Beheerder'};
   const mail=[];

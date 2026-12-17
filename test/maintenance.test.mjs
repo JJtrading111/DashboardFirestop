@@ -141,6 +141,8 @@ test('een onderhoudsofferte gebruikt de geteste afzender en registreert de e-mai
     objectName:'School',kind:'DV',contactEmail:'klant@example.test',offerNumber:'26052',offerAmountCents:10000
   }}}));
   const action=(action,data={})=>f.request('/api/maintenance/'+d.id,{method:'POST',body:{action,...data}});
+  const invited=ok(await action('advance',{version:d.version,stage:'uitgenodigd'}));
+  ok(await action('advance',{version:invited.version,stage:'ingepland',plannedAt:'2026-12-17T09:00'}));
   const inspected=ok(await action('part',{location:'Kelder',verdict:'afkeur',reasons:['Niet rookdicht'],photos:[jpeg]}));
   const report=ok(await action('advance',{version:inspected.version,stage:'rapportage'}));
   ok(await action('advance',{version:report.version,stage:'calculatie'}));

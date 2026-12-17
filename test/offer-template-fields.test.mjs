@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {createCallList} from '../call-list.mjs';
 import {steelWorkflow} from '../steel/workflow.mjs';
 import {mailFields,mailText,offerMailHtml,reminderKinds} from '../public/offer-mail.mjs';
 
 test('Sjabloonvelden gebruiken de verzonden versie en de juiste ontvanger',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  createCallList({db});
   const transaction=fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}};
   const user={id:'u-admin',role:'hoofdbeheerder',name:'Beheer',companyId:'a',status:'actief'};
   const org={companies:[{id:'a',name:'Firestop'}],users:[user],leads:[],callLog:[],workspaces:{}};
