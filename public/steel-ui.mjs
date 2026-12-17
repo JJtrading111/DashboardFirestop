@@ -740,7 +740,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       this.offerDialogId=null;this.preparation=null;this.msg('Je hebt geen toegang meer tot het bedrijf van deze aanvraag.');return;
     }
     this.offerDialogId=id;
-    const canEdit=job&&(job.canManageOffer||this.offerCompanies.some(c=>c.id===job.company));
+    const canEdit=!!job?.canFollowOffer;
     dialog.classList.toggle('offer-detail',!!job);
     dialog.classList.toggle('new-offer-dialog',!job);
     if(job){showOfferDetail(this,dialog,job,canEdit);return;}

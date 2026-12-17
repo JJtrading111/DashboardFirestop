@@ -95,6 +95,38 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   const seller=browser(app);await seller.request('/api/auth/activate',{token:invite.token,name:'Verkoper test',password});
   assert.equal((await seller.request('/api/state')).state.offerMonitor,undefined);
 });
+test('zichtbare offertes kunnen worden opgevolgd zonder aanvraagrechten',async t=>{
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password});
+  t.after(()=>app.close());
+  const admin=browser(app);await admin.request('/api/auth/login',{email:'beheer@example.test',password});
+  const own='c-noord', visible=(await admin.cmd(own,'company.create',{name:'Zichtbaar bedrijf'})).company.id;
+  const hidden=(await admin.cmd(own,'company.create',{name:'Afgeschermd bedrijf'})).company.id;
+  const make=company=>admin.act(company,'createOffer',{offerType:'ST',requestType:'opdracht',name:'Offerte',customer:'Voorbeeld'});
+  const [a,b,c]=await Promise.all([make(own),make(visible),make(hidden)]);
+  const invite=await admin.cmd(own,'invitation.create',{name:'Calculator',email:'calc@example.test',companyId:own,role:'calculator'});
+  const viewer=browser(app);
+  const {user}=await viewer.request('/api/auth/activate',{token:invite.token,name:'Calculator',password});
+  await admin.cmd(own,'user.menu-access',{userId:user.id,permissions:{offers:true}});
+  await admin.cmd(own,'user.visible-companies',{userId:user.id,companies:[own,visible]});
+  const state=await viewer.state();
+  assert.ok(state.jobs.find(job=>job.id===a.id)?.canFollowOffer);
+  assert.ok(state.jobs.find(job=>job.id===b.id)?.canFollowOffer);
+  assert.ok(!state.jobs.some(job=>job.id===c.id));
+  assert.ok(!state.companies.find(company=>company.id===visible).allowed.includes('aanvragen'));
+  const day='2026-12-17';
+  const contact={id:randomUUID(),day,kind:'note',note:'Belafspraak'};
+  const saved=await viewer.act(visible,'saveOfferContact',{job:b.id,contact});
+  assert.equal(saved.contact.status,'added');
+  assert.equal(saved.history.entries.find(row=>row.id===contact.id).note,contact.note);
+  const date='2026-12-18';
+  const result=await viewer.act(visible,'updateOffer',{job:b.id,customer:'Voorbeeld',requestType:'opdracht',contactDate:date});
+  assert.equal(result.offer.contactDate,date);
+  await viewer.act(visible,'updateOffer',{job:b.id,manualAmount:'150'},403);
+  await viewer.act(visible,'reportOfferLost',{job:b.id,reason:'Prijs te hoog'},403);
+  await viewer.act(hidden,'saveOfferContact',{job:c.id,contact},403);
+  await viewer.act(hidden,'updateOffer',{job:c.id,contactDate:date},403);
+});
+
 test('verzonden offerte wordt eenmaal een planbaar project voor het afgesproken bedrag',async t=>{
   const row={calc:7,nativeId:17,name:'Test opdracht',customer:'Testklant',calculatorName:'Testcalculator',registeredAt:'2026-12-04T10:00:00Z'};
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password,

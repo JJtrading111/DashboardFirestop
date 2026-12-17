@@ -38,6 +38,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
   const pdf=job.uploadedOffer?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&uploaded=1':job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
   const active=!job.closed&&!job.won;
   const canChangePrice=active&&job.canEditAmount;
+  const canReportLoss=company.allowed.includes('aanvragen');
   const pdfButton=url=>documentLink('Offerte openen',job.uploadedOffer?'Geüploade PDF':url?'PDF · versie '+job.version:'Nog geen PDF toegevoegd',url);
   const amountValue=cents=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
   const money=cents=>cents==null?'—':currency.format(cents/100);
@@ -71,8 +72,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
       </div>
     </div>
     <footer class="offer-wide-footer"><div class="offer-footer-actions">
-      <button type="button" data-loss ${canEdit&&active?'':'hidden'}>Offerte niet gekregen</button>
-      ${canEdit&&job.lossReason&&!job.won&&host.view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}
+      <button type="button" data-loss ${canReportLoss&&active?'':'hidden'}>Offerte niet gekregen</button>
+      ${(job.canManageOffer||canReportLoss)&&job.lossReason&&!job.won&&host.view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}
       ${(job.sentCalc||job.canAcceptManual)&&active&&company.allowed.includes('gunnen')?'<button type="button" data-accept>Offerte akkoord</button>':''}
       ${job.calc&&active&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}
       ${canChangePrice?'<button type="button" data-change-price>Prijs wijzigen</button>':''}

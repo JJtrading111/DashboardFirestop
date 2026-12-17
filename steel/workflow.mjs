@@ -398,6 +398,11 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     });
   }
   function minutes(cid,jid){return hours(cid).used(jid);}
+  const seesCompanyOffers=(u,cid)=>assigned(u,cid)&&hasRouteAccess(u,'offers')&&
+    (chief(u)||u.companyId===cid||hasCompanyScope(u));
+  const requireOfferFollowup=(u,cid)=>{
+    if(!seesCompanyOffers(u,cid))fail(403,'Geen toegang tot deze offerte.');
+  };
   const managesOffer=(u,cid)=>hasRouteAccess(u,'offers')&&assigned(u,cid)&&(chief(u)||u.role==='bedrijfsbeheerder');
   function manualOffer(j){
     return !j.version&&!one(`SELECT 1 FROM steel_sent_offers WHERE job=?
@@ -421,7 +426,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const userNames=new Map(s.users.map(user=>[user.id,user.name]));
     for(const c of configs){
       const own=chief(u)||u.companyId===c.id||hasCompanyScope(u)&&withinCompanyScope(u,c.id);
-      const sales=own&&hasRouteAccess(u,'offers'),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
+      const sales=seesCompanyOffers(u,c.id),project=own&&hasRouteAccess(u,'projects'),showAlert=allowed(u,c.id,'melding');
       if(!sales&&!project&&!showAlert&&!canCalculate(u,c.id))continue;
       for(const row of query(`SELECT j.*,(SELECT status FROM steel_project_status WHERE job=j.id) AS projectStatus,site.street,site.number,site.zip,site.city,site.lat,site.lng,pd.start_date AS projectStart,pd.end_date AS projectEnd,(SELECT project FROM steel_dv_upsells WHERE offer=j.id) AS upsellProject,(SELECT a.cents FROM steel_accepted_offers a WHERE a.job=j.id) AS acceptedCents,v.created AS offerCreated,v.cents,v.minutes,coalesce(v.calc,x.calc) AS calc,
         (SELECT p.calculatorId FROM calculation_preparations p WHERE p.offerId=j.id AND p.company=j.company) AS assignedCalculator,
@@ -457,7 +462,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const {assignedCalculator,sentCalculator,...offer}=row;
         const offerMail=c.allowed.includes('verzenden')?offerMailSender(c.id,row.offerType,u.id):null;
         const calculatorName=userNames.get(assignedCalculator)||sentCalculator||null;
-        jobs.push({...offer,...followup,calculatorName,...(offerMail?{mailFrom:offerMail.sender?.email||'',mailBlocked:offerMail.error||''}:{}),canAcceptManual:manual&&['ST','DV'].includes(row.offerType),uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manual,canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||!followup.restored&&contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
+        jobs.push({...offer,...followup,canFollowOffer:true,calculatorName,...(offerMail?{mailFrom:offerMail.sender?.email||'',mailBlocked:offerMail.error||''}:{}),canAcceptManual:manual&&['ST','DV'].includes(row.offerType),uploadedOffer:one('SELECT name FROM steel_uploaded_offers WHERE job=?',row.id)?.name,canManageOffer:managesOffer(u,c.id),canEditAmount:managesOffer(u,c.id)&&manual,canMoveOffer:managesOffer(u,c.id)&&movableOffer(row),ownCompany:c.name,sourceCustomerRef:hasRouteAccess(u,'customers')?row.sourceCustomerRef:null,sourceContactRef:hasRouteAccess(u,'customers')?row.sourceContactRef:null,customerRef:hasRouteAccess(u,'customers')?row.customerRef:null,customer,used,alert:showAlert&&over,handled:handled?.handled||null,contacts,deliveries,issued:issued||!!row.sentCalc,issuedCents:issuedVersion?.cents??(row.sentVersion===row.version?row.cents:null),closed:!!followup.lossReason||!followup.restored&&contacts.length>0&&contacts.every(x=>x.closed),events:query('SELECT at,actor,event,email FROM steel_events WHERE job=? ORDER BY id DESC LIMIT 60',row.id)});
       }
     }
     for(const job of jobs){
@@ -1177,7 +1182,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return offerHistory();
     }
     if(p.action==='saveOfferContact'){
-      if(!managesOffer(u,cid))need(u,cid,'aanvragen');
+      requireOfferFollowup(u,cid);
       const contact=transaction(()=>history.record(j.id,u,p.contact));
       return {contact,history:offerHistory()};
     }
@@ -1240,7 +1245,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(p.action==='updateOffer'){
       const manage=managesOffer(u,cid),move=p.targetCompany&&p.targetCompany!==cid;
-      if(!manage)need(u,cid,'aanvragen');
+      requireOfferFollowup(u,cid);
       if((move||p.offerPdf!==undefined)&&!manage)fail(403,'Alleen beheerders kunnen het bedrijf of de offerte-pdf wijzigen.');
       if(move&&(!s.companies.some(company=>company.id===p.targetCompany)||!managesOffer(u,p.targetCompany)))fail(403,'Geen toegang tot het gekozen bedrijf.');
       let pdf,fileName;
@@ -1285,7 +1290,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         if(role&&role!==person.contactRole&&!customerStore.schema().contact.find(field=>field.key==='role')?.options.some(([value,,hidden])=>value===role&&!hidden))
           fail(400,'Kies een geldige functie.');
         run('INSERT INTO steel_offer_followup(job,contactName,phone,email,note,contactRole) VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET contactName=excluded.contactName,phone=excluded.phone,email=excluded.email,note=excluded.note,contactRole=excluded.contactRole',j.id,name,phone,address,Object.hasOwn(p,'note')?note:person.note??null,role);
-        if(ref&&name&&hasRouteAccess(u,'customers')&&customerStore.linkedName(ref))
+        if(ref&&name&&(manage||allowed(u,cid,'aanvragen'))&&hasRouteAccess(u,'customers')&&customerStore.linkedName(ref))
           customerStore.rememberOfferContact(ref,{name,phone,email:address,role,updateRole:role!==person.contactRole});
         const label=value=>value[0].toUpperCase()+value.slice(1);
         const change=(title,value)=>title+(value?' gewijzigd naar '+value:' verwijderd');
