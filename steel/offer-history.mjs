@@ -4,6 +4,10 @@ const localDay = new Intl.DateTimeFormat('sv-SE', {timeZone:'Europe/Amsterdam', 
 const dayLabel = new Intl.DateTimeFormat('nl-NL', {timeZone:'UTC', weekday:'short', day:'numeric', month:'short', year:'numeric'});
 const types = new Set(['spoken', 'no-answer', 'email', 'note']);
 const editPeriod = 10 * 60 * 1000;
+const dayMs = 86_400_000;
+const logEntry = ({id,at,actor,event,...details}) => ({...details,id:'log-'+id,at,day:localDay.format(at),saved:at,actor,
+  event:event.replace(/^Niet gekregen · (?:Andere reden · )?/, 'Offerte gemeld als niet gekregen · ')
+    .replace(/^Prioriteit(?= (?:gewijzigd naar (?:Laag|Gemiddeld|Hoog)|verwijderd)$)/, 'Kans')});
 const systemDescription = /^(?:Offertedossier aangemaakt$|Opgenomen vanuit Offerte verzonden$|Status gewijzigd naar |Volgend contactmoment |Aanbesteding \/ opdracht gewijzigd |Prioriteit gewijzigd |Verwachte uitvoerweek gewijzigd |Contactpersoon gewijzigd |Eigen bedrijf gewijzigd |Offertebedrag excl\. btw: |Offerte geaccepteerd voor project|Offerte overgezet naar |Offerte-pdf toegevoegd ·|Niet gekregen · |Teruggezet naar Offertes · |Bellijst — |Contactgegevens aangepast via bellijst$|DV-upsell aangemaakt |Offerteversie \d+ vastgelegd$|Inschrijver toegevoegd voor opvolging$|Offerte(?:herinnering)? per e-mail verstuurd vanaf |Opdracht gegund$|Afgewezen$|(?:Automatische|Handmatige) offerteherinnering verzonden aan |Verzending opnieuw ingepland$|Ingepland op |Projectstatus gewijzigd |Project ingepland |Interne projectnotitie toegevoegd$|Meerwerk(?:regel|-PDF) |Factuur |Werkadres |Urenmelding afgehandeld$|Inkooporder |.* vastgelegd: )/;
 
 export function createOfferHistory(db, transaction, fail) {
@@ -52,11 +56,31 @@ export function createOfferHistory(db, transaction, fail) {
     const latest = one('SELECT id,saved FROM steel_offer_contact_history WHERE job=? AND user=? ORDER BY saved DESC,rowid DESC LIMIT 1',job,user);
     const logs = query(`SELECT e.id,e.at,e.actor,e.event FROM steel_events e WHERE e.job=?
       AND NOT EXISTS(SELECT 1 FROM steel_offer_contact_history h WHERE h.legacy_event=e.id) ORDER BY e.id DESC`, job)
-      .map(row => ({...row, id:'log-'+row.id, day:localDay.format(row.at), saved:row.at,
-        event:row.event.replace(/^Niet gekregen · (?:Andere reden · )?/, 'Offerte gemeld als niet gekregen · ')
-          .replace(/^Prioriteit(?= (?:gewijzigd naar (?:Laag|Gemiddeld|Hoog)|verwijderd)$)/, 'Kans')}));
+      .map(logEntry);
     logs.push({id:'registered', day:localDay.format(registered), saved:registered, actor:company, event:'Geregistreerd'});
     return {entries:[...contacts.map(({user,...row})=>row),...logs], edit:ticket(job,user,latest,now), today:localDay.format(now)};
+  }
+  function recent(jobs, now=Date.now()) {
+    const today=localDay.format(now), midnight=Date.parse(today);
+    const days=Array.from({length:7},(_,i)=>new Date(midnight-(6-i)*dayMs).toISOString().slice(0,10));
+    const firstDay=days[0], jobsById=new Map(jobs.map(job=>[job.id,job]));
+    const ids=JSON.stringify([...jobsById.keys()]);
+    const contacts=query(`SELECT id,job,actor,kind,day,note,saved FROM steel_offer_contact_history
+      WHERE job IN (SELECT value FROM json_each(?)) AND day BETWEEN ? AND ? AND saved<=?`,ids,firstDay,today,now);
+    const logs=query(`SELECT e.id,e.job,e.at,e.actor,e.event FROM steel_events e
+      WHERE e.job IN (SELECT value FROM json_each(?)) AND e.at BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM steel_offer_contact_history h WHERE h.legacy_event=e.id)`,
+        ids,Date.parse(firstDay)-dayMs,now).map(logEntry).filter(row=>row.day>=firstDay);
+    for(const job of jobs){
+      const day=localDay.format(job.registered);
+      if(day>=firstDay&&job.registered<=now)logs.push({id:'registered-'+job.id,job:job.id,day,saved:job.registered,actor:job.ownCompany,event:'Geregistreerd'});
+    }
+    const perDay=new Map(days.map(day=>[day,0]));
+    for(const {day} of contacts)perDay.set(day,perDay.get(day)+1);
+    const entries=[...contacts,...logs].sort((a,b)=>b.day.localeCompare(a.day)||b.saved-a.saved||a.id.localeCompare(b.id))
+      .map(({job,...row})=>{const {company,name,number}=jobsById.get(job);return {...row,job,company,name,number};});
+    return {entries,today,todayCount:entries.filter(row=>row.day===today).length,
+      counts:{all:entries.length,contact:contacts.length,log:logs.length},days:[...perDay].map(([day,count])=>({day,count}))};
   }
   function record(job, user, draft, now = Date.now()) {
     if (draft == null) return {status:null, edit:null};
@@ -100,5 +124,5 @@ export function createOfferHistory(db, transaction, fail) {
     return 'Volgend contactmoment verzet van '+dayLabel.format(new Date(old))+' naar '+dayLabel.format(new Date(next));
   }
 
-  return {read, record, recordNote, contactDateChange};
+  return {read, recent, record, recordNote, contactDateChange};
 }

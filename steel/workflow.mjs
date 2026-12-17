@@ -1,4 +1,5 @@
 import {createOfferHistory} from './offer-history.mjs';
+import {offerContactGroup,offerRow} from '../public/offers-overview.mjs';
 import {preparationAttention} from './preparation-attention.mjs';
 import {createPurchaseOrders} from './purchase-orders.mjs';
 import {geocode} from '../uren/db/clock.mjs';
@@ -168,15 +169,23 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const numbers=offerNumbering({db,settings,fail});
   const preparations=preparationQueue(db,customerStore,fail,numbers);
   const attention=preparationAttention({db,readState,canCalculate,fail,now:ts});
-  function offerMonitor(user, appState){
-    if(!chief(user)||!hasRouteAccess(user,'dashboard'))return undefined;
-    const showOffers=hasRouteAccess(user,'offers');
+  function preparationFollowUps(user,s,companies=s.companies){
+    const names=new Map(s.users.map(member=>[member.id,member.name]));
+    const rows=preparations.list(companies.filter(company=>canCalculate(user,company.id))).rows.filter(row=>row.followUp)
+      .map(({id,name,company,followUp,calculatorId,offerNumber})=>({id,name,company,followUp,calculator:names.get(calculatorId)||'',offerNumber}))
+      .sort((a,b)=>a.followUp.localeCompare(b.followUp));
+    return {today:projectDay.format(ts()),rows};
+  }
+  function offerMonitor(user, appState,{includeOffers=true}={}){
+    if(!hasRouteAccess(user,'dashboard'))return undefined;
+    const showOffers=includeOffers&&hasRouteAccess(user,'offers');
     const showPreparations=hasRouteAccess(user,'nieuw')&&hasRouteAccess(user,'calculator');
     if(!showOffers&&!showPreparations)return undefined;
     const companies=appState.companies.filter(c=>withinCompanyScope(user,c.id));
     const today=projectDay.format(ts());
     const amounts=()=>({count:0,cents:0,unpriced:0});
-    const offerSummary=()=>({...amounts(),applicants:[]});
+    const offerSummary=()=>({...amounts(),applicants:[],contactGroups:Object.fromEntries(
+      ['overdue','today','week','later','undated'].map(key=>[key,{count:0,cents:0}]))});
     const backlog=()=>({count:0,overdue:[]});
     const byOfferType=make=>({ST:make(),DV:make()});
     const result={companies:companies.map(({id})=>({id,
@@ -190,7 +199,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const currentNames=new Map();
       const applicantNameKey=name=>name.normalize('NFKC').trim().toLocaleLowerCase('nl-NL').replace(/\s+/g,' ');
       const sortApplicants=(a,b)=>b.cents-a.cents||b.count-a.count||a.name.localeCompare(b.name,'nl');
-      for(const row of query(`SELECT j.company,j.lead,o.kind,coalesce(o.customer_ref,sc.customer_ref) AS customerRef,
+      for(const row of query(`SELECT j.company,j.lead,o.kind,o.contact_date AS contactDate,coalesce(o.customer_ref,sc.customer_ref) AS customerRef,
         coalesce(nullif(o.customer,''),nullif(x.customer,'')) AS applicant,
         coalesce((SELECT ver.cents FROM steel_versions ver WHERE ver.job=j.id AND EXISTS
           (SELECT 1 FROM steel_mail m WHERE m.job=ver.job AND m.v=ver.v AND m.kind='offerte' AND m.status='aangeboden')
@@ -202,13 +211,18 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND nullif(f.lossReason,'') IS NOT NULL)
           AND (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
             OR NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
-            OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))`,JSON.stringify(companies.map(({id})=>id)))){
+            OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))`,JSON.stringify(companies.filter(c=>seesCompanyOffers(user,c.id)).map(c=>c.id)))){
         if(row.customerRef&&!currentNames.has(row.customerRef))currentNames.set(row.customerRef,customerStore.linkedName(row.customerRef));
         const name=currentNames.get(row.customerRef)||row.applicant||leadNames.get(row.lead)||'';
         const key=row.customerRef?'id:'+row.customerRef:'name:'+applicantNameKey(name);
         const applicants=groups.get(row.company);
         if(!applicants.has(key))applicants.set(key,{name:name||'Aanvrager onbekend',...amounts(),byType:byOfferType(amounts)});
         const applicant=applicants.get(key),offers=byCompany.get(row.company).offers;
+        const group=offerContactGroup(row.contactDate,today);
+        for(const target of [offers,offers.byType[row.kind]].filter(Boolean)){
+          target.contactGroups[group].count++;
+          target.contactGroups[group].cents+=row.cents??0;
+        }
         for(const target of [offers,applicant,offers.byType[row.kind],applicant.byType[row.kind]].filter(Boolean)){
           target.count++;
           if(row.cents==null)target.unpriced++;
@@ -240,7 +254,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
     if(showPreparations){
-      for(const {id,company,kind,name,applicant,deadline} of preparations.list(companies).rows){
+      for(const {id,company,kind,name,applicant,deadline} of preparations.list(companies.filter(c=>chief(user)||canCalculate(user,c.id))).rows){
         const summary=byCompany.get(company).preparations;
         for(const group of [summary,summary.byType[kind]]){
           group.count++;
@@ -249,6 +263,21 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
     return result;
+  }
+  function controlekamerOfferNotes(user, companies, now){
+    const visible=companies.filter(company=>seesCompanyOffers(user,company.id));
+    const companyNames=new Map(visible.map(({id,name})=>[id,name]));
+    const offers=query(`SELECT j.id,j.name,j.company,j.created,o.kind AS offerType,o.sequence AS offerSequence,
+        o.official_number AS offerNumber,coalesce(x.registered,j.created) AS registered
+      FROM steel_jobs j LEFT JOIN steel_offer_details o ON o.job=j.id
+      LEFT JOIN steel_sent_offers x ON x.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id
+      WHERE j.company IN (SELECT value FROM json_each(?)) AND j.won IS NULL
+        AND ((nullif(f.lossReason,'') IS NOT NULL AND ?)
+          OR (nullif(f.lossReason,'') IS NULL AND (f.restored=1
+            OR NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
+            OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))))`,
+      JSON.stringify([...companyNames.keys()]),Number(hasRouteAccess(user,'archive')));
+    return history.recent(offers.map(job=>({...job,ownCompany:companyNames.get(job.company),number:offerRow(job).number})),now);
   }
   function createDvUpsell(project,at,recipient=''){
     const source=one(`SELECT j.name,j.company,j.lead,o.customer_ref,o.customer,x.customer AS imported,
@@ -430,6 +459,32 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       UNION ALL SELECT 1 FROM steel_dv_upsells WHERE offer=? OR project=?
       UNION ALL SELECT 1 FROM steel_mail WHERE job=? LIMIT 1`,j.id,j.id,j.id,j.id,j.id);
   }
+  function steelReports(u,s,companies=s.companies){
+    const reports=[];
+    if(hasRouteAccess(u,'dashboard')&&hasRouteAccess(u,'reports')){
+      for(const company of companies.filter(c=>assigned(u,c.id)&&(chief(u)||c.id===u.companyId||hasCompanyScope(u)))){
+        const rows=query(`SELECT j.lead,j.won,x.calc AS sentCalc,
+          (SELECT v.cents FROM steel_versions v WHERE v.job=j.id AND (v.v=x.version OR EXISTS
+            (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden'))
+            ORDER BY v.v DESC LIMIT 1) AS issuedCents,
+          (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
+           OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0)
+           OR (x.calc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id))) AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.lossReason IS NOT NULL) AS hasOpenBid
+          FROM steel_jobs j LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.company=?`,company.id);
+        const processed=new Set(rows.map(j=>j.lead).filter(Boolean));
+        for(const call of s.callLog)if(call.companyId===company.id)processed.add(call.leadId);
+        for(const [lead,w] of Object.entries(s.workspaces[company.id]||{})){
+          if(w.ownerId||w.calls?.length||w.notes?.length||w.callbacks?.length||w.commitment||w.calculation||w.status&&w.status!==company.columns[0]?.id)processed.add(lead);
+        }
+        const sent=rows.filter(j=>j.issuedCents!=null||j.sentCalc),open=sent.filter(j=>!j.won&&j.hasOpenBid);
+        const won=sent.filter(j=>j.won).length;
+        reports.push({company:company.id,processed:processed.size,sent:sent.length,open:open.length,
+          ...(sent.some(j=>!j.lead)?{sentFromLeads:sent.filter(j=>j.lead).length}:{}),
+          openCents:open.reduce((n,j)=>n+(j.issuedCents||0),0),won,decided:sent.length-open.length});
+      }
+    }
+    return reports;
+  }
   function state(u,view=''){
     const s=readState(),admin=isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     // Alleen bedrijven waarvoor deze gebruiker mag calculeren; de rest blijft verborgen.
@@ -485,29 +540,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const info=one('SELECT * FROM steel_project_info WHERE job=?',job.id);
       if(info)Object.assign(job,{name:info.name,customer:info.customer,projectNumber:info.number,projectDescription:info.description});
     }
-    const reports=[];
-    if(hasRouteAccess(u,'dashboard')&&hasRouteAccess(u,'reports')){
-      for(const company of s.companies.filter(c=>assigned(u,c.id)&&(chief(u)||c.id===u.companyId||hasCompanyScope(u)))){
-        const rows=query(`SELECT j.lead,j.won,x.calc AS sentCalc,
-          (SELECT v.cents FROM steel_versions v WHERE v.job=j.id AND (v.v=x.version OR EXISTS
-            (SELECT 1 FROM steel_mail m WHERE m.job=v.job AND m.v=v.v AND m.kind='offerte' AND m.status='aangeboden'))
-            ORDER BY v.v DESC LIMIT 1) AS issuedCents,
-          (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
-           OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0)
-           OR (x.calc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id))) AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.lossReason IS NOT NULL) AS hasOpenBid
-          FROM steel_jobs j LEFT JOIN steel_sent_offers x ON x.job=j.id WHERE j.company=?`,company.id);
-        const processed=new Set(rows.map(j=>j.lead).filter(Boolean));
-        for(const call of s.callLog)if(call.companyId===company.id)processed.add(call.leadId);
-        for(const [lead,w] of Object.entries(s.workspaces[company.id]||{})){
-          if(w.ownerId||w.calls?.length||w.notes?.length||w.callbacks?.length||w.commitment||w.calculation||w.status&&w.status!==company.columns[0]?.id)processed.add(lead);
-        }
-        const sent=rows.filter(j=>j.issuedCents!=null||j.sentCalc),open=sent.filter(j=>!j.won&&j.hasOpenBid);
-        const won=sent.filter(j=>j.won).length;
-        reports.push({company:company.id,processed:processed.size,sent:sent.length,open:open.length,
-          ...(sent.some(j=>!j.lead)?{sentFromLeads:sent.filter(j=>j.lead).length}:{}),
-          openCents:open.reduce((n,j)=>n+(j.issuedCents||0),0),won,decided:sent.length-open.length});
-      }
-    }
+    const reports=steelReports(u,s);
     const workers=s.users.filter(a=>a.status==='actief'&&a.urenRole==='worker'&&hasRouteAccess(a,'uren')&&allowed(u,a.companyId,'plannen')).map(a=>({id:a.id,name:a.name,company:a.companyId}));
     return {companies:configs,jobs,reports,admin,workers,...(hasRouteAccess(u,'offer-settings')?{lossChoices:lossChoices(),firstFollowup:firstFollowup(),upsellDays:upsellDays(),mailCompanies:s.companies.filter(c=>withinCompanyScope(u,c.id)&&(chief(u)||c.id===u.companyId)).map(c=>({id:c.id,name:c.name,imageKeys:images.refs(c.id),series:numbers.forCompany(c.id),fallbackSender:(mail.graphReady?.()??mail.ready())?settings(c.id).sender:'',sender:senderFor(c.id)?.email||'',emailRouting:emailSettings.resolve(c.id,'ST')!==null,profile:profile(c.id)})),
       ...(isNavigationAdmin(u)?{senders:senders?.list()??[]}:{}),mailSetup:{service:mail.serviceReady?.()??false,graph:mail.graphReady?.()??mail.ready(),secrets:senders?.ready()??false}}:{}),mailReady:mail.ready(),...(hasRouteAccess(u,'offers')?{offerSyncDelayed:sentOffers.failed(),...(chief(u)&&!hasCompanyScope(u)?{pendingOffers:sentOffers.pending()}:{})}:{}),...(admin?{users:s.users.filter(x=>x.status==='actief').map(x=>({id:x.id,name:x.name,company:x.companyId,role:x.role,...grants(x)}))}:{})};
@@ -827,13 +860,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const fixed=attention.defaults(companies)[target];
         return transaction(()=>preparations.update(p.status==='wachten_op_stukken'&&fixed?{...p,calculatorId:fixed}:p,companies,u,calculators(target),members));
       }
-      if(p.action==='preparationFollowUps'){
-        const names=new Map(s.users.map(member=>[member.id,member.name]));
-        const rows=preparations.list(companies).rows.filter(row=>row.followUp)
-          .map(({id,name,company,followUp,calculatorId,offerNumber})=>({id,name,company,followUp,calculator:names.get(calculatorId)||'',offerNumber}))
-          .sort((a,b)=>a.followUp.localeCompare(b.followUp));
-        return {today:projectDay.format(ts()),rows};
-      }
+      if(p.action==='preparationFollowUps')return preparationFollowUps(u,s,companies);
       if(p.action==='preparationList')return {...preparations.list(companies),today:projectDay.format(ts()),
         calculators:Object.fromEntries(companies.map(c=>[c.id,calculators(c.id)])),
         previews:Object.fromEntries(companies.map(c=>[c.id,{ST:numbers.preview(c.id,'ST'),DV:numbers.preview(c.id,'DV')}])),
@@ -1615,6 +1642,6 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
   };
-  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,pruneCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail,installation};
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,pruneCalcCompanies,calculatorMail,offerMonitor,controlekamerOfferNotes,steelReports,requestCallOffer,requestCallCommitment,preparationFollowUps,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail,installation};
 }
 

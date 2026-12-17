@@ -1,5 +1,15 @@
 import {buildCallReport} from './call-report.mjs';
 
+export const controlekamerSections=Object.freeze([
+ ['actions','Nu doen'], ['kpis','Kerncijfers vandaag'], ['hours','Activiteit per uur'],
+ ['timeline','Wat gebeurt er?'], ['offer-notes','Offertenotities'], ['team','Belactiviteit team'],
+ ['signals','Signalen uit gesprekken'], ['pipeline','Pijplijn'], ['offers','Offertes per bedrijf'],
+]);
+
+export function orderedControlekamerSections(selected){
+ return controlekamerSections.map(([id])=>id).filter(id=>Array.isArray(selected)&&selected.includes(id));
+}
+
 const list=value=>Array.isArray(value)?value:[];
 const text=value=>typeof value==='string'?value.trim():'';
 const timestamp=value=>value instanceof Date?value.getTime():typeof value==='number'?value:typeof value==='string'&&value?Date.parse(value):NaN;
@@ -10,7 +20,7 @@ const dateLabel=new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',wee
 const partsAt=value=>Object.fromEntries(zone.formatToParts(value).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
 const localDay=value=>{const p=partsAt(value);return`${p.year}-${p.month}-${p.day}`;};
 const initials=name=>text(name).split(/\s+/).filter(Boolean).map(part=>Array.from(part)[0]).slice(0,2).join('').toLocaleUpperCase('nl-NL');
-const namedColors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
+const namedColors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0',hestia:'#C2388B','hestia brandpreventie':'#C2388B'};
 const companyColor=company=>namedColors[normalized(company.name).replace(/\s+b\.?v\.?$/,'')]||(/^#[0-9a-f]{6}$/i.test(company.color||'')?company.color:'#1F4FD8');
 const phrase=(count,singular,plural)=>count+' '+(count===1?singular:plural);
 const callbackSignal=value=>/\b(?:tb|terug\s*bellen)\b/i.test(text(value));

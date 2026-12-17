@@ -37,6 +37,7 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
     }});
   t.after(()=>app.close());
   const admin=browser(app);await admin.request('/api/auth/login',{email:'beheer@example.test',password});
+  await admin.request('/api/controlekamer',{changes:[{id:'u-admin',expected:[],sections:['offers']}]});
   const cid='c-noord';
   const other=(await admin.cmd(cid,'company.create',{name:'Bedrijf Zuid'})).company.id;
   const values={name:'Aanvrager Noord',streetAndNumber:'Bouwstraat 10',postalCode:'1234 AB',city:'Utrecht',country:'Nederland',email:'info@example.test',phone:'0301234567'};
@@ -51,7 +52,7 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   await admin.act(cid,'preparationSave',old);
   await admin.act(other,'preparationSave',{...old,id:randomUUID(),company:other,name:'Aanvraag vandaag',deadline:today});
   assert.equal((await admin.act(cid,'preparationOpen',{id:old.id})).preparationId,old.id);
-  const monitor=async()=>(await admin.request('/api/state')).state.offerMonitor.companies;
+  const monitor=async()=>(await admin.request('/api/controlekamer')).offerMonitor;
   const row=async(id)=>(await monitor()).find(company=>company.id===id);
   assert.deepEqual((await row(cid)).preparations.overdue.map(entry=>entry.id),[old.id]);
   assert.deepEqual((await row(cid)).preparations.byType.DV.overdue.map(entry=>entry.id),[old.id]);
@@ -63,9 +64,10 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   assert.equal((await admin.act(cid,'createOffer',input)).id,id);
   const record=await admin.act(cid,'createOffer',{offerType:'ST',requestType:'aanbesteding',name:'Tweede open offerte',customer:values.name.toLowerCase()});
   assert.deepEqual((await row(cid)).preparations.byType.DV,{count:0,overdue:[]});
-  const {byType,...offers}=(await row(cid)).offers;
+  const {byType,contactGroups,...offers}=(await row(cid)).offers;
   assert.deepEqual(offers,{count:2,cents:123456,unpriced:1,applicants:[{name:values.name,count:2,cents:123456,unpriced:1}]});
-  assert.deepEqual(byType,{
+  assert.equal(contactGroups.undated.count,2);
+  assert.deepEqual(Object.fromEntries(Object.entries(byType).map(([kind,{contactGroups,...summary}])=>[kind,summary])),{
     ST:{count:1,cents:0,unpriced:1,applicants:[{name:values.name,count:1,cents:0,unpriced:1}]},
     DV:{count:1,cents:123456,unpriced:0,applicants:[{name:values.name,count:1,cents:123456,unpriced:0}]},
   });
@@ -93,7 +95,7 @@ test('Controlekamer telt offertes per bedrijf en aanvrager en houdt geopende aan
   assert.ok(restored.events.some(entry=>entry.event==='Niet gekregen · Prijs te hoog'));
   const invite=await admin.cmd(cid,'invitation.create',{name:'Verkoper test',email:'verkoper-test@example.test',companyId:cid,role:'verkoper'});
   const seller=browser(app);await seller.request('/api/auth/activate',{token:invite.token,name:'Verkoper test',password});
-  assert.equal((await seller.request('/api/state')).state.offerMonitor,undefined);
+  assert.equal((await seller.request('/api/controlekamer')).offerMonitor,undefined);
 });
 test('zichtbare offertes kunnen worden opgevolgd zonder aanvraagrechten',async t=>{
   const app=createApp({dataDir:':memory:',publicOrigin:origin,secureCookies:false,adminEmail:'beheer@example.test',adminPassword:password});

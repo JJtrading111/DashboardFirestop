@@ -20,6 +20,7 @@ import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,is
 import {normalizeBouwberichtenFilterUrl} from './public/bouwberichten-filters.mjs';
 import {createScraperBroker} from './scraper/broker.mjs';
 import {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './public/selected-contact.mjs';
+import {buildControlekamer,controlekamerSections,orderedControlekamerSections} from './public/controlekamer-model.mjs';
 
 const scrypt=promisify(scryptCallback), ROOT=path.dirname(fileURLToPath(import.meta.url));
 const DAY=86400000,SESSION_AGE=12*60*60*1000,REMEMBERED_SESSION_AGE=30*DAY,INVITE_AGE=7*DAY;
@@ -244,7 +245,8 @@ export function createApp(options={}){
   }
   return{removedCount:removedIds.size,remainingCount:s.leads.length};
  }
- if(!db.prepare('SELECT id FROM app_state WHERE id=1').get()){
+ const existingInstallation=!!db.prepare('SELECT id FROM app_state WHERE id=1').get();
+ if(!existingInstallation){
   const seed=options.seedDemoData===true?createDemoState():{
    version:1,
    companies:[{id:'c-noord',name:'Mijn bedrijf',initials:'MB',color:'#2563eb',columns:[{id:'nieuw',name:'Nieuw'},{id:'contact',name:'In contact'},{id:'opvolgen',name:'Opvolgen'},{id:'offerte',name:'Offerte'},{id:'afgerond',name:'Afgerond'}]}],
@@ -333,8 +335,6 @@ export function createApp(options={}){
  function scoped(s,actor,cid){
   const view=hasCompanyScope(actor)?assignedView(s,actor,cid):scopedCompany(s,actor,cid);
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
-  const monitor=steel.offerMonitor(actor,s);
-  if(monitor)view.state.offerMonitor=monitor;
   const callSummary=callList.summary(actor,s);
   if(callSummary)view.state.myCallList=callSummary;
   view.state.preparationAttention=steel.preparationAttention(actor);
@@ -356,6 +356,95 @@ export function createApp(options={}){
   }
   if(actor.role==='hoofdbeheerder'&&isNavigationAdmin(actor)&&hasRouteAccess(actor,'team'))view.state.companyInstallation=onboarding.list(actor);
   return view;
+ }
+ const canSetControlekamer=user=>isNavigationAdmin(user)&&hasRouteAccess(user,'settings');
+ const hasControlekamer=user=>user?.status==='actief'&&hasRouteAccess(user,'dashboard');
+ db.exec('CREATE TABLE IF NOT EXISTS controlekamer_sections(user_id TEXT PRIMARY KEY, sections TEXT NOT NULL)');
+ const getControlekamerSections=db.prepare('SELECT sections FROM controlekamer_sections WHERE user_id=?');
+ const setControlekamerSections=db.prepare(`INSERT INTO controlekamer_sections(user_id,sections) VALUES(?,?)
+   ON CONFLICT(user_id) DO UPDATE SET sections=excluded.sections`);
+ const allControlekamerSections=controlekamerSections.map(([id])=>id);
+ const controlekamerAccess=id=>orderedControlekamerSections(JSON.parse(getControlekamerSections.get(id)?.sections??'[]'));
+ transaction(()=>{
+  if(!db.prepare('INSERT OR IGNORE INTO app_migrations VALUES(?,?,?)').run('controlekamer-presentation-v1',iso(Date.now()),'{}').changes)return;
+  if(existingInstallation)for(const user of readState().users.filter(hasControlekamer))setControlekamerSections.run(user.id,JSON.stringify(allControlekamerSections));
+ });
+ function checkControlekamerSections(list){
+  const ordered=orderedControlekamerSections(list);
+  if(!Array.isArray(list)||ordered.length!==list.length)fail(400,'Kies geldige, unieke secties voor de Controlekamer.');
+  return ordered;
+ }
+ function controlekamerData(actor,params){
+  if(!hasControlekamer(actor))fail(403,'Je hebt geen toegang tot de Controlekamer.');
+  const s=readState(),admin=canSetControlekamer(actor),preview=params.get('userId')||actor.id;
+  if(!admin&&(preview!==actor.id||params.has('sections')))fail(403,'Je mag alleen je eigen Controlekamer bekijken.');
+  const user=s.users.find(account=>account.id===preview&&hasControlekamer(account));
+  if(!user)fail(404,'Deze gebruiker heeft geen toegang tot de Controlekamer.');
+  const saved=controlekamerAccess(user.id);
+  const visible=params.has('sections')?checkControlekamerSections(params.get('sections').split(',').filter(Boolean)):saved;
+  const now=Date.now();
+  const source=hasCompanyScope(user)?assignedView(s,user,user.companyId).state:
+   user.role==='hoofdbeheerder'||s.companies.some(company=>company.id===user.companyId)?scopedCompany(s,user,user.companyId).state:{companies:[]};
+  const data=buildControlekamer(source,{now,companyId:params.get('companyId')||'all',limit:Number.MAX_SAFE_INTEGER});
+  const result={companyId:data.companyId,companies:data.companies,today:data.today,dateLabel:data.dateLabel,visible,
+   viewer:{id:user.id,name:user.name,role:user.role},...(admin?{users:s.users.filter(hasControlekamer).map(({id,name,role})=>({id,name,role,sections:controlekamerAccess(id)}))}:{})};
+  const can=route=>hasRouteAccess(user,route)&&hasRouteAccess(actor,route);
+  const sections=new Set(visible);
+  const selected=new Map(data.selectedCompanies.map(company=>[company.id,company]));
+  const offerRows=(sections.has('offers')||sections.has('actions'))?steel.offerMonitor(user,{...source,companies:data.selectedCompanies},{includeOffers:sections.has('offers')}):null;
+  if(sections.has('actions')){
+   const routes={logbook:'logbook',report:'reports',kanban:'kanban',callbacks:'callbacks',lead:'leads',callback:'callbacks'};
+   result.actions=data.actions.filter(item=>!routes[item.kind]||can(routes[item.kind]));
+   result.health=data.health.filter(item=>item.key!=='sources'||can('logbook'));
+   for(const row of offerRows?.companies??[]){
+    const count=row.preparations?.overdue.length??0;
+    if(count)result.actions.unshift({id:'preparations-'+row.id,kind:'preparations',companyId:row.id,
+     title:count+(count===1?' offerte te laat':' offertes te laat'),text:selected.get(row.id).name,label:'Open Nieuw'});
+   }
+   if(can('calls'))result.myCallList=callList.summary(user,s);
+   if(can('nieuw')&&can('calculator')){
+    const rows=steel.preparationAttention(user).rows.filter(row=>selected.has(row.company));
+    result.preparationAttention={rows,count:rows.length};
+    result.preparationFollowUps=steel.preparationFollowUps(user,s,data.selectedCompanies);
+   }
+  }
+  if(sections.has('kpis'))result.kpis=data.kpis;
+  if(sections.has('hours'))result.hours=data.hours.map(({hour,count})=>({hour,count}));
+  if(sections.has('timeline')){
+   result.timeline={items:data.events.map(event=>can('leads')?event:{...event,leadId:null}),counts:data.typeCounts};
+   result.canHistory=can('all-companies');
+  }
+  if(sections.has('offer-notes')){
+   result.offerNotes=steel.controlekamerOfferNotes(user,can('offers')?data.selectedCompanies:[],now);
+  }
+  if(sections.has('team')){
+   result.team=data.team;result.selectedCompanies=data.selectedCompanies;
+   result.teamSize=data.kpis.teamSize;result.activeCallers=data.kpis.activeCallers;result.canReport=can('reports');
+  }
+  if(sections.has('signals'))result.signals=data.signals;
+  if(sections.has('pipeline')){result.pipeline=data.pipeline;result.canKanban=can('kanban');}
+  if(sections.has('offers')){
+   result.offerMonitor=(offerRows?.companies??[]).map(row=>({...selected.get(row.id),...row}));
+   result.canOpenOffers=can('offers');result.canPrepare=can('nieuw')&&can('calculator');
+   if(params.get('tab')==='steel'){
+    result.steelReports=can('reports')?steel.steelReports(user,s,source.companies.filter(company=>selected.has(company.id))):[];
+   }
+  }
+  return result;
+ }
+ function saveControlekamer(actor,changes){
+  if(!hasControlekamer(actor)||!canSetControlekamer(actor))fail(403,'Je mag de secties van de Controlekamer niet instellen.');
+  return transaction(()=>{
+   const users=readState().users.filter(hasControlekamer),ids=new Set(users.map(user=>user.id));
+   if(!Array.isArray(changes)||changes.length>users.length||new Set(changes.map(item=>item?.id)).size!==changes.length)fail(400,'Geef de gewijzigde gebruikers één keer op.');
+   for(const change of changes){
+    if(!ids.has(change?.id))fail(400,'Een gekozen gebruiker heeft geen toegang meer tot de Controlekamer.');
+    const expected=checkControlekamerSections(change.expected);
+    if(JSON.stringify(expected)!==JSON.stringify(controlekamerAccess(change.id)))fail(409,'De secties zijn intussen aangepast. Vernieuw de instellingen.');
+    setControlekamerSections.run(change.id,JSON.stringify(checkControlekamerSections(change.sections)));
+   }
+   return {saved:true};
+  });
  }
  function assignedView(s,actor,requested){
   const companies=s.companies.filter(c=>withinCompanyScope(actor,c.id));
@@ -1175,6 +1264,14 @@ export function createApp(options={}){
     const method={'/api/call-list/settings':'saveConfig','/api/call-list/preferences':'savePreferences','/api/call-list/open':'open','/api/call-list/close':'close','/api/call-list/process':'process','/api/call-list/delete':'remove','/api/call-list/contact':'saveContact'}[url.pathname];
     if(!method)fail(404,'Deze bellijstfunctie bestaat niet.');
     return json(res,200,callList[method](user,input));
+   }
+   if(url.pathname==='/api/controlekamer'){
+    const session=authorized(req);
+    if(req.method==='GET')return json(res,200,controlekamerData(session.user,url.searchParams));
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    const input=await body(req,32768);
+    return json(res,200,saveControlekamer(authorized(req).user,input?.changes));
    }
    if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();const requested=url.searchParams.get('companyId');if(requested&&!withinCompanyScope(session.user,requested))fail(403,'Dit bedrijf is niet toegewezen.');return json(res,200,scoped(s,session.user,requested||session.user.companyId));}
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){

@@ -186,11 +186,15 @@ export function offerSummary(rows, view, today = offerToday()) {
 }
 
 
+export function offerContactGroup(date,today){
+  const days=daysUntil(date,today);
+  return !Number.isFinite(days)?'undated':days<0?'overdue':days===0?'today':days<=7?'week':'later';
+}
+
 export function offerContactGroups(rows, today){
   const groups=Object.fromEntries(contactGroups.map(([key])=>[key,{rows:[],total:0}]));
   for(const row of rows){
-    const days=daysUntil(row.contactDate,today);
-    const key=!Number.isFinite(days)?'undated':days<0?'overdue':days===0?'today':days<=7?'week':'later';
+    const key=offerContactGroup(row.contactDate,today);
     groups[key].rows.push(row);
     groups[key].total+=row.amount??0;
   }

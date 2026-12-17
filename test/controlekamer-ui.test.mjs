@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {createApp} from '../server.mjs';
 import {navigationSections,accessAreaForRoute} from '../public/model.mjs';
+import {controlekamerSections} from '../public/controlekamer-model.mjs';
 
 let chromium;
 try{({chromium}=await import('../scraper/node_modules/playwright/index.mjs'));}catch{}
@@ -20,7 +21,8 @@ const localDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterda
 test('the Controlekamer uses live authorized records, consistent company scopes and one refresh coordinator in Chrome',{skip:!chromium||!executablePath?'Install scraper dependencies and Chromium for Controlekamer browser checks':false},async t=>{
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
  async function fixture(t,{role='hoofdbeheerder',mobile=false,empty=false,extraNotes=0,reducedMotion='reduce'}={}){
-  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Hoofdbeheer Controlekamer',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:''});t.after(()=>app.close());
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Hoofdbeheer Controlekamer',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:'',
+   steelCalculator:({purpose})=>{assert.equal(purpose,'sent-list');return [];}});t.after(()=>app.close());
   async function dispatch(path,{method='GET',headers={},body,bytes}={}){
    const req=Object.assign(Readable.from(bytes?[bytes]:body?[Buffer.from(JSON.stringify(body))]:[]),{url:path,method,socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,'content-type':'application/json',...headers}});
    const res={headers:{},setHeader(name,value){this.headers[name.toLowerCase()]=String(value);},writeHead(status,headers={}){this.status=status;this.headersSent=true;for(const[name,value]of Object.entries(headers))this.setHeader(name,value);},end(value){this.bytes=value===undefined?Buffer.alloc(0):Buffer.from(value);}};
@@ -28,6 +30,12 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   }
   const login=await dispatch('/api/auth/login',{method:'POST',body:{email,password}});assert.equal(login.status,200);
   const cookie=login.headers['set-cookie'].split(';')[0],headers={cookie,'x-csrf-token':login.json().csrfToken};
+  const initial=await dispatch('/api/controlekamer',{headers});
+  assert.deepEqual(initial.json().visible,[]);
+  const configured=await dispatch('/api/controlekamer',{method:'POST',headers,body:{changes:[
+   {id:login.json().user.id,expected:[],sections:controlekamerSections.map(([id])=>id)},
+  ]}});
+  assert.equal(configured.status,200,configured.bytes.toString());
   async function action(type,payload={},companyId='c-noord',actorHeaders=headers){const response=await dispatch('/api/action',{method:'POST',headers:actorHeaders,body:{type,companyId,payload}});assert.equal(response.status,200,response.bytes.toString());return response.json();}
   async function snapshot(companyId='',actorHeaders=headers){const response=await dispatch('/api/state'+(companyId?'?companyId='+encodeURIComponent(companyId):''),{headers:actorHeaders});assert.equal(response.status,200,response.bytes.toString());return response.json().state;}
   async function member(name,address,companyId,memberRole='verkoper'){
@@ -62,15 +70,15 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async intercepted=>{
    const request=intercepted.request(),url=new URL(request.url());if(url.origin!==origin)return intercepted.abort();requests.push({path:url.pathname,method:request.method()});
-   const read=url.pathname==='/api/state',hold=read?nextRead:null;if(hold)nextRead=null;
+   const read=url.pathname==='/api/controlekamer'&&request.method()==='GET',hold=read?nextRead:null;if(hold)nextRead=null;
    const response=read&&failRead?{status:503,headers:{'content-type':'application/json'},bytes:Buffer.from(JSON.stringify({error:'Verversen tijdelijk niet mogelijk'}))}:await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes:request.postDataBuffer()});
    if(read)failRead=false;if(hold){hold.started();await hold.released;}
    try{await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});}catch(error){if(!request.failure()&&!page.isClosed())throw error;}finally{hold?.finished();}
   });
-  await page.goto(origin+'/#dashboard');await page.locator('#main h1').waitFor({state:'visible'});
+  await page.goto(origin+'/#dashboard');await page.locator('.ck-company-filters').waitFor({state:'visible'});
   return{page,context,errors,requests,current,guard,seal,remond,jacco,maria,jan,alpha,beta,gamma,newLead,archived,clock,action,snapshot,dispatch,
    failNextRead(){failRead=true;},
-   reads(){return requests.filter(request=>request.path==='/api/state').length;},
+   reads(){return requests.filter(request=>request.path==='/api/controlekamer'&&request.method==='GET').length;},
    async tick(delta=1000,interval=1000){await page.evaluate(async({delta,interval})=>{window.__ckClock+=delta;for(const timer of window.__ckTimers.filter(timer=>timer.active&&timer.ms===interval))await timer.callback();},{delta,interval});},
    holdRead(){let start,release,finish;const started=new Promise(resolve=>start=resolve),released=new Promise(resolve=>release=resolve),done=new Promise(resolve=>finish=resolve);nextRead={started:start,released,finished:finish};t.after(()=>release());return{started,release,done};}
   };
@@ -78,10 +86,18 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  const section=(f,key)=>f.page.locator('[data-ck-section="'+key+'"]');
  const chip=(f,id)=>f.page.locator('.ck-company-filters [data-action="ck-company"][data-company-id="'+id+'"]');
  const kpi=(f,key)=>f.page.locator('[data-ck-kpi="'+key+'"]');
+ async function selectSection(f,id){
+  const button=f.page.locator('[data-action="ck-section"][data-section="'+id+'"]');
+  if(await button.getAttribute('aria-pressed')!=='true')await button.click();
+  await f.page.locator('[data-ck-stage="'+id+'"]').waitFor();
+ }
  async function number(locator){return Number(await locator.locator('[data-ck-number]').first().getAttribute('data-value'));}
- async function totals(f,expected){for(const[key,value]of Object.entries(expected))assert.equal(await number(kpi(f,key)),value,key);}
- async function selectCompany(f,id){await chip(f,id).click();assert.equal(await chip(f,id).getAttribute('aria-pressed'),'true');}
- async function back(f){const button=f.page.getByRole('button',{name:'Terug naar Controlekamer',exact:true});await button.click();await f.page.locator('.controlekamer').waitFor({state:'visible'});}
+ async function totals(f,expected){await selectSection(f,'kpis');for(const[key,value]of Object.entries(expected))assert.equal(await number(kpi(f,key)),value,key);}
+ async function selectCompany(f,id){
+  await chip(f,id).click();
+  await f.page.locator('.ck-company-filters [data-company-id="'+id+'"][aria-pressed="true"]').waitFor();
+ }
+ async function back(f){const button=f.page.getByRole('button',{name:'Terug naar Controlekamer',exact:true});await button.click();await f.page.locator('.ck-company-filters').waitFor({state:'visible'});}
 
  await t.test('offertes per bedrijf en aanvrager en een te late offerte vanuit Nieuw',async t=>{
   const f=await fixture(t);
@@ -96,6 +112,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await act('createOffer',{offerType:'DV',requestType:'opdracht',name:'Al open',customerId:customer.id,manualAmount:'800,25'});
   await act('createOffer',{offerType:'ST',requestType:'opdracht',name:'Open ST-offerte',customer:'Aanvrager uitsluitend ST',manualAmount:'300,50'});
   await f.page.getByRole('button',{name:'Nu vernieuwen'}).click();
+  await selectSection(f,'offers');
   const dashboard=section(f,'offer-monitor');
   await dashboard.getByText('Verlopen aanvraag').waitFor();
   await selectCompany(f,'c-noord');
@@ -134,6 +151,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.match(await steel.locator('tbody tr').innerText(),/Flameguard/);
   await dashboard.getByRole('tab',{name:'Staaltraject'}).press('ArrowLeft');
   assert.equal(await group.locator('summary').evaluate(node=>node.parentElement.open),true);
+  await selectSection(f,'actions');
   await section(f,'actions').locator('[data-ck-action-id="preparations-overdue"]').getByRole('button',{name:'Open Nieuw'}).click();
   await f.page.getByRole('button',{name:'Offerte aanmaken',exact:true}).click();
   const dialog=f.page.getByRole('dialog',{name:'Nieuwe offerte'});
@@ -144,41 +162,78 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await f.page.waitForFunction(()=>document.querySelector('steel-workspace')?.shadowRoot?.querySelector('.offer-detail[open]'));
   await f.page.goto(origin+'/#dashboard');
   await f.page.getByRole('button',{name:'Nu vernieuwen'}).click();
+  await selectSection(f,'offers');
   await dashboard.getByText('Geen offertes over de indieningsdatum.').waitFor();
   assert.deepEqual(f.errors,[]);
  });
 
- await t.test('all sections use actual today records, deduplicate calls and keep archived history out of active work',async t=>{
-  const f=await fixture(t);assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');
-  for(const key of ['health','actions','kpis','companies','team','signals','hours','pipeline','timeline'])assert.equal(await section(f,key).count(),1,key);
-  await totals(f,{calls:4,notes:4,status:3,active:2});assert.match(await kpi(f,'active').innerText(),/2\s*(?:\/|van)\s*4/);
-  assert.equal(await f.page.locator('.ck-company-filters [data-action="ck-company"]').count(),4);assert.match(await chip(f,'c-noord').innerText(),/3/);assert.match(await chip(f,f.guard.id).innerText(),/1/);
-  const team=await section(f,'team').innerText();for(const name of ['Remond Stop','Maria Zonder Belmoment','Jacco Guard','Jan Seal'])assert.ok(team.includes(name),name);assert.match(team,/Nog geen belmoment/);
-  assert.equal(await f.page.locator('[data-ck-event-id]').count(),7);assert.equal(await f.page.locator('[data-ck-event-id]').filter({hasText:'Gisteren'}).count(),0);
-  for(const[key,value]of [['mail',2],['callback',2],['done',1]])assert.equal(Number(await section(f,'signals').locator('[data-ck-signal="'+key+'"] > strong').innerText()),value,key);
-  const pipeline=await section(f,'pipeline').locator('.ck-pipeline-value').evaluateAll(nodes=>nodes.map(node=>Number(node.textContent.replaceAll('.',''))));assert.deepEqual(pipeline,[10,0,1,1,0]);assert.equal(await section(f,'pipeline').locator('.ck-zero-badge').count(),0);
-  assert.equal(await section(f,'actions').locator('[data-lead-id="'+f.archived.id+'"]').count(),0);assert.match(await section(f,'health').innerText(),/2.*4/s);assert.match(await section(f,'pipeline').innerText(),/Nieuw/);
-  assert.equal(await f.page.locator('[data-ck-hour]').count(),10);assert.deepEqual(await f.page.locator('[data-ck-hour]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.ckHour))),[8,9,10,11,12,13,14,15,16,17]);
-  const state=await f.snapshot(),today=localDay(f.clock),events=[...Object.values(state.workspaces).flatMap(workspace=>Object.values(workspace).flatMap(work=>work.notes.map(note=>note.createdAt))),...state.feed.filter(event=>event.type==='status').map(event=>event.at)].filter(at=>Date.parse(at)<=f.clock&&localDay(at)===today),currentHour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'}).format(new Date(f.clock)));
-  for(const hour of await f.page.locator('[data-ck-hour]').all()){const index=Number(await hour.getAttribute('data-ck-hour')),expected=events.filter(at=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'}).format(new Date(at)))===index).length;assert.equal(Number(await hour.getAttribute('data-count')),expected);assert.equal(await hour.getAttribute('data-current'),String(index===currentHour));assert.equal(await hour.getAttribute('data-future'),String(index>currentHour));if(!expected)assert.equal(await hour.locator('.ck-hour-zero').count(),1);else assert.ok(await hour.locator('.ck-hour-bar').count());}
+ await t.test('one section is shown at a time with the existing live totals',async t=>{
+  const f=await fixture(t);assert.equal(await f.page.locator('#main h1').innerText(),'Controlekamer');
+  assert.equal(await f.page.locator('[data-action="ck-section"]').count(),9);
+  assert.equal(await section(f,'health').count(),1);
+  assert.equal(await section(f,'actions').locator('[data-lead-id="'+f.archived.id+'"]').count(),0);
+  assert.match(await section(f,'health').innerText(),/2.*4/s);
+  await totals(f,{calls:4,notes:4,status:3,active:2});
+  assert.equal(await section(f,'actions').count(),0);
+  assert.match(await kpi(f,'active').innerText(),/2\s*\/\s*4/);
+  assert.equal(await f.page.locator('.ck-company-filters [data-action="ck-company"]').count(),4);
+  assert.match(await chip(f,'c-noord').innerText(),/3/);
+  await selectSection(f,'team');
+  for(const name of ['Remond Stop','Maria Zonder Belmoment','Jacco Guard','Jan Seal'])assert.ok((await section(f,'team').innerText()).includes(name));
+  await selectSection(f,'signals');
+  for(const [key,value] of [['mail',2],['callback',2],['done',1]])assert.equal(await number(section(f,'signals').locator('[data-ck-signal="'+key+'"]')),value);
+  await selectSection(f,'pipeline');
+  assert.match(await section(f,'pipeline').innerText(),/10 leads op Nieuw/);
+  assert.deepEqual(await section(f,'pipeline').locator('.ck-stage-phase [data-ck-number]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.value))),[0,1,1,0]);
+  await selectSection(f,'hours');
+  assert.deepEqual(await f.page.locator('[data-ck-hour]').evaluateAll(nodes=>nodes.map(node=>parseInt(node.dataset.ckHour))),[8,9,10,11,12,13,14,15,16,17]);
+  const state=await f.snapshot(),today=localDay(f.clock);
+  const events=[...Object.values(state.workspaces).flatMap(workspace=>Object.values(workspace).flatMap(work=>work.notes.map(note=>note.createdAt))),
+   ...state.feed.filter(event=>event.type==='status').map(event=>event.at)].filter(at=>Date.parse(at)<=f.clock&&localDay(at)===today);
+  const label=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Amsterdam',hour:'2-digit',hourCycle:'h23'});
+  for(const hour of await f.page.locator('[data-ck-hour]').all()){
+   const index=parseInt(await hour.getAttribute('data-ck-hour'));
+   const expected=events.filter(at=>Number(label.format(new Date(at)))===index).length;
+   assert.equal(Number(await hour.getAttribute('data-count')),expected);
+   assert.equal(await hour.locator(expected?'.ck-hour-stack':'.ck-hour-zero').count(),1);
+  }
   assert.deepEqual(f.errors,[]);
  });
 
- await t.test('company chips filter every business section and shared source errors appear only for all companies',async t=>{
-  const f=await fixture(t);assert.ok(await section(f,'actions').locator('[data-kind="logbook"]').count());
-  await selectCompany(f,'c-noord');await totals(f,{calls:3,notes:3,status:2,active:1});assert.match(await kpi(f,'active').innerText(),/1\s*(?:\/|van)\s*2/);
-  assert.equal(await section(f,'actions').locator('[data-kind="logbook"]').count(),0);assert.equal(await f.page.locator('[data-ck-health="sources"] strong').innerText(),'—');assert.equal((await section(f,'team').innerText()).includes('Jacco Guard'),false);assert.equal((await section(f,'companies').innerText()).includes('Flameguard'),false);
-  for(const event of await f.page.locator('[data-ck-event-id]').all())assert.equal((await event.innerText()).includes('Flameguard'),false);
-  await selectCompany(f,f.seal.id);await totals(f,{calls:0,notes:0,status:0,active:0});assert.match(await section(f,'team').innerText(),/Jan Seal/);assert.match(await section(f,'companies').innerText(),/Flameseal\s*0/i);assert.match(await section(f,'pipeline').locator('.ck-zero-badge').innerText(),/100%/);assert.equal(await f.page.locator('[data-ck-event-id]').count(),0);for(const signal of await section(f,'signals').locator('[data-ck-signal] > strong').all())assert.equal(await signal.innerText(),'0');
-  await selectCompany(f,'all');await totals(f,{calls:4,notes:4,status:3,active:2});assert.ok(await section(f,'actions').locator('[data-kind="logbook"]').count());assert.deepEqual(f.errors,[]);
+ await t.test('company chips filter actions, calling data, timeline and pipeline',async t=>{
+  const f=await fixture(t);
+  assert.ok(await section(f,'actions').locator('[data-kind="logbook"]').count());
+  await selectCompany(f,'c-noord');
+  assert.equal(await section(f,'actions').locator('[data-kind="logbook"]').count(),0);
+  await totals(f,{calls:3,notes:3,status:2,active:1});
+  await selectSection(f,'team');
+  assert.doesNotMatch(await section(f,'team').innerText(),/Jacco Guard/);
+  await section(f,'companies').locator('summary').click();
+  assert.match(await section(f,'companies').innerText(),/Flamestop/);
+  await selectSection(f,'timeline');
+  assert.doesNotMatch(await section(f,'timeline').innerText(),/Flameguard/);
+  await selectCompany(f,f.seal.id);await totals(f,{calls:0,notes:0,status:0,active:0});
+  await selectSection(f,'pipeline');assert.match(await section(f,'pipeline').innerText(),/100%/);
+  await selectSection(f,'timeline');assert.equal(await f.page.locator('[data-ck-event-id]').count(),0);
+  await selectCompany(f,'all');await totals(f,{calls:4,notes:4,status:3,active:2});assert.deepEqual(f.errors,[]);
  });
 
- await t.test('timeline chips show true type counts, more reveals saved events and note text stays literal',async t=>{
-  const f=await fixture(t,{extraNotes:12});await totals(f,{calls:4,notes:16,status:3});assert.equal(await f.page.locator('[data-ck-event-id]').count(),8);
-  await f.page.locator('[data-action="ck-type"][data-type="status"]').click();assert.equal(await f.page.locator('[data-ck-event-id]').count(),3);assert.equal(await f.page.locator('[data-ck-event-type="note"]').count(),0);await totals(f,{notes:16,status:3});
-  await f.page.locator('[data-action="ck-type"][data-type="all"]').click();await f.page.locator('[data-action="ck-more"]').click();assert.equal(await f.page.locator('[data-ck-event-id]').count(),19);
-  const text='Nieuwe notitie <img src=x onerror="window.ckXss=1">';await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);await f.page.locator('[data-action="ck-refresh"]').click();await f.page.locator('[data-ck-event-id]').filter({hasText:text}).waitFor({state:'visible'});
-  assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
+ await t.test('timeline filters show six rows, true counts and literal notes',async t=>{
+  const f=await fixture(t,{extraNotes:12});
+  await totals(f,{calls:4,notes:16,status:3});await selectSection(f,'timeline');
+  assert.equal(await f.page.locator('[data-ck-event-id]').count(),6);
+  await f.page.locator('[data-action="ck-type"][data-type="status"]').click();
+  assert.equal(await f.page.locator('[data-ck-event-id]').count(),3);
+  assert.equal(await f.page.locator('[data-ck-event-type="note"]').count(),0);
+  await f.page.locator('[data-action="ck-type"][data-type="all"]').click();
+  await f.page.getByRole('button',{name:'Toon alle 19'}).click();
+  assert.equal(await f.page.locator('[data-ck-event-id]').count(),19);
+  const text='Nieuwe notitie <img src=x onerror="window.ckXss=1">';
+  await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);
+  await f.page.locator('[data-action="ck-refresh"]').click();
+  await f.page.locator('[data-ck-event-id]').filter({hasText:text}).waitFor();
+  assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);
+  assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('Menu A opens on activation, keeps the current page marked and supports keyboard navigation',async t=>{
@@ -249,9 +304,9 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  });
 
  await t.test('the original administrator can hide menu sections for a colleague',async t=>{
-  const f=await fixture(t);await f.page.goto(origin+'/#users');
-  const access=f.page.locator('[data-action="edit-access"][data-id="'+f.jacco.user.id+'"]');
-  await access.click();await f.page.waitForURL('**/#settings');const form=f.page.locator('#navigation-access-form');
+  const f=await fixture(t);await f.page.goto(origin+'/#settings');
+  const form=f.page.locator('#navigation-access-form');
+  await form.locator('[data-menu-user]').selectOption(f.jacco.user.id);
   assert.equal(await form.locator('[data-menu-user]').inputValue(),f.jacco.user.id);
   assert.equal(await form.locator('[data-menu-permission][name="dashboard"]').isChecked(),true);
   const leadRoutes=navigationSections.flatMap(group=>group.items.map(([route])=>route)).filter(route=>accessAreaForRoute(route)==='leads');
@@ -272,23 +327,22 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.deepEqual(f.errors,[]);assert.deepEqual(seller.errors,[]);
  });
 
- await t.test('Sales collapses and keeps focus while Nu doen and Offertes remain visible',async t=>{
-  const f=await fixture(t),card=section(f,'actions'),heading=f.page.locator('[data-action="ck-sales"]'),rows=card.locator('.ck-actions');
-  assert.equal(await card.locator('[data-ck-action-id="pipeline-new"]').count(),1);
-  assert.equal(await card.locator('[data-ck-action-id="pipeline-new"] button').count(),3);
-  await heading.click();assert.equal(await section(f,'kpis').isVisible(),false);
-  assert.equal(await rows.isVisible(),true);assert.equal(await section(f,'offer-monitor').isVisible(),true);
-  assert.match(await heading.innerText(),/4 telefoontjes/);
-  assert.equal(await heading.getAttribute('aria-expanded'),'false');
-  const before=f.reads();await f.tick(30000);await f.page.waitForFunction(()=>document.querySelector('[data-ck-seconds]')?.textContent.trim()==='30');
-  assert.equal(f.reads(),before+1);assert.equal(await section(f,'kpis').isVisible(),false);
-  assert.equal(await heading.evaluate(node=>node===document.activeElement),true);
-  await selectCompany(f,f.guard.id);assert.match(await heading.innerText(),/1 telefoontje/);
-  assert.equal(await f.page.locator('[data-ck-footer-company]').innerText(),'Flameguard');
-  await heading.press('Enter');assert.equal(await section(f,'kpis').isVisible(),true);
-  await section(f,'companies').getByRole('button',{name:/Flameguard/}).click();
-  assert.equal(await chip(f,'all').getAttribute('aria-pressed'),'true');
+ await t.test('playing, pausing and opening company action links work from the active section',async t=>{
+  const f=await fixture(t,{reducedMotion:'no-preference'});
+  assert.equal(await section(f,'actions').locator('[data-ck-action-id="pipeline-new"] button').count(),3);
+  await f.tick(8000);
+  assert.equal(await f.page.locator('[data-ck-stage="kpis"]').count(),1);
+  await f.page.getByRole('button',{name:'Pauzeren',exact:true}).click();
+  assert.equal(await f.page.locator('.ck-section-progress').count(),0);
+  await f.tick(10000);assert.equal(await f.page.locator('[data-ck-stage="kpis"]').count(),1);
+  await f.page.getByRole('button',{name:'Vorige sectie',exact:true}).click();
+  assert.equal(await section(f,'actions').count(),1);
   await selectCompany(f,f.guard.id);
+  assert.equal(await f.page.locator('[data-ck-footer-company]').innerText(),'Flameguard');
+  await selectSection(f,'team');await section(f,'companies').locator('summary').click();
+  await section(f,'companies').getByRole('button',{name:/Flameguard/}).click();
+  await f.page.locator('.ck-company-filters [data-company-id="all"][aria-pressed="true"]').waitFor();
+  await selectCompany(f,f.guard.id);await selectSection(f,'timeline');
   await section(f,'timeline').getByRole('button',{name:'Alle activiteit in het logboek'}).click();
   await f.page.waitForURL('**/#all-companies');
   assert.equal(await f.page.locator('[data-admin-filter="company"]').inputValue(),f.guard.id);
@@ -442,16 +496,98 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.locator('[data-ck-updated]').isVisible(),false);await f.page.locator('[data-action="ck-refresh"]').click();await f.page.waitForFunction(()=>!document.querySelector('[data-action="ck-refresh"]')?.disabled);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('empty data has honest zero states and nonchief users retain their existing own-company dashboard',async t=>{
-  const empty=await fixture(t,{empty:true});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await section(empty,'timeline').innerText(),/geen activiteit|nog geen/i);assert.equal((await empty.page.locator('#main').innerText()).includes('NaN'),false);assert.equal(await empty.page.locator('.ck-company-filters [data-action="ck-company"]').count(),2);assert.deepEqual(empty.errors,[]);
-  await empty.action('user.update',{userId:'u-admin',role:'hoofdbeheerder',companyId:null});await empty.action('company.delete',{companyId:'c-noord',confirmed:true});await empty.page.reload();await empty.page.locator('.controlekamer').waitFor({state:'visible'});await totals(empty,{calls:0,notes:0,status:0,active:0});assert.match(await kpi(empty,'active').innerText(),/0\s*\/\s*0/);assert.equal(await empty.page.locator('.ck-company-filters [data-action="ck-company"]').count(),1);assert.equal((await empty.snapshot()).companies.length,0);assert.deepEqual(empty.errors,[]);
-  for(const role of ['verkoper','bedrijfsbeheerder']){const f=await fixture(t,{role});assert.equal(await f.page.locator('.controlekamer').count(),0);assert.match(await f.page.locator('#main h1').innerText(),/Elke kans/);await f.page.goto(origin+'/#all-companies');assert.equal(await f.page.locator('.controlekamer,[data-admin-activity]').count(),0);assert.equal(await f.page.locator('[data-nav-section="calculator"],#nav-panel-calculator').count(),0);assert.deepEqual(f.errors,[]);}
+ await t.test('new users start with no sections and no configuration controls',async t=>{
+  const empty=await fixture(t,{empty:true});await totals(empty,{calls:0,notes:0,status:0,active:0});
+  await selectSection(empty,'timeline');assert.match(await section(empty,'timeline').innerText(),/niets vastgelegd/i);
+  assert.doesNotMatch(await empty.page.locator('#main').innerText(),/NaN/);
+  await empty.action('user.update',{userId:'u-admin',role:'hoofdbeheerder',companyId:null});
+  await empty.action('company.delete',{companyId:'c-noord',confirmed:true});
+  await empty.page.reload();await empty.page.locator('.ck-company-filters').waitFor();
+  await totals(empty,{calls:0,notes:0,status:0,active:0});
+  assert.equal(await empty.page.locator('.ck-company-filters [data-action="ck-company"]').count(),1);
+  for(const role of ['verkoper','bedrijfsbeheerder']){
+   const f=await fixture(t,{role});
+   assert.equal(await f.page.locator('#main h1').innerText(),'Controlekamer');
+   assert.match(await f.page.locator('.ck-stage-area').innerText(),/ziet nu geen enkele sectie/);
+   assert.equal(await f.page.getByRole('button',{name:'Secties instellen'}).count(),0);
+   assert.equal(await f.page.locator('.ck-company-filters [data-action="ck-company"]').count(),2);
+   await f.page.goto(origin+'/#all-companies');
+   assert.equal(await f.page.locator('.controlekamer,[data-admin-activity]').count(),0);
+   assert.deepEqual(f.errors,[]);
+  }
+ });
+
+ await t.test('section drafts preview the chosen user and save together without exposing hidden data',async t=>{
+  const f=await fixture(t);
+  const selectUser=async user=>{
+   const button=f.page.locator('[data-action="ck-view-as"][data-user-id="'+user.id+'"]');
+   await button.click();
+   await f.page.locator('[data-action="ck-view-as"][data-user-id="'+user.id+'"][aria-pressed="true"]').waitFor();
+  };
+  const persisted=async member=>(await f.dispatch('/api/controlekamer',{headers:member.headers})).json();
+  const remond=f.remond.user,jacco=f.jacco.user;
+  await f.page.getByRole('button',{name:'Secties instellen',exact:true}).click();
+  await selectUser(remond);
+  assert.equal(await chip(f,f.guard.id).count(),0);
+  assert.match(await f.page.locator('.ck-stage-area').innerText(),/Remond Stop ziet nu geen enkele sectie/);
+  await f.page.getByRole('switch',{name:'Kerncijfers vandaag tonen voor '+remond.name,exact:true}).click();
+  await f.page.locator('[data-ck-stage="kpis"]').waitFor();
+  assert.deepEqual((await persisted(f.remond)).visible,[]);
+  await selectUser(jacco);
+  await f.page.getByRole('switch',{name:'Pijplijn tonen voor '+jacco.name,exact:true}).click();
+  await f.page.locator('[data-ck-stage="pipeline"]').waitFor();
+  await f.page.getByRole('button',{name:'Opslaan',exact:true}).click();
+  await f.page.getByText('Opgeslagen',{exact:true}).waitFor();
+  const north=await persisted(f.remond),guard=await persisted(f.jacco);
+  assert.deepEqual(north.visible,['kpis']);assert.deepEqual(guard.visible,['pipeline']);
+  assert.equal(north.kpis.calls,3);assert.ok(guard.pipeline);
+  for(const key of ['users','actions','timeline','offerNotes','offerMonitor','pipeline'])assert.equal(north[key],undefined,key);
+  assert.equal(guard.kpis,undefined);
+  assert.equal((await f.dispatch('/api/controlekamer?sections=offers',{headers:f.remond.headers})).status,403);
+  assert.equal((await f.dispatch('/api/controlekamer?userId='+jacco.id,{headers:f.remond.headers})).status,403);
+  assert.equal((await f.dispatch('/api/controlekamer',{method:'POST',headers:f.remond.headers,body:{changes:[]}})).status,403);
+  await f.page.getByRole('switch',{name:'Pijplijn tonen voor '+jacco.name,exact:true}).click();
+  await f.page.getByText(jacco.name+' ziet nu geen enkele sectie.',{exact:true}).waitFor();
+  assert.deepEqual((await persisted(f.jacco)).visible,['pipeline']);
+  assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('offer notes use the seven-day history, respect the company filter and open the shared offer dialog',async t=>{
+  const f=await fixture(t);
+  const act=async(company,action,payload)=>{
+   const res=await f.dispatch('/api/steel/action',{method:'POST',headers:f.current.headers,body:{company,action,...payload}});
+   assert.equal(res.status,200,res.bytes.toString());return res.json();
+  };
+  const {id:job}=await act('c-noord','createOffer',{offerType:'ST',requestType:'opdracht',name:'Datacenter Controlekamer',customer:'Testaanvrager',manualAmount:'800,25'});
+  const {id:other}=await act(f.guard.id,'createOffer',{offerType:'DV',requestType:'opdracht',name:'Ander bedrijf',customer:'Testaanvrager',manualAmount:'100,00'});
+  const today=localDay(Date.now());
+  const old=new Date(Date.parse(today)-8*86400000).toISOString().slice(0,10);
+  const note=(company,job,day,text)=>act(company,'saveOfferContact',{job,contact:{id:randomUUID(),day,kind:'spoken',note:text}});
+  await note('c-noord',job,old,'Vóór deze week');
+  for(let i=1;i<=7;i++)await note('c-noord',job,today,'Contactmoment Noord '+i);
+  await note(f.guard.id,other,today,'Contact bij Flameguard');
+  await selectSection(f,'offer-notes');
+  await selectCompany(f,'c-noord');
+  const card=section(f,'offer-notes');
+  await card.getByRole('button',{name:/Contactmomenten 7/}).click();
+  assert.equal(await card.locator('[data-action="ck-open-offer"]').count(),6);
+  await card.getByRole('button',{name:'Toon alle 7',exact:true}).click();
+  assert.equal(await card.locator('[data-action="ck-open-offer"]').count(),7);
+  assert.doesNotMatch(await card.innerText(),/Vóór deze week|Contact bij Flameguard/);
+  const bars=await card.locator('[data-count]').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.count)));
+  assert.deepEqual(bars,[0,0,0,0,0,0,7]);
+  await card.getByRole('button',{name:/Contactmoment Noord 7/}).click();
+  const dialog=f.page.locator('steel-workspace[popup-only] dialog[open]');
+  await dialog.waitFor();await dialog.getByRole('button',{name:'Sluiten',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(f.errors,[]);
  });
 
  await t.test('a transferred employee report keeps the same historical company scope as its displayed count',async t=>{
   const f=await fixture(t);await f.action('user.update',{userId:f.remond.user.id,role:'verkoper',companyId:f.guard.id});await f.page.reload();await f.page.locator('.controlekamer').waitFor({state:'visible'});
-  const row=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(Number(await row.locator('.ck-row-label strong').last().innerText()),3);const report=row.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await report.getAttribute('data-company-id'),'all');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'all');assert.equal(await f.page.locator('[data-call-report-filter="seller"]').inputValue(),f.remond.user.id);assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);await back(f);
-  await selectCompany(f,'c-noord');await totals(f,{calls:3,active:0});assert.match(await kpi(f,'active').innerText(),/0\s*\/\s*1/);const historical=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(Number(await historical.locator('.ck-row-label strong').last().innerText()),3);assert.match(await historical.innerText(),/Buiten huidig team/);const scoped=historical.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await scoped.getAttribute('data-company-id'),'c-noord');await scoped.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'c-noord');assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);assert.deepEqual(f.errors,[]);
+  await selectSection(f,'team');
+  const row=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(await number(row),3);const report=row.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await report.getAttribute('data-company-id'),'all');await report.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'all');assert.equal(await f.page.locator('[data-call-report-filter="seller"]').inputValue(),f.remond.user.id);assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);await back(f);
+  await selectCompany(f,'c-noord');await totals(f,{calls:3,active:0});assert.match(await kpi(f,'active').innerText(),/0\s*\/\s*1/);await selectSection(f,'team');const historical=section(f,'team').locator('[data-ck-user="'+f.remond.user.id+'"]');assert.equal(await number(historical),3);assert.match(await historical.innerText(),/Buiten huidig team/);const scoped=historical.locator('[data-action="ck-action"][data-kind="report"]');assert.equal(await scoped.getAttribute('data-company-id'),'c-noord');await scoped.click();await f.page.waitForURL('**/#reports');assert.equal(await f.page.locator('[data-call-report-filter="company"]').inputValue(),'c-noord');assert.equal(Number(await f.page.locator('[data-call-report-stat="calls"] .stat-value').innerText()),3);assert.deepEqual(f.errors,[]);
  });
 
  await t.test('leaving the Controlekamer and logging out prevents late refreshes from restoring private UI',async t=>{
@@ -459,17 +595,30 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await f.page.locator('.controlekamer,.app-shell').count(),0);assert.equal(await f.page.evaluate(()=>document.body.classList.contains('ck-dashboard')),false);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('normal motion replays from zero after filtering and refresh loads new timeline data',async t=>{
-  const f=await fixture(t,{reducedMotion:'no-preference'}),calls=kpi(f,'calls').locator('[data-ck-number]').first();await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='4');
-  const immediately=await f.page.evaluate(()=>{document.querySelector('[data-action="ck-company"][data-company-id="c-noord"]').click();const number=document.querySelector('[data-ck-kpi="calls"] [data-ck-number]');return{value:number.textContent,target:number.dataset.value};});assert.equal(immediately.value,'0');assert.equal(immediately.target,'3');await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='3');
-  const text='Nieuwe actuele notitie voor animatie';await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);await f.page.locator('[data-action="ck-refresh"]').click();const fresh=f.page.locator('[data-ck-event-id]').filter({hasText:text});await fresh.waitFor({state:'visible'});await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="notes"] [data-ck-number]')?.textContent.trim()==='4');assert.deepEqual(f.errors,[]);
+ await t.test('manual refresh and company selection replay active metrics, automatic refresh keeps end values',async t=>{
+  const f=await fixture(t,{reducedMotion:'no-preference'});
+  await f.page.getByRole('button',{name:'Pauzeren',exact:true}).click();
+  await totals(f,{calls:4});await selectCompany(f,'c-noord');
+  await f.page.waitForFunction(()=>document.querySelector('[data-ck-kpi="calls"] [data-ck-number]')?.textContent.trim()==='3');
+  assert.equal(await f.page.locator('.ck-stage-animate').count(),1);
+  await f.tick(30000);
+  assert.equal(await f.page.locator('.ck-stage-animate').count(),0);
+  assert.equal(await kpi(f,'calls').locator('[data-ck-number]').innerText(),'3');
+  const text='Nieuwe actuele notitie voor animatie';
+  await f.action('note.add',{leadId:f.alpha.id,text},'c-noord',f.remond.headers);
+  await f.page.locator('[data-action="ck-refresh"]').click();
+  await f.page.waitForFunction(()=>!document.querySelector('[data-action="ck-refresh"]')?.disabled);
+  assert.equal(await f.page.locator('.ck-stage-animate').count(),1);
+  await selectSection(f,'timeline');
+  await f.page.locator('[data-ck-event-id]').filter({hasText:text}).waitFor();
+  assert.deepEqual(f.errors,[]);
  });
 
  for(const mobile of [false,true])await t.test((mobile?'mobile':'desktop')+': cards and navigation fit the viewport and reduced motion disables all decorative movement',async t=>{
   const f=await fixture(t,{mobile});await mkdir(fileURLToPath(new URL('../work/',import.meta.url)),{recursive:true});
-  const columns=await f.page.locator('.ck-sales-columns').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(Number.parseFloat));
+  const columns=await f.page.locator('.ck-presentation').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').map(Number.parseFloat));
   assert.equal(columns.length,mobile?1:2);
-  if(!mobile)assert.ok(Math.abs(columns[0]/columns[1]-1.4)<.01);
+  if(!mobile)assert.ok(columns[0]>=280&&columns[0]<=320&&columns[1]>columns[0]);
   assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   for(const card of await f.page.locator('[data-ck-section]').all()){const box=await card.boundingBox();assert.ok(box&&box.x>=-1&&box.x+box.width<=f.page.viewportSize().width+1,JSON.stringify(box));}
   assert.equal(await f.page.evaluate(()=>[...document.querySelectorAll('.controlekamer,.controlekamer *')].every(node=>{const style=getComputedStyle(node);return style.animationName==='none'&&style.transitionDuration.split(',').every(value=>Number.parseFloat(value)===0);})),true);
