@@ -34,7 +34,7 @@ export function mountEmailSettings(root,{api,companyId}){
       <form data-email-routes>
         <h3>Afzender per trajectsoort</h3>
         <div class="email-settings-rows">
-        ${types.map(({id,label})=>`<label class="email-settings-route"><span>${esc(label)}</span><select name="${id}" ${busy||!canChoose?'disabled':''}>
+        ${types.map(({id,label})=>`<label class="email-settings-route"><span>${esc(label)}</span><select name="${id}" aria-label="${esc(label)}" ${busy||!canChoose?'disabled':''}>
           ${option('',id==='default'?'Geen standaardafzender':'Standaardafzender gebruiken',routes[id]??'')}
           ${routes[id]&&!ownSender(routes[id])?option(routes[id],'Afzender niet meer beschikbaar',routes[id]):''}
           ${c.senders.map(sender=>option(sender.id,sender.email,routes[id])).join('')}
