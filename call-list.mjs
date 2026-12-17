@@ -16,7 +16,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   const all=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
   const presence=new Map();
   const canCompany=(user,id)=>hasCompanyScope(user)?withinCompanyScope(user,id):user.role==='hoofdbeheerder'||user.companyId===id;
-  const companies=(s,user)=>s.companies.filter(c=>canCompany(user,c.id));
+  const companies=(s,user)=>s.companies.filter(c=>canCompany(user,c.id)&&c.modules?.sales!==false);
   const preferences=user=>JSON.parse(one('SELECT json FROM call_list_preferences WHERE user=?',user.id)?.json||'{}');
   const requireCalls=user=>{if(!hasRouteAccess(user,'calls'))fail(403,'Je hebt geen toegang tot Mijn bellijst.');};
   const requireAdmin=user=>{if(!isNavigationAdmin(user)||!hasRouteAccess(user,'settings'))fail(403,'Alleen hoofdbeheer kan de bellijst instellen.');};
@@ -270,3 +270,4 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   });}
   return {observe,list,upcoming,summary,admin,saveConfig,savePreferences,open,close,process,remove,saveContact};
 }
+

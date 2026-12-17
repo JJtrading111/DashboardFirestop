@@ -4,6 +4,7 @@ import {createUserDossiers,MAX_DOCUMENT_BYTES} from './user-dossiers.mjs';
 import {createBugReports} from './bug-reports.mjs';
 import {steelWorkflow} from './steel/workflow.mjs';
 import {createSenderStore} from './steel/senders.mjs';
+import {companyOnboarding} from './company-onboarding.mjs';
 import {urenHandler} from './uren/dashboard.mjs';
 import {steelHourStores} from './steel/hours.mjs';
 import {createCustomerStore} from './customer-store.mjs';
@@ -353,6 +354,7 @@ export function createApp(options={}){
       if(isNavigationAdmin(actor))user.calcCompanies=steel.calcCompanies(account);
     }
   }
+  if(actor.role==='hoofdbeheerder'&&isNavigationAdmin(actor)&&hasRouteAccess(actor,'team'))view.state.companyInstallation=onboarding.list(actor);
   return view;
  }
  function assignedView(s,actor,requested){
@@ -605,6 +607,7 @@ export function createApp(options={}){
    }
    case'note.add':{const lead=requireLead(s,p.leadId),w=getWorkspace(s,cid,lead.id);w.notes.push({id:id('note'),text:text(p.text,'Notitie',4000),authorId:actor.id,authorName:actor.name,createdAt:iso(Date.now())});w.ownerId??=actor.companyId===cid?actor.id:null;addFeed(s,actor,cid,`Gespreksnotitie toegevoegd: ${lead.title}`,lead.id);break;}
    case'call.record':{
+    if(company?.modules?.sales===false)fail(409,'Bellijst en verkoop zijn niet ingeschakeld voor dit bedrijf.');
     requireLead(s,p.leadId);const workspace=getWorkspace(s,cid,p.leadId),previousOwner=workspace.ownerId;
     const hasOutcome=p.outcome!==undefined;
     if(hasOutcome&&(typeof p.outcome!=='string'||!Object.hasOwn(callOutcomeNames,p.outcome)))fail(400,'Kies een geldige gespreksuitkomst.');
@@ -774,12 +777,13 @@ export function createApp(options={}){
  const senderStore=createSenderStore({db,transaction,fail,encryptionKey:options.mailEncryptionKey??process.env.MAIL_ENCRYPTION_KEY??''});
  const userDossiers=createUserDossiers({db,readState,fail});
  const steel=steelWorkflow({db,readState,writeState,transaction,fail,requireVisibleLead,hours:steelHours.get,mail:options.steelMail,senders:senderStore,transport:options.steelCalculator,customerStore,projectHours});
+ const onboarding=companyOnboarding({db,readState,writeState,transaction,fail,steel,senders:senderStore,decodeImage,addFeed});
  const callList=createCallList({db,readState,writeState,transaction,fail,requestOffer:steel.requestCallOffer,requestCommitment:steel.requestCallCommitment,archiveLead});
  const steelTimer=setInterval(()=>steel.tick().catch(()=>console.error('Verzendrij kon niet worden verwerkt.')),60000);steelTimer.unref();
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
+  ...['company-onboarding-ui.mjs','company-onboarding.css','preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -813,6 +817,7 @@ export function createApp(options={}){
       if(req.method!=='GET'||(!isAccessOwner(session.user)&&session.user.urenRole!=='admin'))fail(403,'Alleen beschikbaar voor urenbeheer.');
       return json(res,200,{canEdit:false,users:members.map(u=>({id:u.id,name:u.name,email:u.email,role:u.urenRole||'',status:u.status}))});
     }
+    if(s.companies.find(c=>c.id===cid)?.modules?.hours===false)fail(403,'Urenregistratie is niet ingeschakeld voor dit bedrijf.');
     return await steelHours.get(cid).serve(req,res,url,publicOrigin||'http://'+req.headers.host,session,members);
   }
   if(url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
@@ -849,7 +854,7 @@ export function createApp(options={}){
    }
    if(session.user.role!=='hoofdbeheerder'||hasCompanyScope(session.user)){
     const cid=withinCompanyScope(session.user,session.user.companyId)?session.user.companyId:session.user.role==='hoofdbeheerder'?directory.companies.find(c=>withinCompanyScope(session.user,c.id))?.id:null;
-    if(!directory.companies.some(c=>c.id===cid))fail(403,'Geen urenbedrijf toegewezen.');
+    if(!directory.companies.some(c=>c.id===cid&&c.modules?.hours!==false))fail(403,'Geen urenbedrijf toegewezen of urenregistratie uitgeschakeld.');
     const workspace=steelHours.get(cid);
     if(url.pathname==='/uren/api/session')return await workspace.serve(req,res,url,origin,session,directory.users.filter(u=>u.companyId===cid));
     if(req.method==='GET'&&!url.pathname.startsWith('/uren/api/')){
@@ -939,6 +944,20 @@ export function createApp(options={}){
     rate('klant-akkoord:'+ip,20,60000);
     return json(res,200,maintenance.accept(token,await body(req,256*1024)));
    }
+   if(url.pathname==='/api/company-onboarding'){
+    const session=authorized(req);
+    if(req.method==='GET')return json(res,200,onboarding.list(session.user));
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);rate('company-onboarding:'+session.user.id,120,60000);
+    const input=await body(req,8*1024*1024);
+    if(input.action==='test')rate('email-test:'+session.user.id,10,60000);
+    return json(res,200,await onboarding.action(authorized(req),input));
+   }
+   const installationDocument=/^\/api\/company-onboarding\/documents\/([a-z0-9-]+)$/.exec(url.pathname);
+   if(installationDocument&&req.method==='GET'){
+    const file=onboarding.document(authorized(req).user,installationDocument[1]);
+    headers(res,true);res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,'Cache-Control':'no-store'});res.end(file.bytes);return;
+   }
    const maintenanceCompanies=actor=>readState().companies.filter(c=>actor.role==='hoofdbeheerder'?withinCompanyScope(actor,c.id):c.id===actor.companyId||hasCompanyScope(actor)&&withinCompanyScope(actor,c.id));
    const maintenanceAccess=actor=>{const ids=new Set(maintenanceCompanies(actor).map(c=>c.id));return companyId=>ids.has(companyId);};
    if(url.pathname==='/api/email-settings'){
@@ -992,7 +1011,7 @@ export function createApp(options={}){
     const allowed=maintenanceAccess(current);
     if(!hasRouteAccess(current,'maintenance')&&(req.method==='DELETE'||!dossierId||input.action!=='part'))fail(403,'Je mag alleen inspectieonderdelen registreren.');
     if(req.method==='DELETE'){if(!dossierId)fail(405,'Deze methode is niet toegestaan.');return json(res,200,maintenance.remove(dossierId,input.version,allowed));}
-    if(!dossierId)return json(res,200,maintenance.create(input.values??{},input.companyId,allowed));
+    if(!dossierId){if(readState().companies.find(c=>c.id===input.companyId)?.modules?.maintenance===false)fail(409,'Onderhoud is niet ingeschakeld voor dit bedrijf.');return json(res,200,maintenance.create(input.values??{},input.companyId,allowed));}
     switch(input.action){
      case 'update':return json(res,200,maintenance.update(dossierId,input,allowed));
      case 'advance':return json(res,200,maintenance.advance(dossierId,input,allowed));

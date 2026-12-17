@@ -2,7 +2,7 @@ import {hasCompanyScope,hasRouteAccess,isNavigationAdmin} from '../public/model.
 import {randomBytes,createHash} from 'node:crypto';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const newToken=()=>randomBytes(32).toString('base64url');
-const adminPurposes=['catalog','company-terms','dv-offer-texts'];
+const adminPurposes=['catalog','company-terms','dv-offer-texts','company-install'];
 const canManageDvTexts=user=>isNavigationAdmin(user)&&hasRouteAccess(user,'dv-offer-texts');
 
 export function steelIdentity({db,readState,canCalculate,settings,fail}) {
@@ -25,6 +25,10 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     if(!row)fail(401,'De dashboardaanmelding is verlopen.');
     const state=readState(),user=state.users.find(u=>u.id===row.user_id&&u.status==='actief'),company=state.companies.find(c=>c.id===row.company);
     if(purpose==='dv-offer-texts'&&!canManageDvTexts(user))fail(403,'De beheerrechten zijn ingetrokken.');
+    if(purpose==='company-install'&&user&&row.company===''&&isNavigationAdmin(user)&&hasRouteAccess(user,'team')){
+      db.prepare('DELETE FROM steel_identity WHERE digest=?').run(row.digest);
+      return {userId:user.id,name:user.name,email:user.email,companyId:'',companyName:'',nativeId:null,projectId:0,job:JSON.parse(row.project)};
+    }
     if(user&&row.company===''&&(purpose==='open'||purpose==='session')){
       const eligible=state.companies.filter(c=>canCalculate(user,c.id));
       if(!eligible.length)fail(403,'Je calculatierechten zijn ingetrokken.');
@@ -36,7 +40,7 @@ export function steelIdentity({db,readState,canCalculate,settings,fail}) {
     if(!user||!company||(adminPurposes.includes(purpose)?hasCompanyScope(user)||user.role!=='hoofdbeheerder':!canCalculate(user,company.id)))fail(403,'Calculatierechten zijn ingetrokken.');
     if(purpose!=='session')db.prepare('DELETE FROM steel_identity WHERE digest=?').run(row.digest);
     const config=settings(company.id);
-    return {userId:user.id,name:user.name,email:user.email,companyId:company.id,companyName:company.name,nativeId:config.nativeId||null,sender:config.sender,projectId:Number(row.project)||0,job:['create','company-terms','dv-offer-texts'].includes(purpose)?JSON.parse(row.project):null,
+    return {userId:user.id,name:user.name,email:user.email,companyId:company.id,companyName:company.name,nativeId:config.nativeId||null,sender:config.sender,projectId:Number(row.project)||0,job:['create','company-terms','dv-offer-texts','company-install'].includes(purpose)?JSON.parse(row.project):null,
       ...(purpose==='open'?{lease:issue({user,expires_at:row.expires_at,token_hash:row.session_hash},company.id,'session')}:{} )};
   }
   /** De gebruiker én het bedrijf achter een Calculator-aanmelding. */

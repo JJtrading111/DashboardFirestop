@@ -5,6 +5,7 @@ import {mountCustomers,mountCustomerFields,openNewCustomerDialog,openNewContactD
 import {mountDvProducts} from './dv-products-ui.mjs';
 import {mountMaintenance} from './maintenance-ui.mjs';
 import {mountEmailSettings} from './email-settings-ui.mjs';
+import {companyInstallationSummary,openCompanyInstallation} from './company-onboarding-ui.mjs';
 import {mountMaintenanceSettings} from './maintenance-settings-ui.mjs';
 import {mountDvOfferTexts} from './dv-offer-texts.mjs';
 import {dashboardUpdates} from './dashboard-updates.mjs';
@@ -1891,7 +1892,8 @@ function usersPage(){
 }
 function teamPage(){
  const cs=isChief()?state.companies:state.companies.filter(c=>c.id===company().id),invs=state.invitations.filter(i=>isChief()||cs.some(c=>c.id===i.companyId));
- return heading('Bedrijven','Beheer bedrijven en uitnodigingslinks.',(isChief()?btn(icon('plus')+' Bedrijf toevoegen','new-company'):'')+(canManageAccounts()?btn(icon('link')+' Uitnodigingslink maken','invite','primary'):''))+
+ return heading('Bedrijven','Beheer bedrijven en uitnodigingslinks.',(isChief()?btn(icon('plus')+' Nieuw bedrijf','new-company','primary'):'')+(canManageAccounts()?btn(icon('link')+' Uitnodigingslink maken','invite','secondary'):''))+
+ companyInstallationSummary(state.companyInstallation)+
  '<div class="company-grid">'+(cs.map(companyManagementCard).join('')||'<section class="panel empty-state"><h2>Nog geen bedrijven</h2><p>Voeg een bedrijf toe en kies daarna een eigen logo.</p>'+btn('Bedrijf toevoegen','new-company','primary')+'</section>')+'</div>'+
  '<section class="panel"><div class="panel-head"><div><h2>Uitnodigingslinks</h2><p>Deel de link zelf met de bedoelde ontvanger. Er wordt geen e-mail verzonden.</p></div><span class="badge blue">Eenmalig · 7 dagen geldig</span></div><div class="table-wrap"><table><thead><tr><th>E-mailadres</th><th>Bedrijf</th><th>Rol</th><th>Status en verloopdatum</th><th>Actie</th></tr></thead><tbody>'+invs.map(i=>'<tr><td><strong>'+esc(i.name)+'</strong><div>'+esc(i.email)+'</div></td><td>'+esc(accountCompanyName(i))+'</td><td>'+esc(roleName(i.role))+'</td><td><span class="badge '+(inviteStatus(i)==='Openstaand'?'blue':'neutral')+'">'+inviteStatus(i)+'</span><div class="lead-meta">'+fmt(i.expiresAt)+'</div></td><td>'+invitationActions(i)+'</td></tr>').join('')+(invs.length?'':'<tr><td colspan="5" class="muted">Nog geen uitnodigingen. Maak een link om een collega uit te nodigen.</td></tr>')+'</tbody></table></div></section>'+
  '<div class="report-definition"><strong>Rollen en toegang</strong><p>Beheerders hebben toegang tot alle of hun eigen bedrijf. De werkrollen bepalen de standaardtoegang; aanvullende rechten worden per gebruiker ingesteld. De server controleert de toegang; notities en opvolging blijven bij het oorspronkelijke bedrijf.</p></div>';
@@ -2440,7 +2442,11 @@ document.addEventListener('click',async e=>{
    }
    case'close-modal':closeModal();break;
    case'edit-access':if(isNavigationAdmin(currentUser())){menuAccessDraft=null;ui.menuAccessUser=id;navTo('settings');requestAnimationFrame(()=>$('#navigation-access-form')?.scrollIntoView({block:'start'}));}break;
-   case'demo-info':case'account':case'columns':case'new-company':case'invite':case'new-source':case'source-config':case'edit-user':
+   case'new-company':case'company-install':{
+    if(!isChief()||!isNavigationAdmin(currentUser()))throw Error('Alleen de hoofdbeheerder kan bedrijven inrichten.');
+    await openCompanyInstallation({id:a==='company-install'?id:null,api,refresh:()=>refreshState(ui.companyId,{force:true}),notify:toast});break;
+   }
+   case'demo-info':case'account':case'columns':case'invite':case'new-source':case'source-config':case'edit-user':
     if(['new-company','new-source','source-config','edit-user'].includes(a)&&!isChief())throw Error('Deze actie is voor de hoofdbeheerder.');
     if(['columns','invite'].includes(a)&&!canManage())throw Error('Je hebt geen beheerrol.');openModal(a,id);break;
    case'refresh-source-logbook':await refreshSourceLogbook();break;
@@ -2469,7 +2475,7 @@ document.addEventListener('click',async e=>{
    case'new-source-filter':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bronnen toevoegen.');const source=leadSources().find(s=>s.id===id&&sourceProvider(s)==='bouwberichten');if(!source)throw Error('Deze Bouwbron is niet beschikbaar.');openModal('new-source',null,{sourceDraft:{provider:'bouwberichten',name:'',filterUrl:source.filterUrl||'',url:source.url||'https://portal.bouwberichten.nl/projecten'}});break;}
    case'delete-source':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bronnen verwijderen.');if(!activeSources().some(s=>s.id===id))throw Error('Deze bron is al verwijderd.');openModal('delete-source',id);break;}
    case'confirm-delete-source':{if(!isChief()||ui.modal?.type!=='delete-source'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.delete',{id});if(!state.leads.some(l=>leadMatchesSource(l,id))){if(ui.source===id)ui.source='all';if(ui.reportSource===id)ui.reportSource='all';}ui.modal=null;render();toast('Bron verwijderd. Bestaande leads en opvolging blijven behouden.');break;}
-   case'edit-company':{const c=state.companies.find(item=>item.id===id);if(!c||!canManage()||!isChief()&&c.id!==currentUser().companyId)throw Error('Je kunt dit bedrijf niet bewerken.');openModal(a,id);break;}
+   case'edit-company':{const c=state.companies.find(item=>item.id===id);if(!c||!canManage()||!isChief()&&c.id!==currentUser().companyId)throw Error('Je kunt dit bedrijf niet bewerken.');if(isChief()&&isNavigationAdmin(currentUser()))await openCompanyInstallation({id,api,refresh:()=>refreshState(ui.companyId,{force:true}),notify:toast});else openModal(a,id);break;}
    case'delete-company':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bedrijven verwijderen.');if(!state.companies.some(c=>c.id===id))throw Error('Dit bedrijf is al verwijderd.');if(companyUsers(id).length)throw Error('Koppel eerst alle gebruikers aan een ander bedrijf.');openModal(a,id);break;}
    case'confirm-delete-company':{if(!isChief()||ui.modal?.type!=='delete-company'||ui.modal.id!==id)return;const wasActive=ui.companyId===id;target.disabled=true;target.setAttribute('aria-busy','true');await mutate('company.delete',{companyId:id,confirmed:true});ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;if(wasActive)resetFilters();if(ui.adminCompany===id)ui.adminCompany='all';ui.adminReturn=null;render();toast('Bedrijf verwijderd. Eerdere activiteit en rapportages blijven bewaard.');break;}
    case'company-terms':void openCompanyTerms();break;case'remove-company-logo':if(ui.modal?.type==='edit-company'){ui.modal.logoDraft=null;ui.modal.logoDirty=true;ui.modal.logoError='';const fileInput=$('[data-company-logo]');if(fileInput)fileInput.value='';updateCompanyLogoPreview();}break;case'new-lead':openModal(a,null,{status:target.dataset.status});break;

@@ -72,6 +72,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const history=createOfferHistory(db,transaction,fail);
   const images=mailImages(db,fail);
   const settings=cid=>{const saved=JSON.parse(one('SELECT json FROM steel_settings WHERE company=?',cid)?.json||'{}');return {...defaultSettings,...saved,roles:{...standard,...saved.roles}};};
+  db.exec('CREATE TABLE IF NOT EXISTS company_module_flags(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
+  const moduleEnabled=(cid,key)=>JSON.parse(one('SELECT json FROM company_module_flags WHERE company=?',cid)?.json||'{}')[key]!==false;
+  const requireKind=(cid,kind)=>{if(['ST','DV'].includes(kind)&&!moduleEnabled(cid,kind))fail(409,'Dit traject is niet ingeschakeld voor dit bedrijf.');};
+  db.exec('CREATE TABLE IF NOT EXISTS steel_trajectory_templates(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
+  const trajectoryTemplates=company=>JSON.parse(one('SELECT json FROM steel_trajectory_templates WHERE company=?',company)?.json||'{}');
+  const templateProfile=(company,kind)=>{const base=profile(company),specific=trajectoryTemplates(company)[kind];return specific?{...base,...specific,configured:true}:base;};
   db.exec('CREATE TABLE IF NOT EXISTS steel_reminder_profiles(company TEXT PRIMARY KEY,json TEXT NOT NULL)');
   for(const [name,type] of [['html','TEXT'],['automatic','INTEGER NOT NULL DEFAULT 0'],['sent_at','INTEGER']]){
     if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name===name))db.exec('ALTER TABLE steel_mail ADD COLUMN '+name+' '+type);
@@ -117,6 +123,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!u||!cid||!withinCompanyScope(u,cid))return false;
     const route={aanvragen:'offers',calculeren:'calculator',verzenden:'offers',gunnen:'offers',plannen:'projects',melding:'dashboard'}[task];
     if(!hasRouteAccess(u,route))return false;
+    if(['aanvragen','calculeren'].includes(task)&&!moduleEnabled(cid,'ST')&&!moduleEnabled(cid,'DV'))return false;
+    if(task==='plannen'&&!moduleEnabled(cid,'planning'))return false;
     if(chief(u))return true;
     if(!assigned(u,cid))return false;
     const grant=grants(u);
@@ -241,7 +249,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       f.contactName,f.phone,f.email FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id
       LEFT JOIN steel_sent_offers x ON x.job=j.id LEFT JOIN steel_sent_customer sc ON sc.calc=x.calc
       LEFT JOIN steel_offer_followup f ON f.job=j.id WHERE j.id=? AND o.kind='ST'`,project);
-    if(!source)return;
+    if(!source||!moduleEnabled(source.company,'DV'))return;
     const offer=randomUUID();
     if(!run('INSERT OR IGNORE INTO steel_dv_upsells(project,offer) VALUES(?,?)',project,offer).changes)return;
     const date=new Date(Date.parse(projectDay.format(at))+upsellDays()*86400000).toISOString().slice(0,10);
@@ -549,17 +557,20 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     const selected=offerMailSender(company,'maintenance');
     if(!selected.sender)fail(409,selected.error);
     if(from!==selected.sender.email)fail(409,'De afzender is gewijzigd. Open de mail opnieuw.');
-    await mail.send({sender:selected.sender.id,from,to,subject,text});
+    const pf=templateProfile(company,'maintenance'),co=readState().companies.find(c=>c.id===company);
+    const media=images.forMessage(company,[pf.design.heading,pf.design.footer].join('\n'));
+    await mail.send({sender:selected.sender.id,from,to,subject,text,...(pf.configured?{html:offerMailHtml(pf.design,text,'',co?.name||'',{},media.sources),inlineImages:media.attachments}: {})});
   }
   if(!query('PRAGMA table_info(steel_mail)').some(c=>c.name==='inline_images'))db.exec('ALTER TABLE steel_mail ADD COLUMN inline_images TEXT');
   function enqueue(j,email,kind,actor,userId='',automatic=false,step=1){
     const co=readState().companies.find(c=>c.id===j.company);
-    const pf=profile(j.company),reminder=kind==='herinnering';
+    const reminder=kind==='herinnering';
     const offer=one(`SELECT o.official_number,o.sequence,o.kind,o.request_type,v.cents,
       f.contactName,f.email AS contactEmail,sc.contact_ref AS sourceContact,sc.customer_ref AS sourceCustomer
       FROM steel_offer_details o LEFT JOIN steel_versions v ON v.job=o.job AND v.v=?
       LEFT JOIN steel_offer_followup f ON f.job=o.job LEFT JOIN steel_sent_offers x ON x.job=o.job
       LEFT JOIN steel_sent_customer sc ON sc.calc=x.calc WHERE o.job=?`,j.version,j.id)||{};
+    const pf=templateProfile(j.company,offer.kind);
     const selected=offerMailSender(j.company,offer.kind,userId);
     if(!selected.sender)fail(409,selected.error);
     const afzender=selected.sender;
@@ -713,8 +724,10 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const current=emailSettings.resolve(company.id,kind);
         if(current&&(!current.sender||current.sender.id!==afzender||current.sender.email!==gekozen?.email))
           throw Error(current.error||'De afzender is gewijzigd. Open de mail opnieuw.');
+        const pf=templateProfile(company.id,kind),branded=!!company.installation&&pf.configured;
+        const media=branded?images.forMessage(company.id,[pf.design.heading,pf.design.footer].join('\n')):{sources:{},attachments:[]};
         await mail.send({sender:afzender,from:gekozen?.email||oud,to:ontvanger,subject,text:bericht,
-          attachments:bijlagen,pdf:bijlagen[0]?.content,filename:bijlagen[0]?.filename});
+          attachments:bijlagen,pdf:bijlagen[0]?.content,filename:bijlagen[0]?.filename,...(branded?{html:offerMailHtml(pf.design,bericht,'',company.name,{},media.sources),inlineImages:media.attachments}:{})});
         if(Number.isSafeInteger(projectId)&&projectId>0)try{
           transaction(()=>{
             run(`INSERT INTO steel_calculator_mail_pending(company,calc,recipient,sender,actor,at) VALUES(?,?,?,?,?,?)`,
@@ -800,6 +813,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         const members=calculators(row.company);
         if(p.action==='preparationDetail')return {...preparations.detail(p.id,companies),members,fixedCalculators:attention.defaults(companies),attention:attention.list(u).rows.find(row=>row.id===p.id)||null};
         const target=p.targetCompany??row.company;
+        if(target!==row.company||p.kind&&p.kind!==row.kind)requireKind(target,p.kind||row.kind);
         if(!companies.some(c=>c.id===target))fail(403,'Kies een bedrijf waarvoor je mag calculeren.');
         if(target!==row.company&&row.leadId&&one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',target,row.leadId))
           fail(409,'Voor deze lead bestaat bij dit bedrijf al een offerte.');
@@ -817,7 +831,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
         calculators:Object.fromEntries(companies.map(c=>[c.id,calculators(c.id)])),
         previews:Object.fromEntries(companies.map(c=>[c.id,{ST:numbers.preview(c.id,'ST'),DV:numbers.preview(c.id,'DV')}])),
         offerCompanies:companies.filter(c=>allowed(u,c.id,'aanvragen')).map(c=>c.id)};
-      if(p.action==='preparationSave')return transaction(()=>preparations.save(p,companies,u));
+      if(p.action==='preparationSave'){requireKind(p.company,p.kind||p.offerType);return transaction(()=>preparations.save(p,companies,u));}
       if(p.action==='preparationDelete')return transaction(()=>preparations.remove(p,companies));
       if(p.action==='preparationDocuments')return transaction(()=>preparations.documents(p,companies,u));
       return preparations.open(p.id,companies,async companyId=>{
@@ -958,6 +972,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return {url:calculator+'/api/dashboard/open',code:identity.issue(session,cid,'open',Number.isSafeInteger(p.calc)&&p.calc>0?p.calc:0)};
     }
     if(p.action==='request'){
+      requireKind(cid,'ST');
       need(u,cid,'aanvragen');if(!hasRouteAccess(u,'leads')&&!hasRouteAccess(u,'kanban'))fail(403,'Geen toegang tot leads.');
       const lead=requireVisibleLead(s,p.lead,u,cid);
       return transaction(()=>{
@@ -973,6 +988,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(preparation?.status==='wachten_op_stukken'||(preparation?.leadId&&(!preparation.serverUrl||!preparation.customerId||!preparation.deadline)))fail(409,'De stukken zijn nog niet binnen. Kies eerst Klaar voor calculatie.');
       const kind=preparation?.kind??p.offerType;
       if(!['ST','DV'].includes(kind))fail(400,'Kies offertesoort ST of DV.');
+      requireKind(cid,kind);
       if(!p.requestType)fail(400,'Kies Aanbesteding of Opdracht.');
       const name=preparation?.name??text(p.name,180),details=offerDetails(preparation?{...p,customer:null}:p);
       const customerRef=preparation?.customerId??useOfferCustomer(u,p,details);
@@ -1542,6 +1558,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     return Buffer.from(doc.pdf);
   }
   function requestCallOffer(user,companyId,leadId){
+    requireKind(companyId,'ST');
     if(!hasRouteAccess(user,'offers'))fail(403,'Geen toegang tot offertes.');
     need(user,companyId,'aanvragen');
     const lead=requireVisibleLead(readState(),leadId,user,companyId),job=randomUUID(),at=ts();
@@ -1549,6 +1566,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     return one('SELECT id FROM steel_jobs WHERE company=? AND lead=?',companyId,lead.id).id;
   }
   function requestCallCommitment(user,companyId,leadId,selection){
+    requireKind(companyId,'ST');
     if(!hasRouteAccess(user,'offers')||!hasRouteAccess(user,'customers'))fail(403,'Geen toegang tot offertes of het klantenbestand.');
     need(user,companyId,'aanvragen');
     const lead=requireVisibleLead(readState(),leadId,user,companyId);
@@ -1556,6 +1574,39 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!selection?.customerId||!selection?.contactId||!preparations.contacts(selection.customerId).some(person=>person.id===selection.contactId))fail(400,'Kies een klant en een contactpersoon uit het klantenbestand.');
     const result=preparations.requestLead(lead,companyId,projectDay.format(ts()),user,selection);attention.sync();return result.id;
   }
-  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail};
+  const installation={
+    read:cid=>({config:settings(cid),profile:profile(cid),series:numbers.view(cid),templates:trajectoryTemplates(cid),email:emailSettings.view(cid),images:images.refs(cid)}),
+    remote:(session,input)=>remote(session,readState().companies[0]?.id||'','company-install',0,input),
+    save(cid,input,nativeId){
+      const current=settings(cid),cfg={...current,nativeId:nativeId??current.nativeId};
+      if(input.planning){const {threshold,hoursPerDay,planningPercent}=input.planning;
+        if(!number(threshold,1,100)||!number(hoursPerDay,0.1,100)||!Number.isSafeInteger(planningPercent)||planningPercent<1||planningPercent>10000)fail(400,'Controleer de planningsinstellingen.');
+        Object.assign(cfg,{threshold,hoursPerDay,planningPercent});}
+      if(cfg.nativeId&&one('SELECT 1 FROM steel_settings WHERE native_id=? AND company<>?',cfg.nativeId,cid))fail(409,'Het Calculator-bedrijf is al gekoppeld.');
+      run('INSERT INTO steel_settings VALUES(?,?,?) ON CONFLICT(company) DO UPDATE SET native_id=excluded.native_id,json=excluded.json',cid,cfg.nativeId,JSON.stringify(cfg));
+      if(cfg.nativeId)run('UPDATE steel_profile_recovery SET company=NULL WHERE company=?',cid);
+      if(input.series)numbers.configure(cid,input.series);
+      if(input.profile)writeProfile(cid,input.profile);
+      if(input.templates){
+        const out={};for(const kind of ['ST','DV','maintenance']){
+          const item=input.templates[kind];if(!item)continue;const d=item.design;
+          if(!d||!['plain','line','banner'].includes(d.layout)||!/^#[a-f0-9]{6}$/i.test(d.color))fail(400,'Controleer de e-mailopmaak.');
+          out[kind]={design:{layout:d.layout,color:d.color,heading:text(d.heading,150),footer:d.footer?text(d.footer,1000):''}};
+          for(const key of ['subject','message','reminderSubject','reminder','manualSubject','manualReminder'])if(item[key])out[kind][key]=text(item[key],key.toLowerCase().includes('subject')?180:4000);
+        }
+        run('INSERT INTO steel_trajectory_templates VALUES(?,?) ON CONFLICT(company) DO UPDATE SET json=excluded.json',cid,JSON.stringify(out));
+      }
+      if(input.mailImages){const refs=images.refs(cid);for(const slot of ['logo','handtekening'])if(input.mailImages[slot])refs[slot]=images.stage(cid,input.mailImages[slot]).hash;images.save(cid,refs);}
+      if(input.emailMode&&input.emailMode!=='keep'){
+        let current=emailSettings.view(cid);
+        // Never enable an untested sender; existing activation is preserved unless explicitly changed.
+        if(current.enabled||current.legacy)current=emailSettings.update(cid,{action:'deactivate',version:current.version},false);
+        current=emailSettings.update(cid,{action:'save',version:current.version,routes:input.emailRoutes||{}},false);
+        if(input.emailMode==='on')emailSettings.update(cid,{action:'activate',version:current.version},false);
+        else emailSettings.update(cid,{action:'deactivate',version:current.version},false);
+      }
+    }
+  };
+  return {state,act,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,calculatorMail,offerMonitor,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail,installation};
 }
 
