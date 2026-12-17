@@ -613,3 +613,43 @@ ms-calculator p,ms-calculator button{margin:1rem}
 @media(max-width:700px){.dashboard-update-button span{display:none}.dashboard-update-button.button{width:36px;padding:0;justify-content:center}}
 
 .prep-calculator-setting{display:flex;align-items:end;gap:14px;flex-wrap:wrap;margin:16px 0}.prep-calculator-setting .field{flex:1;min-width:220px}.prep-attention-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #e2e8f0}.prep-attention-row>[data-attention-open]{flex:1;min-width:220px;display:grid;gap:5px;text-align:left}.prep-attention-row>[data-attention-open] span{font-size:12px;color:#64748b}.prep-attention-row:last-child{border-bottom:0}@media(max-width:480px){.prep-calculator-setting .field,.prep-attention-row>[data-attention-open]{min-width:0;flex-basis:100%}}
+
+.email-settings { margin-bottom: 20px; }
+.email-settings .panel-body { display: grid; gap: 16px; }
+.email-settings h3, .email-settings p, .email-settings-dialog h3 { margin: 0; }
+.email-settings p:empty { display: none; }
+.email-settings-toolbar, .email-settings-actions, .email-settings-activation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.email-settings-toolbar, .email-settings-activation { justify-content: space-between; }
+.email-settings-toolbar .field, .email-settings [data-email-test] > .field { width: min(100%, 350px); }
+.email-settings [data-email-routes], .email-settings-addresses, .email-settings [data-email-test] { display: grid; gap: 12px; }
+.email-settings-rows { border-block: 1px solid #dce5ef; }
+.email-settings-route, .email-settings-sender {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  align-items: center;
+  gap: 10px 24px;
+  padding: 10px 0;
+}
+.email-settings-route + .email-settings-route, .email-settings-sender + .email-settings-sender { border-top: 1px solid #e8eef5; }
+.email-settings-sender { grid-template-columns: minmax(0, 1fr) auto; }
+.email-settings-sender strong, .email-settings-sender small { display: block; overflow-wrap: anywhere; }
+.email-settings-activation { border-top: 1px solid #dce5ef; padding-top: 14px; }
+.email-settings-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: 90vh;
+  border: 1px solid #dce5ef;
+  border-radius: 12px;
+  padding: 0;
+  color: inherit;
+}
+.email-settings-dialog::backdrop { background: rgb(26 39 61 / 45%); }
+.email-settings-dialog form { display: grid; gap: 12px; }
+.email-settings-dialog .email-settings-toolbar > .field { flex: 1 1 120px; }
+@media (max-width: 550px) {
+  .email-settings-route, .email-settings-sender { grid-template-columns: minmax(0, 1fr); }
+}

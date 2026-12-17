@@ -111,8 +111,13 @@ export function createMaintenance({db,transaction,fail,text}) {
   const partById = db.prepare(`SELECT ${partColumns} FROM maint_parts WHERE id=?`);
   const photosOf = db.prepare('SELECT id,part_id AS partId FROM maint_photos WHERE dossier_id=? ORDER BY created_at');
   const photoById = db.prepare('SELECT id,dossier_id AS dossierId,mime,bytes FROM maint_photos WHERE id=?');
+  db.exec(`CREATE TABLE IF NOT EXISTS maint_link_mail(
+    link_id TEXT PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL, status TEXT NOT NULL, sent_at TEXT);
+    UPDATE maint_link_mail SET status='uncertain' WHERE status='sending';`);
   const linkByHash = db.prepare('SELECT id,dossier_id AS dossierId,kind,recipient,revoked_at AS revokedAt FROM maint_links WHERE token_hash=?');
-  const linksOf = db.prepare('SELECT id,kind,recipient,created_at AS createdAt,revoked_at AS revokedAt FROM maint_links WHERE dossier_id=? ORDER BY created_at');
+  const linksOf = db.prepare(`SELECT l.id,l.kind,l.recipient,l.created_at AS createdAt,l.revoked_at AS revokedAt,
+    m.recipient AS mailTo,m.sender AS mailFrom,m.status AS mailStatus,m.sent_at AS mailSentAt
+    FROM maint_links l LEFT JOIN maint_link_mail m ON m.link_id=l.id WHERE l.dossier_id=? ORDER BY l.created_at`);
   const visitsOf = db.prepare(`SELECT v.id,v.link_id AS linkId,v.started_at AS startedAt,v.last_at AS lastAt,v.seconds,v.sections,v.device
     FROM maint_visits v JOIN maint_links l ON l.id=v.link_id WHERE l.dossier_id=? ORDER BY v.started_at DESC`);
   const acceptanceOf = db.prepare(`SELECT name,role,order_number AS orderNumber,period,signature,offer_number AS offerNumber,
@@ -344,6 +349,35 @@ export function createMaintenance({db,transaction,fail,text}) {
     if (!dossier) fail(404,'Deze link is ongeldig of verlopen.');
     return {link, dossier};
   }
+  async function sendLink(id,input,allowed,{from,send,origin,companyName}){
+    const dossier=requireDossier(id,allowed);
+    const {link}=linkFor(input.token);
+    if(link.dossierId!==id)fail(404,'Deze link hoort niet bij dit dossier.');
+    if(!dossier.contactEmail)fail(409,'Vul eerst het e-mailadres van de contactpersoon in.');
+    if(input.to!==dossier.contactEmail)fail(409,'De ontvanger is gewijzigd. Open de mail opnieuw.');
+    if(link.kind==='offerte'&&!['calculatie','offerte'].includes(dossier.stage))fail(409,'Dit dossier staat niet klaar om de offerte te versturen.');
+    if(!db.prepare("INSERT OR IGNORE INTO maint_link_mail VALUES(?,?,?,'sending',NULL)").run(link.id,dossier.contactEmail,from).changes)
+      fail(409,'Deze link is al verstuurd of de verzending moet eerst worden gecontroleerd.');
+    const report=link.kind==='rapport',title=report?'Inspectierapport':'Herstelofferte';
+    const url=origin+'/klant/'+input.token;
+    const intro=report?'Via deze persoonlijke link bekijkt u het inspectierapport voor '+dossier.objectName+'.':
+      'Via deze persoonlijke link bekijkt u de herstelofferte voor '+dossier.objectName+'. U kunt via de pagina akkoord geven.';
+    const message='Beste '+(dossier.contactName||'heer, mevrouw')+',\n\n'+intro+'\n\n'+url+'\n\nMet vriendelijke groet,\n'+companyName;
+    try{
+      await send({from,to:dossier.contactEmail,subject:title+' '+dossier.objectName.replace(/[\r\n]+/g,' '),text:message});
+    }catch(error){
+      if(error.uncertain)db.prepare("UPDATE maint_link_mail SET status='uncertain' WHERE link_id=?").run(link.id);
+      else db.prepare('DELETE FROM maint_link_mail WHERE link_id=?').run(link.id);
+      fail(error.status||502,error.message);
+    }
+    transaction(()=>{
+      const at=now();
+      db.prepare("UPDATE maint_link_mail SET status='sent',sent_at=? WHERE link_id=?").run(at,link.id);
+      if(!report)db.prepare(`UPDATE maint_dossiers SET stage='offerte',offer_sent_at=?,updated_at=?,version=version+1
+        WHERE id=? AND stage='calculatie' AND deleted_at IS NULL`).run(at,at,id);
+    });
+    return details(id,allowed);
+  }
   function customerView(token, companyName) {
     const {link,dossier} = linkFor(token);
     const photos = photosOf.all(dossier.id);
@@ -416,7 +450,7 @@ export function createMaintenance({db,transaction,fail,text}) {
     });
   }
 
-  return {list,details,create,update,advance,remove,savePart,photo,createLink,revokeLink,
+  return {list,details,create,update,advance,remove,savePart,photo,createLink,revokeLink,sendLink,
     timeline,timelineSettings,saveTimeline,customerView,customerPhoto,recordVisit,accept,
     dossierCompany:id => dossierById.get(id)?.companyId ?? null};
 }

@@ -1,10 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {createCallList} from '../call-list.mjs';
 import {steelWorkflow} from '../steel/workflow.mjs';
 
 test('Offerte-instellingen bewaren alles samen en plannen overgeslagen stappen vanaf verzending',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  createCallList({db});
   const user={id:'u-admin',role:'hoofdbeheerder',status:'actief',name:'Beheer',companyId:'a'};
   const org={companies:[{id:'a',name:'Bedrijf A',columns:[]},{id:'b',name:'Bedrijf B',columns:[]}],users:[user],leads:[],callLog:[],workspaces:{}};
   const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(error){db.exec('ROLLBACK');throw error;}};

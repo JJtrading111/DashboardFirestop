@@ -101,3 +101,23 @@ test('een testbericht gaat via dezelfde route als een offerte', async()=>{
   assert.match(body.subject,/Testbericht/);
   assert.equal(body.attachments,undefined);
 });
+
+test('een testmail via Microsoft 365 kan een PDF en antwoordadres meesturen',async()=>{
+  const senders=opslag();
+  const sender=senders.save({email:'offertes@example.test',route:'graph',replyTo:'reacties@example.test'},{companyIds:['c1']});
+  let outgoing;
+  const mailer=createMailer({senders,env:{STEEL_GRAPH_TENANT:'t',STEEL_GRAPH_CLIENT:'c',STEEL_GRAPH_SECRET:'s'},
+    request:async(url,options)=>{
+      if(url.includes('login.microsoftonline.com'))return antwoord(true,200,{access_token:'token'});
+      outgoing=JSON.parse(options.body);
+      return antwoord(true,202);
+    }});
+  await mailer.test({sender:sender.id,to:'beheer@example.test',withPdf:true});
+  assert.deepEqual(outgoing.message.replyTo,[{emailAddress:{address:'reacties@example.test'}}]);
+  const [file]=outgoing.message.attachments;
+  assert.equal(file.name,'Testofferte.pdf');
+  const bytes=Buffer.from(file.contentBytes,'base64').toString('ascii');
+  assert.match(bytes,/^%PDF-1\.4/);
+  const xref=Number(/startxref\n(\d+)/.exec(bytes)[1]);
+  assert.equal(bytes.slice(xref,xref+4),'xref');
+});

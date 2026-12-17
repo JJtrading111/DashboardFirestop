@@ -142,6 +142,7 @@ class OfferSettingsEditor{
   currentSender(){
     const c=this.companyInfo;if(!c)return {address:'',ready:false};
     const setup=this.host.data.mailSetup;
+    if(c.emailRouting)return {address:'Per trajectsoort bij Instellingen → E-mail',ready:true};
     if(!this.host.data.senders)return {address:c.sender,ready:!!c.sender};
     const linked=this.senders.filter(s=>s.companies.includes(c.id));
     const sender=linked.find(s=>s.defaultFor.includes('company:'+c.id))||(linked.length===1?linked[0]:null);
@@ -171,7 +172,7 @@ class OfferSettingsEditor{
       (others.length?'<div class="os-row"><label>Instellingen overnemen van<select data-copy>'+others.map(c=>option(c.id,c.name,'')).join('')+'</select></label>'+osButton('copy','Overnemen')+'</div>':'')+'</div>';
   }
   sender(){
-    return '<section id="sender"><div class="os-title"><h3>1. Afzender</h3>'+(this.host.data.senders?'<button type="button" data-edit-sender="nieuw">Afzender toevoegen</button>':'')+'</div><p>Van welk adres offertes en herinneringen de deur uit gaan. Eén afzender kan bij meerdere bedrijven en gebruikers horen; de standaard staat voorgevuld bij het verzenden.</p>'+
+    return '<section id="sender"><div class="os-title"><h3>1. Afzender</h3>'+(this.host.data.senders?'<button type="button" data-edit-sender="nieuw">Afzender toevoegen</button>':'')+'</div><p>Beheer de gedeelde afzenderadressen. De keuze per bedrijf en trajectsoort staat bij Instellingen → E-mail. Eén afzender kan bij meerdere bedrijven en gebruikers horen; de standaard staat voorgevuld bij het verzenden.</p>'+
     '<div class="os-services">'+[['Verzenddienst','Voor automatische herinneringen',this.host.data.mailSetup.service],['Microsoft 365','Verzenden vanuit je eigen mailbox',this.host.data.mailSetup.graph]].map(([t,d,v])=>'<div><b>'+t+'</b><small>'+d+'</small>'+osBadge(v)+'</div>').join('')+'</div>'+this.host.sendersCard(this.company)+'</section>';
   }
   imageSource(slot){
@@ -762,7 +763,8 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const pdf=j.version?'<a class="button secondary small" href="/api/steel/pdf?job='+encodeURIComponent(j.id)+'&amp;version='+j.version+'">Offerte-pdf · versie '+j.version+'</a>':'';
       let controls='';
       if(calc&&!j.won)controls='<form>'+f+btn('createCalc','Open dossier in Calculator')+btn('list','Kies een berekening')+(this.calcJob===j.id?'<label>Berekening<select name="calc">'+(this.calcs||[]).map(x=>option(x.id,x.name,j.calc)).join('')+'</select></label>'+btn('snapshot','Offerte en uren vastleggen'):'')+ '</form>';
-      if(!calc&&!j.won&&j.version&&j.sentVersion!==j.version&&allowed.includes('verzenden'))controls+='<form>'+f+field('Inschrijvers (e-mailadressen, gescheiden door komma’s)','to')+btn('send','Offerte verzenden')+'</form>';
+      if(!calc&&!j.won&&j.version&&j.sentVersion!==j.version&&allowed.includes('verzenden'))controls+=j.mailBlocked?'<p>'+escape(j.mailBlocked)+'</p>':'<form>'+f+hidden('from',j.mailFrom||'')+
+        (j.mailFrom?'<p>Van '+escape(j.mailFrom)+'</p>':'')+field('Inschrijvers (e-mailadressen, gescheiden door komma’s)','to')+btn('send','Offerte verzenden')+'</form>';
       if(!calc&&j.sentCalc){
         if(!j.won&&allowed.includes('aanvragen'))controls+='<form>'+f+field('Opvolgnotitie','note','','text','required maxlength="2000"')+btn('followNote','Notitie opslaan')+'</form><details><summary>Inschrijver toevoegen</summary><form>'+f+field('E-mailadres','to','','email')+btn('followRecipient','Toevoegen voor opvolging')+'</form></details>';
         controls+=(j.events||[]).filter(e=>!e.email).map(e=>'<p>'+formatDate.format(e.at)+' · '+escape(e.actor)+' · '+escape(e.event)+'</p>').join('');
@@ -1046,7 +1048,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       '<td><form>'+hidden('sender',s.id)+(this.offerEditor?.senderChanges.has(s.id)?'<small>Opslaan vóór testmail</small>':btn('sender.test','Testmail'))+' '+btn('sender.delete','Verwijderen')+'</form>'+
       '<button type="button" class="button secondary small" data-edit-sender="'+escape(s.id)+'">Wijzigen</button></td></tr>').join('');
     const form=(bewerkt||nieuw)?'<dialog data-sender-dialog><h3>'+ (nieuw?'Afzender toevoegen':'Afzender wijzigen')+'</h3>'+this.senderForm(bewerkt,bedrijven,gebruikers)+'</dialog>':'';
-    const list=lijst.length?'<div class="scroll"><table><thead><tr><th>Afzender</th><th>Route</th><th>Bedrijven</th><th>Gebruikers</th><th>Test</th><th></th></tr></thead><tbody>'+rijen+'</tbody></table></div>':'<div class="os-empty"><strong>Nog geen afzender ingesteld</strong><p>Offertes gaan dan via het Microsoft 365-adres bij de bedrijfsinstellingen. Wachtwoorden worden versleuteld opgeslagen.</p></div>';
+    const list=lijst.length?'<div class="scroll"><table><thead><tr><th>Afzender</th><th>Route</th><th>Bedrijven</th><th>Gebruikers</th><th>Test</th><th></th></tr></thead><tbody>'+rijen+'</tbody></table></div>':'<div class="os-empty"><strong>Nog geen afzender ingesteld</strong><p>Gebruik Beheer → Instellingen → E-mail om de verzending in te stellen. Wachtwoorden worden versleuteld opgeslagen.</p></div>';
     return list+form;
   }
   senderForm(sender,bedrijven,gebruikers){

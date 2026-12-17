@@ -3,7 +3,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 const calculatorUrl='https://firestop-calculatie-production.up.railway.app/api/dashboard/data';
 const servicePurposes=new Set(['sent-list','sent-snapshot','drawing-check','worker-drawing','project-summary','accept-sent','archive-lost']);
 
-export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations,numbers}){
+export function sentOfferImport({db,transaction,settings,readState,transport,fail,firstFollowup,createDvUpsell,preparations,numbers,attachCalculatorMail}){
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   db.exec(`CREATE TABLE IF NOT EXISTS steel_sent_offers(
@@ -125,6 +125,7 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
     }
     const version=one('SELECT v FROM steel_versions WHERE job=? AND calc=? ORDER BY v DESC LIMIT 1',job,row.calc)?.v??null;
     run('UPDATE steel_sent_offers SET job=?,version=? WHERE calc=?',job,version,row.calc);
+    attachCalculatorMail?.(cid,row.calc,job);
     run('INSERT INTO steel_events(job,at,actor,event) VALUES(?,?,?,?)',job,row.moved??row.registered,'Calculator','Opgenomen vanuit Offerte verzonden');
     console.info('Calculator-offerte gekoppeld aan Offertes, calculatienummer '+row.calc);
   }
