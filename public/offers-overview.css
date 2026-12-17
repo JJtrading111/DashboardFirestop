@@ -103,21 +103,21 @@
 .offer-contact-later, .offer-contact-this-week { color: var(--offer-muted); }
 .offer-priority { display: inline-flex; align-items: center; gap: 7px; }
 .offer-priority-laag,
-.offer-choices input[name=priority][value=laag],
+.offer-choices input[name=priority][value=laag]+span,
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=laag]:checked),
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=laag] {
   --chance-color: #166534;
   --chance-tint: #e8f5eb;
 }
 .offer-priority-gemiddeld,
-.offer-choices input[name=priority][value=gemiddeld],
+.offer-choices input[name=priority][value=gemiddeld]+span,
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=gemiddeld]:checked),
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=gemiddeld] {
   --chance-color: #9a4105;
   --chance-tint: #fff0df;
 }
 .offer-priority-hoog,
-.offer-choices input[name=priority][value=hoog],
+.offer-choices input[name=priority][value=hoog]+span,
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]):has(option[value=hoog]:checked),
 :is(.offers-page select[name=offerPriorityFilter], .new-offer-dialog select[name=priority]) option[value=hoog] {
   --chance-color: #b42318;
