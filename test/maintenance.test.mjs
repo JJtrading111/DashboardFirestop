@@ -14,11 +14,11 @@ const ok=r=>{assert.equal(r.status,200,JSON.stringify(r.data));return r.data;};
 const jpeg='data:image/jpeg;base64,'+Buffer.from([0xff,0xd8,0xff,0xe0,0,16,74,70,73,70,0,1]).toString('base64');
 const signature=[[[10,40],[40,80],[80,30],[120,90],[160,50],[200,70]]];
 
-async function fixture(t){
+async function fixture(t,{send=async()=>{},serviceReady=false}={}){
   const dataDir=await mkdtemp(path.join(os.tmpdir(),'onderhoud-'));
   const app=createApp({dataDir,publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Beheer',adminPassword:password,
     bootstrapToken:'',demoCleanupId:'',seedDemoData:false,
-    steelMail:{ready:()=>true,graphReady:()=>false,serviceReady:()=>false,send:async()=>{},test:async()=>{}}});
+    steelMail:{ready:()=>true,graphReady:()=>false,serviceReady:()=>serviceReady,send,test:async()=>{}}});
   t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
   const browser={cookie:'',csrf:''};
   async function request(route,{method='GET',body,anonymous=false}={}){
@@ -128,4 +128,32 @@ test('onderhoud staat voor verkopers standaard uit en is per gebruiker aan te ze
   assert.equal(hasRouteAccess(seller,'maintenance'),false);
   assert.equal(hasRouteAccess({...seller,sectionAccess:{onderhoud:true}},'maintenance'),true);
   assert.equal(hasRouteAccess({id:'u-2',role:'hoofdbeheerder'},'maintenance-inspect'),true);
+});
+
+test('een onderhoudsofferte gebruikt de geteste afzender en registreert de e-mail eenmaal',async t=>{
+  const messages=[];
+  const f=await fixture(t,{send:async message=>messages.push(message),serviceReady:true});
+  const email=(action,data={})=>f.request('/api/email-settings',{method:'POST',body:{company:f.companyId,action,...data}});
+  const sender=ok(await email('sender',{version:0,email:'service@example.test',route:'service'}));
+  const settings=ok(await email('save',{version:sender.view.version,routes:{maintenance:sender.id}}));
+  ok(await email('test',{sender:sender.id,to:'beheer@example.test'}));
+  const d=ok(await f.request('/api/maintenance',{method:'POST',body:{companyId:f.companyId,values:{
+    objectName:'School',kind:'DV',contactEmail:'klant@example.test',offerNumber:'26052',offerAmountCents:10000
+  }}}));
+  const action=(action,data={})=>f.request('/api/maintenance/'+d.id,{method:'POST',body:{action,...data}});
+  const inspected=ok(await action('part',{location:'Kelder',verdict:'afkeur',reasons:['Niet rookdicht'],photos:[jpeg]}));
+  const report=ok(await action('advance',{version:inspected.version,stage:'rapportage'}));
+  ok(await action('advance',{version:report.version,stage:'calculatie'}));
+  const linked=ok(await action('link',{kind:'offerte',recipient:'Technisch beheer'}));
+  const message={token:linked.newLink.token,from:'service@example.test',to:'klant@example.test'};
+  assert.equal((await action('sendLink',message)).status,409);
+  ok(await email('activate',{version:settings.view.version}));
+  const sent=ok(await action('sendLink',message));
+  assert.equal(sent.stage,'offerte');
+  assert.equal(sent.links[0].mailFrom,'service@example.test');
+  assert.ok(sent.links[0].mailSentAt);
+  assert.equal(messages[0].sender,sender.id);
+  assert.match(messages[0].text,new RegExp(linked.newLink.token));
+  assert.equal((await action('sendLink',message)).status,409);
+  assert.equal(messages.length,1);
 });

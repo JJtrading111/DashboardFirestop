@@ -640,6 +640,7 @@ export function createApp(options={}){
     const removedAt=iso(Date.now());s.archivedCompanies??=[];s.archivedCompanies.push({...target,deletedAt:removedAt,deletedById:actor.id,deletedByName:actor.name});s.companies=s.companies.filter(item=>item.id!==targetId);
     const revokedInvitations=Number(db.prepare("UPDATE invitations SET status='revoked' WHERE company_id=? AND status='pending'").run(targetId).changes);
     senderStore.forget('company',targetId);
+    steel.emailSettings.forget(targetId);
     addFeed(s,actor,targetId,`Bedrijf verwijderd: ${target.name}. Historische telefoontjes en resultaten zijn bewaard.`);
     result={deleted:true,companyId:targetId,revokedInvitations};break;
    }
@@ -772,7 +773,7 @@ export function createApp(options={}){
  const offerTimer=setInterval(()=>steel.sentOffers.synchronize().catch(()=>console.error('Calculatoroffertes bijwerken mislukt.')),60000);offerTimer.unref();
  let serveUren;
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
+  ...['preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -934,6 +935,20 @@ export function createApp(options={}){
    }
    const maintenanceCompanies=actor=>readState().companies.filter(c=>actor.role==='hoofdbeheerder'?withinCompanyScope(actor,c.id):c.id===actor.companyId||hasCompanyScope(actor)&&withinCompanyScope(actor,c.id));
    const maintenanceAccess=actor=>{const ids=new Set(maintenanceCompanies(actor).map(c=>c.id));return companyId=>ids.has(companyId);};
+   if(url.pathname==='/api/email-settings'){
+    const session=authorized(req);
+    if(req.method==='GET')return json(res,200,steel.emailAdministration(session.user));
+    if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
+    csrf(req,session);
+    rate('email-settings:'+session.user.id,40,60000);
+    const input=await body(req,12000);
+    if(input.action==='test')rate('email-test:'+session.user.id,10,60000);
+    return json(res,200,await steel.emailAdministration(authorized(req).user,input));
+   }
+   function maintenanceDetails(actor,dossier){
+    const selected=hasRouteAccess(actor,'maintenance')?steel.emailSettings.resolve(dossier.companyId,'maintenance'):null;
+    return {...dossier,mailFrom:selected?.sender?.email??'',mailBlocked:selected?.error??''};
+   }
    if(url.pathname==='/api/maintenance-settings'){
     const session=authorized(req),actor=session.user;
     requireSection(actor,'onderhoud');
@@ -959,7 +974,7 @@ export function createApp(options={}){
     requireSection(actor,'onderhoud');
     if(req.method==='GET'){
      const allowed=maintenanceAccess(actor);
-     if(dossierId)return json(res,200,maintenance.details(dossierId,allowed));
+     if(dossierId)return json(res,200,maintenanceDetails(actor,maintenance.details(dossierId,allowed)));
      return json(res,200,{dossiers:maintenance.list(allowed),companies:maintenanceCompanies(actor).map(({id,name,color})=>({id,name,color})),
       stages:MAINTENANCE_STAGES,reasons:REJECTION_REASONS});
     }
@@ -975,7 +990,24 @@ export function createApp(options={}){
      case 'update':return json(res,200,maintenance.update(dossierId,input,allowed));
      case 'advance':return json(res,200,maintenance.advance(dossierId,input,allowed));
      case 'part':return json(res,200,maintenance.savePart(dossierId,input,current,allowed));
-     case 'link':{const result=maintenance.createLink(dossierId,input,current,allowed);return json(res,200,{...result.details,newLink:{url:(canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`)+'/klant/'+result.token,kind:input.kind}});}
+     case 'link':{
+      const result=maintenance.createLink(dossierId,input,current,allowed);
+      const origin=canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`;
+      return json(res,200,{...maintenanceDetails(current,result.details),newLink:{url:origin+'/klant/'+result.token,token:result.token,kind:input.kind}});
+     }
+     case 'sendLink':{
+      if(!hasRouteAccess(current,'maintenance'))fail(403,'Je mag geen onderhoudsmail versturen.');
+      rate('maintenance-mail:'+current.id,25,60000);
+      const dossier=maintenance.details(dossierId,allowed);
+      const company=readState().companies.find(c=>c.id===dossier.companyId);
+      const selected=steel.emailSettings.resolve(dossier.companyId,'maintenance');
+      if(!company||!selected.sender)fail(409,selected.error||'Dit bedrijf is niet beschikbaar.');
+      if(input.from!==selected.sender.email)fail(409,'De afzender is gewijzigd. Open de mail opnieuw.');
+      const origin=canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`;
+      const send=message=>steel.sendMaintenanceEmail(company.id,message);
+      const next=await maintenance.sendLink(dossierId,input,allowed,{from:selected.sender.email,send,origin,companyName:company.name});
+      return json(res,200,maintenanceDetails(current,next));
+     }
      case 'revoke':return json(res,200,maintenance.revokeLink(dossierId,input.linkId,allowed));
      default:fail(400,'Onbekende handeling.');
     }

@@ -177,10 +177,13 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
           <label class="field"><span>Pagina</span><select name="kind"><option value="rapport">Inspectierapport</option><option value="offerte" ${['calculatie','offerte'].includes(d.stage) ? 'selected' : ''}>Offerte</option></select></label>
           <button type="submit" class="button secondary" ${busy ? 'disabled' : ''}>Link maken</button></form>
         ${newLink ? `<div class="mt-newlink" role="status"><strong>Nieuwe link, alleen nu zichtbaar</strong><input readonly value="${esc(newLink.url)}" aria-label="Nieuwe link">
-          <div class="mt-actions"><button type="button" class="button small secondary" data-copy="link">Link kopiëren</button><button type="button" class="button small primary" data-copy="mail">Mailtekst kopiëren</button></div></div>` : ''}
+          <p class="muted">${d.mailFrom&&d.contactEmail?`Van ${esc(d.mailFrom)} naar ${esc(d.contactEmail)}.`:esc(d.mailBlocked||'Vul bij de contactpersoon een e-mailadres in.')}</p>
+          <div class="mt-actions"><button type="button" class="button small secondary" data-copy="link">Link kopiëren</button><button type="button" class="button small secondary" data-copy="mail">Mailtekst kopiëren</button>
+          ${d.mailFrom&&d.contactEmail?`<button type="button" class="button small primary" data-send-link ${busy?'disabled':''}>E-mail versturen</button>`:''}</div></div>` : ''}
         ${d.links.length ? `<ul class="mt-links">${d.links.map(l => {
           const v = visitsByLink(l.id), seconds = v.reduce((n,x) => n + x.seconds, 0);
           return `<li><div><strong>${l.kind === 'offerte' ? 'Offerte' : 'Inspectierapport'} · ${esc(l.recipient)}</strong><div class="muted">gemaakt ${moment(l.createdAt)}${l.revokedAt ? ' · ingetrokken' : ''}</div>
+            ${l.mailSentAt?`<div class="muted">E-mail aangeboden ${moment(l.mailSentAt)} · ${esc(l.mailFrom)} → ${esc(l.mailTo)}</div>`:l.mailStatus?`<div class="mt-warn">${l.mailStatus==='sending'?'Bezig met versturen':'Verzendstatus onzeker'}</div>`:''}
             <div>${v.length ? `${v.length}× geopend · ${duration(seconds)} · laatst ${moment(v[0].lastAt)}` : '<span class="mt-warn">Nog niet geopend</span>'}</div>
             ${v.slice(0,4).map(x => `<div class="muted">${moment(x.startedAt)} · ${duration(x.seconds)} · ${esc(x.device)}${Object.keys(x.sections).length ? ' · ' + Object.entries(x.sections).sort((a,b) => b[1] - a[1]).map(([k,s]) => esc(sectionNames[k] ?? k) + ' ' + duration(s)).join(', ') : ''}</div>`).join('')}</div>
             ${l.revokedAt ? '' : `<button type="button" class="button small secondary" data-revoke="${esc(l.id)}">Intrekken</button>`}</li>`;
@@ -257,6 +260,14 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     if (target.dataset.verdict) { draft.verdict = target.dataset.verdict; if (draft.verdict === 'goed') draft.reasons = []; return draw(); }
     if (target.dataset.reason) { const r = target.dataset.reason; draft.reasons = draft.reasons.includes(r) ? draft.reasons.filter(x => x !== r) : [...draft.reasons, r]; return draw(); }
     if (target.dataset.unshot !== undefined) { draft.photos.splice(Number(target.dataset.unshot), 1); return draw(); }
+    if (target.hasAttribute('data-send-link')&&newLink) {
+      if (!confirm(`E-mail versturen van ${detail.mailFrom} naar ${detail.contactEmail}?`)) return;
+      const next = await call('/api/maintenance/' + detail.id, {method:'POST', body:{
+        action:'sendLink',token:newLink.token,from:detail.mailFrom,to:detail.contactEmail
+      }});
+      if(next){detail=next;newLink=null;message='De mail is aangeboden bij de mailprovider.';void refresh();}
+      return draw();
+    }
     if (target.dataset.copy && newLink) {
       try { await navigator.clipboard.writeText(target.dataset.copy === 'mail' ? mailText(newLink) : newLink.url); message = ''; target.textContent = 'Gekopieerd'; }
       catch { message = 'Kopiëren lukte niet. Selecteer de link en kopieer hem zelf.'; draw(); }

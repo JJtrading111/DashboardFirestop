@@ -181,3 +181,56 @@ test('zonder geldige aanmelding verstuurt het dashboard niets', async t=>{
   assert.equal(zonder.status,401);
   assert.equal(f.verzonden.length,0);
 });
+
+test('beheer test en activeert afzenders van één bedrijf per trajectsoort',async t=>{
+  const f=await fixture(t);
+  const admin=(action,body={})=>f.owner.request('/api/email-settings',{
+    method:'POST',body:{company:f.noord,action,...body}
+  });
+  const settings=async()=>ok(await f.owner.request('/api/email-settings')).companies.find(c=>c.id===f.noord);
+  const config=(await f.owner.steel()).companies.find(c=>c.id===f.noord).config;
+  ok(await f.owner.act('settings',{...config,nativeId:15,company:f.noord}));
+  const lease=await f.lease(f.owner);
+  const calculator=(action,kind,body={})=>f.owner.request('/api/steel/offer-mail',{
+    method:'POST',body:{lease,nativeId:15,action,kind,...body}
+  });
+  assert.equal((await settings()).enabled,false);
+  const st=ok(await admin('sender',{version:0,email:'st@example.test',route:'service'}));
+  const dv=ok(await admin('sender',{version:st.view.version,email:'dv@example.test',route:'service'}));
+  const other=ok(await f.owner.act('sender.save',{email:'onderhoud@example.test',route:'service',companies:[f.zuid]})).sender;
+  assert.equal((await admin('save',{version:dv.view.version,routes:{maintenance:other.id}})).status,400);
+  const saved=ok(await admin('save',{version:dv.view.version,routes:{default:st.id,DV:dv.id}}));
+  assert.equal(ok(await calculator('list','DV')).canSend,false);
+  assert.equal((await admin('activate',{version:saved.view.version})).status,409);
+  ok(await admin('test',{sender:st.id,to:'beheer@example.test'}));
+  assert.deepEqual(f.verzonden.at(-1),{sender:st.id,to:'beheer@example.test',withPdf:true,test:true});
+  assert.equal((await admin('activate',{version:saved.view.version})).status,409);
+  ok(await admin('test',{sender:dv.id,to:'beheer@example.test'}));
+  const active=ok(await admin('activate',{version:saved.view.version}));
+  assert.equal(active.view.enabled,true);
+  assert.equal(ok(await calculator('list','ST')).defaultSender,st.id);
+  assert.equal(ok(await calculator('list','DV')).defaultSender,dv.id);
+  const mail={to:'klant@example.test',subject:'Offerte Hal Noord',text:'Bijgaand de offerte.',
+    attachments:[{filename:'Offerte.pdf',content:Buffer.from('%PDF-1.4').toString('base64')}]};
+  assert.equal((await calculator('send','DV',{...mail,sender:st.id})).status,409);
+  assert.equal(ok(await calculator('send','DV',{...mail,sender:dv.id})).from,'dv@example.test');
+  assert.equal(f.verzonden.at(-1).sender,dv.id);
+  ok(await admin('sender',{version:active.view.version,sender:dv.id,email:'dvaangepast@example.test',route:'service'}));
+  assert.equal(ok(await calculator('list','DV')).canSend,false,'een gewijzigde afzender moet opnieuw worden getest');
+  assert.equal(ok(await calculator('list','ST')).canSend,true);
+  ok(await admin('deactivate',{version:active.view.version}));
+  assert.equal((await calculator('send','ST',mail)).status,409);
+  assert.equal((await (await f.member()).request('/api/email-settings')).status,403);
+});
+
+test('een testfout houdt de verzending uit en blijft beschikbaar in beheer',async t=>{
+  const f=await fixture(t,{verstuur:async()=>{throw Error('Domein niet geverifieerd.');}});
+  const admin=(action,body={})=>f.owner.request('/api/email-settings',{method:'POST',body:{company:f.noord,action,...body}});
+  const sender=ok(await admin('sender',{version:0,email:'offertes@example.test',route:'service'}));
+  const config=ok(await admin('save',{version:sender.view.version,routes:{ST:sender.id}})).view;
+  assert.equal((await admin('test',{sender:sender.id,to:'beheer@example.test'})).status,502);
+  const company=ok(await f.owner.request('/api/email-settings')).companies.find(c=>c.id===f.noord);
+  assert.equal(company.senders[0].tested,null);
+  assert.match(company.senders[0].error,/Domein niet geverifieerd/);
+  assert.equal((await admin('activate',{version:config.version})).status,409);
+});

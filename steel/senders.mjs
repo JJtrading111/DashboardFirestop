@@ -64,6 +64,7 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
     };
   }
   const list=()=>query('SELECT * FROM steel_senders ORDER BY name,email').map(publicSender);
+  const revision=id=>one('SELECT updated FROM steel_senders WHERE id=?',id)?.updated;
   const get=id=>{const row=one('SELECT * FROM steel_senders WHERE id=?',id);return row?publicSender(row):null;};
 
   /** Alles wat nodig is om te versturen, inclusief wachtwoord. Blijft op de server. */
@@ -110,7 +111,7 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
     const companies=[...new Set(companyIds.map(String))],users=[...new Set(userIds.map(String))];
     const keuzes=Array.isArray(input.defaultFor)?input.defaultFor.map(String):[];
     const id=bestaand?.id||randomUUID();
-    const tijd=now();
+    const tijd=Math.max(now(),(bestaand?.updated??-1)+1);
     const secret=wachtwoord&&route==='smtp'?slot.seal(wachtwoord):route==='smtp'?(bestaand?.secret||''):'';
     write(()=>{
       if(bestaand){
@@ -180,5 +181,5 @@ export function createSenderStore({db,transaction,fail=(code,message)=>{throw Er
   /** Opruimen als een bedrijf of gebruiker verdwijnt. */
   const forget=(kind,ref)=>run('DELETE FROM steel_sender_links WHERE kind=? AND ref=?',kind,ref);
 
-  return {list,get,save,remove,credentials,available,resolve,allowed,markTested,forget,ready:()=>!!slot};
+  return {list,get,revision,save,remove,credentials,available,resolve,allowed,markTested,forget,ready:()=>!!slot};
 }

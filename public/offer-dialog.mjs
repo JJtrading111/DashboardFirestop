@@ -319,10 +319,11 @@ export function showOfferDetail(host,dialog,job,canEdit){
   };
   const reminder=q('[data-manual-reminder]');
   if(reminder)reminder.onclick=async()=>{
-    if(!confirm('Een herinnering versturen voor deze offerte?'))return;
+    if(job.mailBlocked){host.msg(job.mailBlocked);return;}
+    if(!confirm(job.mailFrom?'Herinnering versturen vanaf '+job.mailFrom+'?':'Een herinnering versturen voor deze offerte?'))return;
     reminder.disabled=true;
     try{
-      const result=await host.api('steel/action',{action:'manualReminder',job:job.id,company:job.company,version:job.version});
+      const result=await host.api('steel/action',{action:'manualReminder',job:job.id,company:job.company,version:job.version,from:job.mailFrom});
       host.msg(result.sent?'Herinnering verstuurd. Een volgende automatische termijn rekent vanaf dit verzendmoment.':'De herinnering staat in de verzendrij.');
     }catch(error){host.msg(error.message);}
     finally{reminder.disabled=false;}
