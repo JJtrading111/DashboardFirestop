@@ -163,3 +163,53 @@ test('alle bedrijfsbeheerders en berekeningsselecties volgen de gekozen bedrijfs
  assert.deepEqual(demoted.calcCompanies,[f.noord]);
  assert.equal(demoted.menuAccess,undefined);
 });
+
+test('offertefooteracties volgen menutoegang en dossierbereik, niet de werkrol',async t=>{
+  const f=await fixture(t), member=await f.member('administratie');
+  const job=await f.job(f.noord,'Offerte Noord'),other=await f.job(f.zuid,'Offerte Zuid');
+  const menu=permissions=>f.owner.action('user.menu-access',{userId:member.user.id,permissions}).then(ok);
+  const select=companies=>f.owner.action('user.calc-companies',{userId:member.user.id,companies}).then(ok);
+  await menu({offers:true,archive:true,calculator:false});
+  const row=()=>member.offers().then(state=>state.jobs.find(row=>row.id===job));
+  assert.equal((await row()).canFollowOffer,true);
+  assert.equal((await row()).canEditAmount,true);
+  assert.equal((await row()).canManageOffer,false);
+  const edit={job,customer:'Opdrachtgever',requestType:'opdracht',priority:'hoog',contactDate:'2026-12-30'};
+  const contact={id:randomUUID(),kind:'note',day:'2026-12-18',note:'Contact vastgelegd door administratie'};
+  ok(await member.act(f.noord,'saveOfferContact',{job,contact}));
+  ok(await member.act(f.noord,'updateOffer',edit));
+  assert.equal((await row()).contactDate,edit.contactDate);
+  assert.equal((await row()).offerPriority,'hoog');
+  ok(await member.act(f.noord,'changeOfferAmount',{job,manualAmount:'1234,56',originalAmountCents:''}));
+  assert.equal((await row()).manualAmountCents,123456);
+  const loss={job,reason:'Prijs te hoog',detail:''};
+  assert.equal((await member.act(f.zuid,'reportOfferLost',{...loss,job:other})).status,403);
+  assert.equal((await member.act(f.noord,'updateOffer',{...edit,targetCompany:f.zuid})).status,403);
+  assert.equal((await member.act(f.noord,'openOfferCalculation',{job})).status,403);
+  ok(await member.act(f.noord,'reportOfferLost',loss));
+  assert.equal((await row()).lossReason,loss.reason);
+  await menu({archive:false});
+  assert.equal((await member.act(f.noord,'restoreOffer',{job})).status,403);
+  await menu({archive:true});
+  ok(await member.act(f.noord,'restoreOffer',{job}));
+  assert.equal((await row()).closed,false);
+  await menu({offers:false});
+  for(const [action,payload] of [['updateOffer',edit],['reportOfferLost',loss],['saveOfferContact',{job,contact}],['changeOfferAmount',{job,manualAmount:'10',originalAmountCents:'123456'}],['acceptManualOffer',{job,cents:10000,originalAmountCents:'123456'}]]){
+    assert.equal((await member.act(f.noord,action,payload)).status,403,action);
+  }
+  await menu({offers:true});
+  await select([]);
+  assert.equal((await member.act(f.noord,'reportOfferLost',loss)).status,403);
+  assert.equal(await row(),undefined);
+  await select([f.noord]);
+  ok(await member.act(f.noord,'acceptManualOffer',{job,cents:120000,originalAmountCents:'123456'}));
+  assert.equal((await row()).acceptedCents,120000);
+  assert.equal((await member.act(f.noord,'changeOfferAmount',{job,manualAmount:'20',originalAmountCents:'123456'})).status,409);
+  // Een tweede toegewezen bedrijf heeft dezelfde footeracties; geen toegang tot andere bedrijven.
+  ok(await f.owner.action('user.visible-companies',{userId:member.user.id,companies:[f.noord,f.zuid]}));
+  await select([f.noord,f.zuid]);
+  const south=(await member.offers()).jobs.find(row=>row.id===other);
+  assert.equal(south.canFollowOffer,true);
+  ok(await member.act(f.zuid,'reportOfferLost',{...loss,job:other}));
+  assert.equal((await member.offers()).jobs.find(row=>row.id===other).lossReason,loss.reason);
+});

@@ -482,7 +482,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const root=this.shadowRoot, active=root.activeElement, scroll=root.querySelector('.offers-scroll')?.scrollLeft??0;
     const permitted=new Set(companies.map(company=>company.id));
     if(this.offerView.companyId&&!permitted.has(this.offerView.companyId))this.offerView.companyId='';
-    this.offerJobs=this.data.jobs.filter(job=>permitted.has(job.company));
+    this.offerJobs=this.data.jobs.filter(job=>job.canFollowOffer&&permitted.has(job.company));
     if(this.hasAttribute('popup-only')){
       this.offerJobs=this.offerJobs.filter(job=>job.company===this.getAttribute('company'));
       this.offerRows=this.offerJobs.filter(job=>!job.won&&!job.closed).map(offerRow);
@@ -530,7 +530,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       dialog.setAttribute('aria-labelledby','acceptance-title');
       parentDialog.after(dialog);
     }
-    const canAward=job&&this.data.companies.find(c=>c.id===job.company)?.allowed.includes('gunnen');
+    const canAward=job?.canFollowOffer;
     const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!manual&&(!job.sentVersion||price==null)?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
     const pdfQuery=job?.uploadedOffer&&manual?'uploaded=1':job?.sentVersion?'version='+job.sentVersion:'';
     const pdfLink=pdfQuery?'<a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;'+pdfQuery+'&amp;open=1">Offerte openen</a>':'';

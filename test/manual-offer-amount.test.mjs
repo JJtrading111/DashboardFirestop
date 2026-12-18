@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {steelWorkflow} from '../steel/workflow.mjs';
 
-test('Alleen beheerders wijzigen handmatige offertebedragen en totalen',async t=>{
+test('Gebruikers met offertetoegang wijzigen handmatige offertebedragen en totalen',async t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   const user={id:'u-admin',role:'hoofdbeheerder',status:'actief',name:'Beheer',companyId:'a'};
   const org={companies:[{id:'a',name:'Bedrijf A',columns:[]},{id:'b',name:'Bedrijf B',columns:[]}],users:[user],leads:[],callLog:[],workspaces:{}};
@@ -16,8 +16,9 @@ test('Alleen beheerders wijzigen handmatige offertebedragen en totalen',async t=
   const change={...edit,manualAmount:'12.345,67',originalAmountCents:''};
   const job=()=>flow.state(user).jobs.find(row=>row.id===id);
   assert.equal(job().canEditAmount,true);
-  await assert.rejects(flow.act({user:seller},change),/beheerders/);
-  await flow.act({user},change);
+  assert.equal(flow.state(seller).jobs.find(row=>row.id===id).canEditAmount,true);
+  await assert.rejects(flow.act({user:{...seller,menuAccess:{offers:false}}},change),/Geen toegang/);
+  await flow.act({user:seller},change);
   assert.equal(job().manualAmountCents,1234567);
   assert.equal(flow.offerMonitor(user,org).companies[0].offers.cents,1234567);
   await assert.rejects(flow.act({user},change),/intussen/);
