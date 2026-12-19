@@ -21,7 +21,9 @@ test('a seller captures and submits a screenshot; only chief can view it and cha
  const actor=await activated.json();
  const denied=await seller.request.get(origin+'/api/bug-reports');assert.equal(denied.status(),403);
  const invalid=await seller.request.post(origin+'/api/bug-reports',{data:{description:'No CSRF',priority:'normaal'}});assert.equal(invalid.status(),403);
- const page=await seller.newPage();await page.goto(origin+'/#leads');await page.locator('#bug-report-button').waitFor();
+ const page=await seller.newPage();await page.goto(origin+'/#leads');await page.locator('.page-footer #bug-report-button').waitFor();
+ assert.doesNotMatch(await page.locator('.page-footer').innerText(),/tijdzone Amsterdam|Gedeeld opgeslagen/i);
+ assert.equal(await page.locator('#bug-report-button').evaluate(b=>getComputedStyle(b).position),'static');
  await page.locator('#bug-report-button').click();await page.locator('#bug-report-dialog').waitFor();
  await page.locator('#bug-report-dialog img').waitFor({state:'visible',timeout:20000});
  assert.ok((await page.locator('#bug-report-dialog img').getAttribute('src')).startsWith('data:image/png;base64,'));

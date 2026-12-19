@@ -12,7 +12,9 @@ function clearDialog(){if(dialog){dialog.close();dialog.remove();dialog=null;}}
 export function syncBugReporter(next){
  ctx=next;if(!next?.user){clearDialog();button?.remove();button=null;activeUser=null;return;}
  if(activeUser!==next.user.id){clearDialog();activeUser=next.user.id;}
- if(!button){button=makeButton('⚑ Bug melden',()=>void openReporter(),'button bug-report-button');button.id='bug-report-button';document.body.append(button);}
+ if(!button){button=makeButton('⚑ Bug melden',()=>void openReporter(),'button bug-report-button');button.id='bug-report-button';}
+ const slot=document.querySelector('[data-bug-report-slot]');
+ if(slot&&button.parentNode!==slot)slot.append(button);
 }
 async function openReporter(){
  if(dialog||!ctx?.user||button.disabled)return;

@@ -338,7 +338,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await f.page.getByRole('button',{name:'Vorige sectie',exact:true}).click();
   assert.equal(await section(f,'actions').count(),1);
   await selectCompany(f,f.guard.id);
-  assert.equal(await f.page.locator('[data-ck-footer-company]').innerText(),'Flameguard');
+  assert.equal(await f.page.locator('.page-footer #bug-report-button').count(),1);
   await selectSection(f,'team');await section(f,'companies').locator('summary').click();
   await section(f,'companies').getByRole('button',{name:/Flameguard/}).click();
   await f.page.locator('.ck-company-filters [data-company-id="all"][aria-pressed="true"]').waitFor();
