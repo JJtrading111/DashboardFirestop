@@ -44,3 +44,20 @@ test('het uurtarief staat standaard op 64,50 en blijft bewaard na aanpassen',()=
     assert.equal(createDvProducts({db,transaction,fail,text}).settings().hourlyRateCents,0);
   }finally{db.close();}
 });
+
+test('IFC-regels koppelen arbeid en maatbereik aan een artikel en worden atomair gewijzigd',()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    const transaction=fn=>{db.exec('BEGIN');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
+    const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
+    const products=createDvProducts({db,transaction,fail,text:value=>value});
+    const rule={kind:'Leiding',host:'Wand',shape:'Rond',material:'PVC',minutes:60,min:100,max:120,pipe:90,iso:0,work:25};
+    const article={name:'Test',unit:'stuk',salePrice:'15,50',ifcRules:[rule]};
+    const saved=products.save(article);
+    assert.deepEqual(products.list()[0].ifcRules,[rule]);
+    const edit={...article,id:saved.id,version:saved.version};
+    assert.throws(()=>products.save({...edit,ifcRules:[{...rule,max:80}]}),{status:400});
+    assert.deepEqual(products.list()[0],saved);
+    assert.equal(products.save({...edit,ifcRules:[]}).ifcRules,undefined);
+  }finally{db.close();}
+});

@@ -59,6 +59,18 @@ export function mountDvProducts(root, {api}) {
       }
     } finally { loading = false; }
   }
+  function ruleFields(rule={}) {
+    const choice=(key,label,options)=>`<label class="field"><span>${label}</span><select data-rule="${key}">${options.map(o=>`<option${o===rule[key]?' selected':''}>${o}</option>`).join('')}</select></label>`;
+    const number=(key,label,min=0,required=true)=>`<label class="field"><span>${label}</span><input type="number" min="${min}" max="${key==='minutes'?600:10000}" data-rule="${key}" ${required?'required':''} value="${escape(rule[key])}"></label>`;
+    return `<fieldset data-ifc-rule class="form-grid customer-field-grid">
+      ${choice('kind','Installatie',['Leiding','Kanaal','Brandklep','Geluiddemper','Kabelgoot','Kabel'])}
+      ${choice('host','Scheiding',['Wand','Vloer'])}${choice('shape','Sparing',['Rond','Rechthoekig'])}
+      <label class="field"><span>Materiaal</span><input maxlength="100" placeholder="Alle" data-rule="material" value="${escape(rule.material)}"></label>
+      ${number('min','Sparing vanaf (mm)')}${number('max','T/m (mm)',1)}
+      ${number('pipe','Buis Ø (mm)',1,false)}${number('iso','Isolatie (mm)',0,false)}
+      ${number('minutes','Brandwerendheid (min)',1)}${number('work','Arbeid per stuk (min)')}
+      <button class="button secondary" type="button" data-remove-rule>Regel verwijderen</button></fieldset>`;
+  }
   function open(product) {
     selected = product;
     dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?'Bewerk artikel':'Nieuw artikel'}</h2>
@@ -73,6 +85,11 @@ export function mountDvProducts(root, {api}) {
         <label class="field"><span>Prijsafspraak</span><select name="priceType">${['Vaste prijs','Op aanvraag','In overleg'].map(type => `<option${type === product?.priceType ? ' selected' : ''}>${type}</option>`).join('')}</select></label>
         <label class="field"><span>Verkoopprijs excl. btw <small>optioneel</small></span><input name="salePrice" inputmode="decimal" maxlength="13" value="${formPrice(product?.saleCents)}"></label>
       </div>
+      <details><summary>IFC-voorstellen voor doorvoeringen</summary>
+        <p>Gebruik de diameter of langste zijde. Laat materiaal, buis of isolatie leeg voor alle waarden. Een voorstel rekent één eenheid per sparing.</p>
+        <div data-rules>${(product?.ifcRules??[]).map(ruleFields).join('')}</div>
+        <button type="button" class="button secondary" data-add-rule>IFC-regel toevoegen</button>
+      </details>
       <div class="customer-actions">${product?'<button class="button secondary customer-remove" type="button" data-product-delete>Artikel verwijderen</button>':''}
         <button class="button primary" type="submit">Artikel opslaan</button></div>
       <p class="customer-feedback has-error" role="status"></p></form>`;
@@ -83,6 +100,7 @@ export function mountDvProducts(root, {api}) {
     }
     priceType.addEventListener('change',updatePriceField);
     updatePriceField();
+    dialog.querySelector('form').addEventListener('invalid',e=>{if(e.target.dataset.rule)dialog.querySelector('details').open=true;},true);
     dialog.showModal();
   }
   async function mutate(control, body) {
@@ -109,6 +127,8 @@ export function mountDvProducts(root, {api}) {
   root.addEventListener('click',event=>{
     const control=event.target.closest('button');
     if(!control||busy)return;
+    if(control.hasAttribute('data-add-rule'))dialog.querySelector('[data-rules]').insertAdjacentHTML('beforeend',ruleFields());
+    if(control.hasAttribute('data-remove-rule'))control.closest('fieldset').remove();
     if(control.hasAttribute('data-product-new'))open(null);
     if(control.dataset.productOpen)open(products.find(product=>product.id===control.dataset.productOpen));
     if(control.hasAttribute('data-product-close'))dialog.close();
@@ -134,6 +154,7 @@ export function mountDvProducts(root, {api}) {
     if(busy)return;
     const form=event.target,values=Object.fromEntries(new FormData(form));
     if(form===rateForm){void saveRate(form.querySelector('[type=submit]'),values.hourlyRate);return;}
+    values.ifcRules=Array.from(form.querySelectorAll('[data-ifc-rule]'),row=>Object.fromEntries(Array.from(row.querySelectorAll('[data-rule]'),el=>[el.dataset.rule,el.value])));
     void mutate(form.querySelector('[type=submit]'),{...values,id:selected?.id,version:selected?.version});
   });
   void refresh();

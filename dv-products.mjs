@@ -9,6 +9,9 @@ export function createDvProducts({db,transaction,fail,text}) {
       id TEXT PRIMARY KEY, article_number TEXT NOT NULL, name TEXT NOT NULL, unit TEXT NOT NULL,
       purchase_cents INTEGER, sale_cents INTEGER, version INTEGER NOT NULL DEFAULT 1, deleted_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS dv_ifc_rules (
+      article_id TEXT PRIMARY KEY REFERENCES dv_products(id) ON DELETE CASCADE, rules TEXT NOT NULL
+    );
     CREATE UNIQUE INDEX IF NOT EXISTS dv_products_active_number ON dv_products(article_number COLLATE NOCASE)
       WHERE deleted_at IS NULL;
   `);
@@ -25,6 +28,30 @@ export function createDvProducts({db,transaction,fail,text}) {
   const remove = db.prepare('UPDATE dv_products SET deleted_at=?,version=version+1 WHERE id=?');
   const duplicate = db.prepare('SELECT id FROM dv_products WHERE article_number=? COLLATE NOCASE AND deleted_at IS NULL');
 
+  const readRules=db.prepare('SELECT article_id,rules FROM dv_ifc_rules');
+  const writeRules=db.prepare('INSERT INTO dv_ifc_rules VALUES(?,?) ON CONFLICT(article_id) DO UPDATE SET rules=excluded.rules');
+  function list() {
+    const rules=new Map(readRules.all().map(row=>[row.article_id,JSON.parse(row.rules)]));
+    return active.all().map(item=>rules.has(item.id)?{...item,ifcRules:rules.get(item.id)}:item);
+  }
+  function parseRules(rules) {
+    if (!Array.isArray(rules)||rules.length>30) fail(400,'Gebruik maximaal 30 IFC-regels per artikel.');
+    return rules.map(rule=>{
+      if(!rule || !['Leiding','Kanaal','Brandklep','Geluiddemper','Kabelgoot','Kabel'].includes(rule.kind)
+        || !['Vloer','Wand'].includes(rule.host)||!['Rond','Rechthoekig'].includes(rule.shape)
+        || typeof rule.material!=='string'||rule.material.length>100) fail(400,'Controleer het type en materiaal van de IFC-regel.');
+      const number=(field,min=0,max=10000,optional=false)=>{
+        const value=rule[field];
+        if(optional && (value==null||value==='')) return null;
+        if(!['number','string'].includes(typeof value)||!String(value).trim()||!Number.isInteger(+value)||+value<min||+value>max)
+          fail(400,'Controleer de maten, brandwerendheid en arbeid van de IFC-regel.');
+        return +value;
+      };
+      const min=number('min');
+      return {kind:rule.kind,host:rule.host,shape:rule.shape,material:rule.material.trim(),min,max:number('max',Math.max(1,min)),
+        minutes:number('minutes',1,600),work:number('work'),pipe:number('pipe',1,10000,true),iso:number('iso',0,10000,true)};
+    });
+  }
   function readPrice(raw, label) {
     if (raw == null || typeof raw === 'string' && !raw.trim()) return null;
     const match = typeof raw === 'string' && /^(\d{1,9})(?:[,.](\d{1,2}))?$/.exec(raw.trim());
@@ -57,7 +84,12 @@ export function createDvProducts({db,transaction,fail,text}) {
       if (other && other.id !== id) fail(409, 'Dit artikelnummer is al in gebruik.');
       if (current) update.run(...values,id);
       else insert.run(id,...values);
-      return byId.get(id);
+      if(input.ifcRules!==undefined){
+        const rules=parseRules(input.ifcRules);
+        if(rules.length) writeRules.run(id,JSON.stringify(rules));
+        else db.prepare('DELETE FROM dv_ifc_rules WHERE article_id=?').run(id);
+      }
+      return list().find(item=>item.id===id);
     });
   }
   function archive(id, version) {
@@ -96,5 +128,5 @@ export function createDvProducts({db,transaction,fail,text}) {
     db.prepare('INSERT INTO dv_catalogue_imports VALUES(?)').run('2026');
     console.info('DV-prijslijst 2026 geïmporteerd:',rows.length,'artikelen');
   });
-  return {list:()=>active.all(),save,archive,settings,saveSettings};
+  return {list,save,archive,settings,saveSettings};
 }

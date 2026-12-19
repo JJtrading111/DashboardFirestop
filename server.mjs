@@ -1146,7 +1146,7 @@ export function createApp(options={}){
     if(!save&&!remove)fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);
     rate('dv-products:'+actor.id,120,60000);
-    const input=await body(req,2048);
+    const input=await body(req,24576);
     requireSection(authorized(req).user,'dv-products');
     return json(res,200,remove?dvProducts.archive(id,input.version):dvProducts.save(input));
    }
