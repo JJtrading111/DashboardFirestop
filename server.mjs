@@ -980,7 +980,14 @@ export function createApp(options={}){
     const input=await body(req,32768);
     const actor=steel.identity.customerWorkspace(input.lease,input.nativeId);
     requireSection(actor,'customers');
-    // The Calculator may add a customer to this shared file; changing and deleting stay in the dashboard.
+    // De calculator mag alleen toevoegen. Wijzigen en verwijderen blijven in het dashboard.
+    if(input.addContact!==undefined){
+     if(typeof input.id!=='string'||input.create!==undefined)fail(400,'Kies eerst een klant.');
+     rate('calculator-contact-create:'+actor.id,30,60000);
+     const result=customerStore.saveContact(input.id,{values:input.addContact,confirmedDuplicates:input.confirmedDuplicates});
+     if(result.duplicate)return json(res,409,{...result,error:'Er bestaat al een contactpersoon met deze naam.'});
+     return json(res,200,result);
+    }
     if(input.create!==undefined){
      if(input.id!==undefined)fail(400,'Een nieuwe klant heeft nog geen nummer.');
      rate('calculator-customer-create:'+actor.id,30,60000);

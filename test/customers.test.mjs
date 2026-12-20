@@ -112,6 +112,13 @@ test('werkbedrijven delen klanten, contactpersonen en Calculator-keuzes met beho
   const created=await anonymous('/api/steel/customers',{body:{lease,nativeId:31,create:complete}});
   assert.equal(created.customer.values.name,'Klant uit Calculator');
   assert.deepEqual(created.contacts,[]);
+  const addContact={lease,nativeId:31,id:created.customer.id,addContact:contact};
+  await anonymous('/api/steel/customers',{body:{...addContact,lease:launch.code},status:401});
+  const viaCalculator=await anonymous('/api/steel/customers',{body:addContact});
+  assert.equal(viaCalculator.contacts[0].id,viaCalculator.contactId);
+  assert.equal((await seller('/api/customers/'+created.customer.id)).contacts[0].values[department],'Techniek');
+  const sameContact=await anonymous('/api/steel/customers',{body:addContact,status:409});
+  assert.equal(sameContact.matches[0].id,viaCalculator.contactId);
   assert.equal((await seller('/api/customers/'+created.customer.id)).customer.values.city,'Leeuwarden');
   assert.ok((await anonymous('/api/steel/customers',{body:{lease,nativeId:31}})).customers.some(customer=>customer.id===created.customer.id));
   await anonymous('/api/steel/customers',{body:{lease,nativeId:31,create:{name:'Zonder adres'}},status:400});
