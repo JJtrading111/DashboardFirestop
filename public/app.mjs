@@ -976,7 +976,7 @@ function authMarkup(){
  else content='<form id="'+(activating?'activation-form':'login-form')+'"'+(activating?' novalidate':'')+'>'+(activating?'<div class="invitation-summary"><strong>'+esc(activation.companyName)+'</strong><span>'+esc(roleName(activation.role))+'</span><span>Geldig tot '+fmt(activation.expiresAt)+'</span></div><label class="field"><span>Je naam</span><input name="name" required maxlength="100" autocomplete="name" value="'+esc(activation.name)+'"></label>':'')+'<label class="field"><span>E-mailadres</span><input name="email" type="email" required maxlength="160" autocomplete="username" '+(activating?'readonly value="'+esc(activation.email)+'"':'')+'></label>'+passwordField('password',activating?'Kies een wachtwoord':'Wachtwoord',activating)+(activating?passwordField('passwordConfirm','Herhaal je wachtwoord',true)+activationPasswordRequirements()+'<p class="muted help-text">'+(activation.role==='hoofdbeheerder'?'Als hoofdbeheerder heb je toegang tot alle bedrijven.':'Je account is gekoppeld aan '+esc(activation.companyName)+'.')+'</p>':'<label class="remember-login"><input name="rememberMe" type="checkbox" value="true" '+(authRemember?'checked':'')+'><span>Aangemeld blijven<small>30 dagen op dit apparaat</small></span></label><p class="muted help-text">Nog geen account of je wachtwoord vergeten? Vraag je beheerder om hulp.</p>')+'<button type="submit" class="button primary auth-submit" '+(authBusy?'disabled':'')+'>'+(authBusy?'Even geduld…':activating?'Account activeren':'Inloggen')+'</button></form>';
  return intro+content+'<div class="auth-bottom">'+icon('shield')+' Alleen toegang na een uitnodiging.</div></section></main>';
 }
-function renderAuth(){usersEditor.reset();destroyCallViews();updates.mount(null);globalThis.MSGroupBugs?.syncBugReporter(null);resetControlekamerRuntime();navigationDraft=null;menuAccessDraft=null;navigationBusy=false;menuAccessBusy=false;ui.menuAccessUser=null;document.body.classList.remove('ck-dashboard');clearSourceLogbook();document.body.classList.remove('overlay-open');$('#overlay-root').innerHTML='';$('#toast-root').innerHTML='';$('#app').innerHTML=authMarkup();}
+function renderAuth(){usersEditor.reset();destroyCallViews();updates.mount(null);globalThis.MSGroupBugs?.syncBugReporter(null);resetControlekamerRuntime();navigationDraft=null;menuAccessDraft=null;navigationBusy=false;menuAccessBusy=false;ui.menuAccessUser=null;document.body.classList.remove('ck-dashboard');clearSourceLogbook();document.body.classList.remove('overlay-open');$('#overlay-root').innerHTML='';if(toastRoot){toastRoot.innerHTML='';syncToastLayer();}$('#app').innerHTML=authMarkup();}
 function updateLogoutUI(){
  const root=$('.modal');if(!root||ui.modal?.type!=='account')return;
  const button=root.querySelector('[data-action="logout"]'),close=root.querySelectorAll('[data-action="close-modal"]'),error=root.querySelector('[data-logout-error]');
@@ -2081,6 +2081,7 @@ function renderOverlay(){
  if(ui.modal){root.innerHTML=modalHTML();if(ui.modal.type==='source-scraper'){const modal=root.querySelector('.modal[data-scraper-source-id]'),source=leadSources().find(s=>s.id===ui.modal.id);if(modal&&source)updateScraperModal(modal,source,ui.modal);}if(ui.modal.type==='delete-lead'&&ui.modal.busy)root.querySelectorAll('button,input,select,textarea').forEach(control=>control.disabled=true);updateCompanyLogoPreview();requestAnimationFrame(()=>root.querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),button:not([disabled])')?.focus());}
  else if(ui.drawer){root.innerHTML=drawerHTML();const body=root.querySelector('.detail-body');if(body)body.scrollTop=drawerScroll;}else root.innerHTML='';
  document.body.classList.toggle('overlay-open',!!(ui.modal||ui.drawer));
+ syncToastLayer();
  if(ui.drawer&&!ui.modal)updateLeadSaveUI();
 }
 
@@ -2387,7 +2388,46 @@ case'source-config':{const s=activeSources().find(s=>s.id===m.id);if(!s)return m
 default:return '';}}
 function closeModal(){if(loggingOut||ui.modal?.type==='user-dossier'&&ui.modal.busy||ui.modal?.type==='temporary-password'&&ui.modal.busy||ui.modal?.type==='select-party-contact'&&ui.modal.selectionBusy||ui.modal?.type==='delete-lead'&&ui.modal.busy)return;const scraper=ui.modal?.type==='source-scraper'||ui.modal?.type==='source-scraper-disconnect';ui.modal=null;if(scraper&&state)render();else renderOverlay();if(lastFocus?.isConnected)lastFocus.focus();else if(ui.drawer)$('#detail-title')?.focus({preventScroll:true});}
 function openModal(type,id=null,extra={}){captureLeadDraft();lastFocus=document.activeElement;const draft=type==='edit-company'?{logoDraft:companyLogoSource(state.companies.find(c=>c.id===id)),logoDirty:false,logoBusy:false,logoError:''}:{};ui.modal={type,id,...draft,...extra};renderOverlay();}
-function renderToasts(){if(!$('#toast-root')||!state)return;const due=callbacks().filter(c=>new Date(c.dueAt)<=Date.now()&&!ui.dismissed.includes(currentUser().id+':'+c.id)).slice(0,2);$('#toast-root').innerHTML=[...transient.map(t=>`<div class="toast ${t.tone}"><span class="toast-icon">${icon(t.tone==='amber'?'clock':'check')}</span><div><strong>${t.tone==='amber'?'Let op':'Opgeslagen'}</strong><p>${esc(t.text)}</p></div><button class="toast-close" data-action="dismiss-toast" data-id="${t.id}" aria-label="Melding sluiten">${icon('close')}</button></div>`),...due.map(c=>`<div class="toast callback-toast"><span class="toast-icon">${icon('bell')}</span><div><strong>Terugbelmoment voor ${esc(userName(c.assigneeId).split(' ')[0])}</strong><button class="text-link" data-action="open-lead" data-id="${c.lead.id}">${esc(c.lead.title)}</button><p>${fmt(c.dueAt)} · Gemaakt door ${esc(c.creatorName)}</p></div><button class="toast-close" data-action="dismiss-callback" data-id="${c.id}" aria-label="Terugbelmelding sluiten">${icon('close')}</button></div>`)].join('');}
+// Een modaal <dialog> staat boven alle z-indexen en blokkeert klikken erbuiten.
+// Zet de meldingen daar tijdelijk in een eigen popover, ook bij geneste dialogen.
+const toastRoot=document.getElementById?.('toast-root');
+function syncToastLayer(){
+ if(!toastRoot)return;
+ let active=document.activeElement;
+ while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
+ const dialog=toastRoot.childElementCount&&(active?.closest?.('dialog:modal')||toastRoot.closest('dialog:modal')||document.querySelector('dialog:modal'));
+ const host=dialog||document.body;
+ if(toastRoot.parentNode!==host){
+  host.append(toastRoot);
+  if(dialog){
+   dialog.addEventListener('close',syncToastLayer,{once:true});
+   if(toastRoot.showPopover){
+    toastRoot.popover='manual';
+    toastRoot.showPopover();
+   }
+  }else toastRoot.removeAttribute('popover');
+ }
+ // Een andere lead openen zou de invoer in het huidige venster wissen.
+ const busy=!!(dialog||ui.modal||ui.drawer);
+ for(const link of toastRoot.querySelectorAll('[data-action="open-lead"]'))if(link.disabled!==busy)link.disabled=busy;
+}
+document.addEventListener('focusin',()=>{if(toastRoot?.childElementCount)syncToastLayer();},true);
+toastRoot?.addEventListener('click',event=>{
+ const button=event.target.closest('.toast-close');
+ if(!button||!state||loggingOut)return;
+ event.stopPropagation();
+ const {action,id}=button.dataset;
+ if(action==='dismiss-toast')transient=transient.filter(t=>t.id!==id);
+ if(action==='dismiss-callback'){ui.dismissed.push(currentUser().id+':'+id);save();}
+ renderToasts();
+});
+function renderToasts(){
+ if(!toastRoot||!state)return;
+ const due=callbacks().filter(c=>new Date(c.dueAt)<=Date.now()&&!ui.dismissed.includes(currentUser().id+':'+c.id)).slice(0,2);
+ toastRoot.innerHTML=[...transient.slice().reverse().map(t=>`<div class="toast ${t.tone}"><span class="toast-icon">${icon(t.tone==='amber'?'clock':'check')}</span><div><strong>${t.tone==='amber'?'Let op':'Opgeslagen'}</strong><p>${esc(t.text)}</p></div><button type="button" class="toast-close" data-action="dismiss-toast" data-id="${t.id}" aria-label="Melding sluiten">${icon('close')}</button></div>`),
+  ...due.map(c=>`<div class="toast callback-toast"><span class="toast-icon">${icon('bell')}</span><div><strong>Terugbelmoment voor ${esc(userName(c.assigneeId).split(' ')[0])}</strong><button type="button" class="text-link" data-action="open-lead" data-id="${c.lead.id}">${esc(c.lead.title)}</button><p>${fmt(c.dueAt)} · Gemaakt door ${esc(c.creatorName)}</p></div><button type="button" class="toast-close" data-action="dismiss-callback" data-id="${c.id}" aria-label="Terugbelmelding sluiten">${icon('close')}</button></div>`)].join('');
+ syncToastLayer();
+}
 
 document.addEventListener('click',async e=>{
  if(!e.target.closest('.rail-sidebar')||e.target.closest('.profile-button'))closeRailPanel();
@@ -2568,8 +2608,6 @@ document.addEventListener('click',async e=>{
     if(!numbers.length||a==='call-link'&&!numbers.some(number=>phone==='tel:'+number))throw Error('Er is geen geldig telefoonnummer beschikbaar voor deze lead.');
     if(target.getAttribute('aria-busy')==='true')return;target.setAttribute('aria-busy','true');await mutate('call.record',{leadId:id});render();toast('Belmoment geregistreerd.');if(a==='call-link')location.href=phone;break;
    }
-   case'dismiss-toast':transient=transient.filter(t=>t.id!==id);renderToasts();break;
-   case'dismiss-callback':ui.dismissed.push(currentUser().id+':'+id);save();renderToasts();break;
    case'rotate-invite':{target.disabled=true;const response=await mutate('invitation.rotate',{invitationId:id});render();showInviteLink(response);break;}
    case'delete-invite':{const invitation=state.invitations.find(i=>i.id===id);if(!invitation||!canManageInvitation(invitation))throw Error('Je kunt deze uitnodiging niet verwijderen.');openModal('delete-invite',id);break;}
    case'delete-user':if(canDeleteUser(state.users.find(u=>u.id===id)))openModal('delete-user',id);break;
@@ -2744,7 +2782,7 @@ document.addEventListener('drop',async e=>{
  catch(error){if(state){render();toast(error.message,'amber');}}
 });
 document.addEventListener('dragend',()=>{suppressCardClickUntil=Date.now()+250;dragged=null;document.querySelectorAll('[data-drag-over]').forEach(e=>delete e.dataset.dragOver);});
-document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(closeRailPanel(true)){e.preventDefault();return;}if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
+document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(closeRailPanel(true)){e.preventDefault();return;}if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea'),...document.querySelectorAll('#toast-root .toast-close')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
 window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){closeRailPanel();adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
