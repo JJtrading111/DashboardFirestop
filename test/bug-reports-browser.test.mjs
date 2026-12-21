@@ -87,6 +87,18 @@ test('Meldingen blijven bedienbaar boven de nieuwe lead, de leadkaart en Bug mel
  const report=page.locator('#bug-report-dialog');
  await report.locator('textarea').fill('Test van de meldingen');
  assert.equal(await reminder.locator('[data-action="open-lead"]').isDisabled(),true);
+ // Dialoogvensters zoals Inkooporder vervangen na het laden de volledige inhoud.
+ const nested=await report.evaluateHandle(parent=>{
+  const dialog=document.createElement('dialog');
+  parent.append(dialog);
+  dialog.innerHTML='<button>Laden</button>';
+  dialog.showModal();
+  return dialog;
+ });
+ await reminder.locator('.toast-close').click({trial:true,timeout:4000});
+ await nested.evaluate(dialog=>{dialog.innerHTML='<button>Geladen</button>';});
+ await reminder.locator('.toast-close').click({trial:true,timeout:4000});
+ await nested.evaluate(dialog=>dialog.close());
  await reminder.locator('.toast-close').click({timeout:4000});
  assert.equal(await reminder.count(),0);
  assert.equal(await report.locator('textarea').inputValue(),'Test van de meldingen');

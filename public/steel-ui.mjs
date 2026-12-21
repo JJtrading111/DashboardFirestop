@@ -930,7 +930,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const job=this.orderJob,file=form.elements.file.files[0];if(!file)return;
     if(file.size===0||file.size>10000000){this.shadowRoot.querySelector('[data-order-message]').textContent='Kies een bestand van 1 byte tot maximaal 10 MB.';return;}
     const dialog=form.closest('dialog');this.orderBusy=true;
-    for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+    for(const button of dialog.querySelectorAll('button:not(#toast-root *)'))button.disabled=true;
     try{
       const content=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Het bestand kon niet worden gelezen.'));reader.readAsDataURL(file);});
       const key=file.name+'|'+file.size+'|'+file.lastModified;
@@ -940,20 +940,20 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     }catch(error){dialog.querySelector('[data-order-message]').textContent=error.message;}
     finally{
       this.orderBusy=false;
-      for(const button of dialog.querySelectorAll('button'))button.disabled=false;
+      for(const button of dialog.querySelectorAll('button:not(#toast-root *)'))button.disabled=false;
       const ready=dialog.querySelector('[data-order-ready]');if(ready)ready.disabled=!this.orderDetail?.files.length||!isWaitingOrder(this.orderDetail.job);
     }
   }
   async readyPurchaseOrder(){
     if(this.orderBusy||!this.orderDetail?.canManage||!this.orderDetail.files.length)return;
     const job=this.orderJob,dialog=this.shadowRoot.querySelector('[data-order-dialog]');
-    this.orderBusy=true;for(const button of dialog.querySelectorAll('button'))button.disabled=true;
+    this.orderBusy=true;for(const button of dialog.querySelectorAll('button:not(#toast-root *)'))button.disabled=true;
     try{
       await this.api('steel/action',{action:'purchaseOrderReady',company:job.company,job:job.id});
       dialog.close();this.orderDetail=null;this.orderJob=null;
       location.hash='projects';
     }catch(error){dialog.querySelector('[data-order-message]').textContent=error.message;}
-    finally{this.orderBusy=false;for(const button of dialog.querySelectorAll('button'))button.disabled=false;}
+    finally{this.orderBusy=false;for(const button of dialog.querySelectorAll('button:not(#toast-root *)'))button.disabled=false;}
   }
 
   drawProjects(companies){

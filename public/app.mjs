@@ -190,7 +190,7 @@ async function preparationDetails(root,id,today,back,companies,calculators){
       const data=Object.fromEntries(new FormData(form));
       submit.disabled=true;
       dialog.oncancel=e=>e.preventDefault();
-      dialog.querySelectorAll('button').forEach(button=>button.disabled=true);
+      dialog.querySelectorAll('button:not(#toast-root *)').forEach(button=>button.disabled=true);
       try{
         await preparationAction('preparationUpdate',{id,revision:row.revision,...data});
         dialog.close();
@@ -198,7 +198,7 @@ async function preparationDetails(root,id,today,back,companies,calculators){
       }catch(error){
         form.querySelector('[role=alert]').textContent=error.message;
         dialog.oncancel=null;
-        dialog.querySelectorAll('button').forEach(button=>button.disabled=false);
+        dialog.querySelectorAll('button:not(#toast-root *)').forEach(button=>button.disabled=false);
       }
     };
   }catch(error){message.textContent=error.message;}
@@ -2391,27 +2391,43 @@ function openModal(type,id=null,extra={}){captureLeadDraft();lastFocus=document.
 // Een modaal <dialog> staat boven alle z-indexen en blokkeert klikken erbuiten.
 // Zet de meldingen daar tijdelijk in een eigen popover, ook bij geneste dialogen.
 const toastRoot=document.getElementById?.('toast-root');
+const toastObserver=toastRoot&&new MutationObserver(syncToastLayer);
+let toastDialog=null;
 function syncToastLayer(){
  if(!toastRoot)return;
- let active=document.activeElement;
- while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
- const dialog=toastRoot.childElementCount&&(active?.closest?.('dialog:modal')||toastRoot.closest('dialog:modal')||document.querySelector('dialog:modal'));
+ toastObserver.disconnect();
+ let dialog=null;
+ if(toastRoot.childElementCount){
+  let active=document.activeElement;
+  while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;
+  dialog=active?.closest('dialog:modal');
+  if(!dialog&&toastDialog?.isConnected&&toastDialog.matches(':modal'))dialog=toastDialog;
+  // Het openen en sluiten van dialogen in steel-workspace blijft binnen de shadow DOM.
+  const scopes=[document,...Array.from(document.querySelectorAll('steel-workspace'),panel=>panel.shadowRoot)];
+  for(const scope of scopes){
+   if(!scope)continue;
+   toastObserver.observe(scope,{subtree:true,attributes:true,attributeFilter:['open']});
+   dialog??=scope.querySelector('dialog:modal');
+  }
+ }
+ toastDialog=dialog;
  const host=dialog||document.body;
  if(toastRoot.parentNode!==host){
   host.append(toastRoot);
-  if(dialog){
-   dialog.addEventListener('close',syncToastLayer,{once:true});
-   if(toastRoot.showPopover){
-    toastRoot.popover='manual';
-    toastRoot.showPopover();
-   }
+  if(dialog&&toastRoot.showPopover){
+   toastRoot.popover='manual';
+   toastRoot.showPopover();
   }else toastRoot.removeAttribute('popover');
  }
+ // Een dialoog kan zijn inhoud na het laden volledig vervangen.
+ if(dialog)toastObserver.observe(dialog,{childList:true});
  // Een andere lead openen zou de invoer in het huidige venster wissen.
  const busy=!!(dialog||ui.modal||ui.drawer);
- for(const link of toastRoot.querySelectorAll('[data-action="open-lead"]'))if(link.disabled!==busy)link.disabled=busy;
+ for(const link of toastRoot.querySelectorAll('[data-action="open-lead"]'))link.disabled=busy;
 }
-document.addEventListener('focusin',()=>{if(toastRoot?.childElementCount)syncToastLayer();},true);
+document.addEventListener('focusin',event=>{
+ if(toastRoot?.childElementCount&&(event.target.shadowRoot||!toastRoot.isConnected))syncToastLayer();
+},true);
 toastRoot?.addEventListener('click',event=>{
  const button=event.target.closest('.toast-close');
  if(!button||!state||loggingOut)return;
