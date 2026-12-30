@@ -802,3 +802,27 @@ ms-calculator p,ms-calculator button{margin:1rem}
 .up-table{container-type:inline-size}
 .up-expanded{width:min(100%,100cqw)}
 @container (max-width: 930px){.up-detail-first,.up-detail-second{grid-template-columns:1fr}.up-expanded{min-width:0}.up-box{padding:14px}.up-box-head{align-items:flex-start}}
+
+/* Alleen-lezen weergave in Gebruikersrollen */
+.role-preview{border:0;border-radius:16px;width:min(1080px,96vw);padding:0;color:#142942;font:14px Inter,sans-serif}
+.role-preview::backdrop{background:#09182b88;backdrop-filter:blur(4px)}
+.role-preview header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 22px}
+.role-preview header div{flex:1}
+.role-preview select{max-width:100%;padding:10px;border:1px solid #d5dfed;border-radius:8px;background:white}
+.role-preview h2{margin:4px 0;font:700 22px Inter,sans-serif}
+.role-preview h3{margin:25px 0 10px;font-size:14px}
+.role-preview small{color:#51647a}
+.role-preview-grid{display:grid;grid-template-columns:235px auto;height:min(67vh,680px);background:#f4f7fb}
+.role-preview-grid nav,.role-preview-grid section{overflow:auto;padding:20px}
+.role-preview-grid nav{background:#10243b;color:white;padding:2px 14px 18px}
+.role-preview-grid nav h3{text-transform:uppercase;font-size:11px;color:#a8bdd7;letter-spacing:.08em}
+.role-preview-grid nav button{border:0;display:block;text-align:left;width:100%;background:transparent;color:inherit;padding:9px 10px;font:inherit;border-radius:7px;cursor:pointer}
+.role-preview-grid nav button:is(:hover,[aria-pressed=true]){background:#2458c5}
+.role-preview-grid ul{list-style:none;padding:0;border:1px solid #dce5ef;border-radius:10px;background:white}
+.role-preview-grid li{border-bottom:1px solid #e6ecf3;padding:11px 15px}
+.role-preview-grid section button{opacity:1;margin:0 6px 6px 0}
+@media(max-width:670px){.role-preview-grid{grid-template-columns:39% auto}.role-preview-grid nav,.role-preview-grid section{padding:10px;overflow-wrap:anywhere}.role-preview-grid button{max-width:100%;white-space:normal}}
+.up-granted{padding:12px 0;border-bottom:1px solid #e3eaf3;line-height:1.55}
+.up-granted summary{cursor:pointer;font-weight:600}
+.up-granted p{font-size:13px;color:#40546a}
+.up-page .up-role-label{overflow:hidden;text-overflow:ellipsis}

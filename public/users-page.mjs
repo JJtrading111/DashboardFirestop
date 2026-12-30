@@ -1,3 +1,4 @@
+import {can,permissionGroups} from './permissions.mjs';
 import {dashboardRoles,roleName,hasRouteAccess,hasAccessRestrictions,isAccessOwner,isNavigationAdmin,orderedNavigation} from './model.mjs';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -24,9 +25,12 @@ export function summarizeCompanies(selected,companies,visibility=false){
  return names.length+' van '+companies.length+' bedrijven';
 }
 export const userMenuGroups=(u,settings)=>orderedNavigation(settings).map(group=>({...group,visible:u.status==='actief'?group.items.filter(([id])=>hasRouteAccess(u,id)):[]}));
-export function filterUsers(users,companies,search,role){
+const assigned=(u,role)=>u.role===role||Object.values(u.assignedRoles??{}).some(ids=>ids.includes(role));
+const displayName=(c,id)=>c.roleAdmin?.roles.find(role=>role.id===id)?.name||(id==='geen-rol'?'Geen rol':userRoleLabel(id));
+const roleNames=(c,u)=>[...new Set(Object.values(u.assignedRoles??{}).flat().concat(u.role))].map(id=>displayName(c,id)).join(', ');
+export function filterUsers(users,companies,search,role,context={}){
  const q=search.trim().toLocaleLowerCase('nl');
- return users.filter(u=>(role==='all'||u.role===role)&&(!q||[u.name,u.email,userRoleLabel(u.role),companies.find(c=>c.id===u.companyId)?.name].some(s=>String(s??'').toLocaleLowerCase('nl').includes(q))));
+ return users.filter(u=>(role==='all'||assigned(u,role))&&(!q||[u.name,u.email,roleNames(context,u),companies.find(c=>c.id===u.companyId)?.name].some(s=>String(s??'').toLocaleLowerCase('nl').includes(q))));
 }
 const disabled=b=>b?' disabled':'';
 const pressed=b=>' aria-pressed="'+b+'"';
@@ -39,13 +43,13 @@ const svg=(d)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const chevron=svg('m9 18 6-6-6-6');
 const searchIcon=svg('m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0');
 const plus=svg('M12 5v14M5 12h14');
-function choiceButtons(roles,companies,role,companyId,{editable=true,owner=false,invite=false}={}){
+function choiceButtons(roles,companies,role,companyId,{editable=true,owner=false,invite=false,labels={},inviteCompanies={}}={}){
  const prefix=invite?'data-invite-choice':'data-up-choice';
- return '<div class="up-field"><div class="up-field-label">Rol</div><div class="up-choices up-roles" role="group" aria-label="Rol">'+roles.map(r=>button(esc(userRoleLabel(r)),prefix+'="role" data-value="'+a(r)+'"'+pressed(role===r)+disabled(!editable||owner&&r!=='hoofdbeheerder'),'up-choice')).join('')+'</div></div>'+
+ return '<div class="up-field"><div class="up-field-label">Rol</div><div class="up-choices up-roles" role="group" aria-label="Rol">'+roles.map(r=>button(esc(labels[r]||userRoleLabel(r)),prefix+'="role" data-value="'+a(r)+'"'+pressed(role===r)+(inviteCompanies[r]?' data-up-companies="'+a(JSON.stringify(inviteCompanies[r]))+'"':'')+disabled(!editable||owner&&r!=='hoofdbeheerder'||!!inviteCompanies[r]&&!inviteCompanies[r].includes(companyId)),'up-choice')).join('')+'</div></div>'+
  '<div class="up-field"><div class="up-field-label">Bedrijf</div><div class="up-choices up-company-choices" role="group" aria-label="Bedrijf">'+button('Geen bedrijf',prefix+'="companyId" data-value=""'+pressed(!companyId)+disabled(!editable||!chief(role)),'up-choice')+companies.map(c=>button(companyLabel(c),prefix+'="companyId" data-value="'+a(c.id)+'"'+pressed(companyId===c.id)+disabled(!editable),'up-choice')).join('')+'</div></div>';
 }
-export function invitationAccessFields(roles,companies,role,companyId){
- return '<div class="up-invite" data-up-invite><input type="hidden" name="role" value="'+a(role)+'"><input type="hidden" name="companyId" value="'+a(companyId)+'"><div data-up-invite-choices>'+choiceButtons(roles,companies,role,companyId,{invite:true})+'</div><p class="up-help" data-up-invite-help'+(!chief(role)?' hidden':'')+'>Een beheerder met toegang tot alle bedrijven kan ook zonder bedrijfskoppeling werken.</p></div>';
+export function invitationAccessFields(roles,companies,role,companyId,labels={},inviteCompanies={}){
+ return '<div class="up-invite" data-up-invite><input type="hidden" name="role" value="'+a(role)+'"><input type="hidden" name="companyId" value="'+a(companyId)+'"><div data-up-invite-choices>'+choiceButtons(roles,companies,role,companyId,{invite:true,labels,inviteCompanies})+'</div><p class="up-help" data-up-invite-help'+(!chief(role)?' hidden':'')+'>Een beheerder met toegang tot alle bedrijven kan ook zonder bedrijfskoppeling werken.</p></div>';
 }
 export function handleInvitationChoice(target){
  const el=target.closest('[data-invite-choice]');if(!el||el.disabled)return false;
@@ -53,6 +57,9 @@ export function handleInvitationChoice(target){
  const field=el.dataset.inviteChoice;
  (field==='role'?role:company).value=el.dataset.value;
  const buttons=[...root.querySelectorAll('[data-invite-choice]')],none=buttons.find(b=>b.dataset.inviteChoice==='companyId'&&!b.dataset.value);
+ const roles=buttons.filter(b=>b.dataset.inviteChoice==='role');
+ for(const b of roles)if(b.dataset.upCompanies)b.disabled=!JSON.parse(b.dataset.upCompanies).includes(company.value);
+ if(roles.some(b=>b.disabled&&b.dataset.value===role.value))role.value=roles.find(b=>!b.disabled)?.dataset.value||'';
  none.disabled=!chief(role.value);
  if(none.disabled&&!company.value)company.value=buttons.find(b=>b.dataset.inviteChoice==='companyId'&&b.dataset.value)?.dataset.value||'';
  for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.value===(b.dataset.inviteChoice==='role'?role.value:company.value)));
@@ -87,7 +94,7 @@ export function createUsersPage({getContext,mutate,render}){
  const base=c=>current(c)?savedUserSettings(current(c),c.companies):null;
  const dirty=c=>{const b=base(c);return !!draft&&draft.touched&&!!b&&(draft.role!==b.role||draft.companyId!==b.companyId||!same(draft.visible,b.visible)||!same(draft.calc,b.calc));};
  const editability=(c,u)=>c.canManageRole(u);
- const canEditCompanies=(c,u)=>c.admin&&!chief(draft?.role||u.role);
+ const canEditCompanies=(c,u)=>!u.rbac&&c.admin&&!chief(draft?.role||u.role);
  const calcEditable=(c,u)=>canEditCompanies(c,u)&&u.status==='actief'&&(!['administratie','zzp','inspecteur'].includes(draft.role)||hasRouteAccess({...u,role:draft.role,...(draft.role!==u.role?{menuAccess:undefined,sectionAccess:undefined}:{})},'calculator'));
  const reset=c=>{const b=base(c);draft=b?{...b,visible:[...b.visible],calc:[...b.calc],explicitVisible:false,explicitCalc:false,touched:false}:null;error='';message='';};
  const canSee=(c,u)=>u.id===c.viewer.id||c.admin;
@@ -108,6 +115,13 @@ export function createUsersPage({getContext,mutate,render}){
   (c.canManageMenu(u)?'<div class="up-menu-action">'+action('Menutoegang wijzigen','edit-access',u)+'<span class="up-help">Opent Instellingen, onderdeel Toegang per gebruiker.</span></div>':'')+'</section>';
  }
  function rightsBox(c,u){
+  if(u.rbac){
+   const groups=permissionGroups([]).filter(g=>g.id!=='menu');
+   return '<section class="up-box"><div class="up-box-head"><h2>Mag doen</h2></div>'+c.companies.filter(co=>u.rbac.byCompany[co.id]).map(co=>{
+    const granted=groups.map(g=>[g.label,g.items.filter(i=>can(u,i.key,co.id)).map(i=>i.label)]).filter(([,items])=>items.length);
+    return '<details class="up-granted"><summary>'+companyLabel(co)+' · '+granted.reduce((n,[,items])=>n+items.length,0)+' rechten</summary>'+granted.map(([label,items])=>'<p><strong>'+esc(label)+'</strong><br>'+esc(items.join(', '))+'</p>').join('')+'</details>';
+   }).join('')+'</section>';
+  }
   const active=u.status==='actief',hoursRole=active&&(isAccessOwner(u)?'admin':u.urenRole),hours=hoursRole&&hasRouteAccess(u,'uren');
   const items=[['Leads opvolgen en notities vastleggen',active&&hasRouteAccess(u,'leads')],['Gebruikers uitnodigen',active&&hasRouteAccess(u,'team')&&['hoofdbeheerder','bedrijfsbeheerder'].includes(u.role)&&!hasAccessRestrictions(u)],['Menutoegang beheren',active&&isNavigationAdmin(u)&&hasRouteAccess(u,'settings')],['Uren beheren',hours&&(isAccessOwner(u)||u.urenRole==='admin')],[hoursRole?'Urenrol: '+(hoursLabels[hoursRole]||hoursRole):'Geen urenrol',!!hoursRole]];
   return '<section class="up-box"><div class="up-box-head"><h2>Mag doen</h2><span>Volgt uit de rol en de bedrijven</span></div>'+
@@ -117,27 +131,35 @@ export function createUsersPage({getContext,mutate,render}){
  function companiesBox(c,u){
   const all=chief(draft.role),editable=canEditCompanies(c,u);
   return '<section class="up-box"><div class="up-box-head"><h2>Bedrijven</h2>'+(canSee(c,u)?'<span>'+draft.visible.length+' zichtbaar · '+draft.calc.length+' calculeren</span>':'')+'</div>'+
-  (!canSee(c,u)?'<p class="up-muted">Bedrijfstoegang alleen zichtbaar voor de hoofdbeheerder.</p>':'<table class="up-companies-table"><thead><tr><th>Bedrijf</th><th scope="col">Zichtbaar</th><th scope="col">Calculeren</th></tr></thead><tbody>'+c.companies.map(co=>'<tr><th scope="row">'+companyLabel(co)+'</th>'+['visible','calc'].map(k=>{const checked=draft[k].includes(co.id),off=busy||!editable||k==='calc'&&(!calcEditable(c,u)||!draft.visible.includes(co.id));return '<td><label class="up-check"><input type="checkbox" data-up-check="'+k+'" value="'+a(co.id)+'" aria-label="'+a(k==='visible'?co.name+' zichtbaar':'Calculeren voor '+co.name)+'"'+(checked?' checked':'')+disabled(off)+'><span aria-hidden="true">✓</span></label></td>';}).join('')+'</tr>').join('')+'</tbody></table><p class="up-help">'+(all?'Een beheerder van alle bedrijven ziet alle bedrijven en calculeert voor alle bedrijven. Dit volgt uit de rol.':'Zichtbaar: de bedrijven die de gebruiker samen ziet. Calculeren: voor deze bedrijven maakt de gebruiker calculaties en ziet hij de calculaties en offertes.')+'</p>')+'</section>';
+  (!canSee(c,u)?'<p class="up-muted">Bedrijfstoegang alleen zichtbaar voor de hoofdbeheerder.</p>':'<table class="up-companies-table"><thead><tr><th>Bedrijf</th><th scope="col">Zichtbaar</th><th scope="col">Calculeren</th></tr></thead><tbody>'+c.companies.map(co=>'<tr><th scope="row">'+companyLabel(co)+'</th>'+['visible','calc'].map(k=>{const checked=draft[k].includes(co.id),off=busy||!editable||k==='calc'&&(!calcEditable(c,u)||!draft.visible.includes(co.id));return '<td><label class="up-check"><input type="checkbox" data-up-check="'+k+'" value="'+a(co.id)+'" aria-label="'+a(k==='visible'?co.name+' zichtbaar':'Calculeren voor '+co.name)+'"'+(checked?' checked':'')+disabled(off)+'><span aria-hidden="true">✓</span></label></td>';}).join('')+'</tr>').join('')+'</tbody></table><p class="up-help">'+(u.rbac?'Deze keuzes volgen uit rollen en persoonlijke uitzonderingen.':all?'Een beheerder van alle bedrijven ziet alle bedrijven en calculeert voor alle bedrijven. Dit volgt uit de rol.':'Zichtbaar: de bedrijven die de gebruiker samen ziet. Calculeren: voor deze bedrijven maakt de gebruiker calculaties en ziet hij de calculaties en offertes.')+'</p>')+'</section>';
+ }
+ function rolesBox(c,u,editable){
+  const list=u.assignedRoles?c.companies.map(co=>u.assignedRoles[co.id]?.length?'<p>'+companyLabel(co)+' · '+esc(u.assignedRoles[co.id].map(r=>displayName(c,r)).join(', '))+'</p>':'').join(''):'';
+  const actions=(c.roleAdmin?.canAssign&&!chief(u.role)&&u.id!==c.viewer.id?action('Rollen en uitzonderingen','role-assign',u,'up-primary'):'')+
+   (c.roleAdmin?.canPreview&&u.status==='actief'?action('Bekijken als gebruiker','role-preview',u):'');
+  return (u.rbac?'<p class="up-help">Hoofdbedrijf · '+companyLabel(c.companies.find(co=>co.id===u.companyId))+'</p>'+list+'<p class="up-help">'+(u.exceptionsCount||0)+' persoonlijke uitzonderingen</p>':
+   choiceButtons(dashboardRoles.filter(id=>!c.roleAdmin||c.roleAdmin.roles.some(r=>r.id===id)),c.companies,draft.role,draft.companyId,{editable,owner:isAccessOwner(u),labels:Object.fromEntries((c.roleAdmin?.roles??[]).map(r=>[r.id,r.name]))}))+
+   (actions?'<div class="up-menu-action">'+actions+'</div>':'');
  }
  function panel(c,u){
   const changed=dirty(c),roleEditable=editability(c,u);
   const info=draft.companyId!==(u.companyId||'')?'Bij overplaatsing blijven notities, afspraken en resultaten bij het oorspronkelijke bedrijf.':chief(draft.role)?'Een beheerder met toegang tot alle bedrijven kan ook zonder bedrijfskoppeling werken.':'';
   const counts=c.documentSummaries?.[u.id];
-  return '<div class="up-expanded" id="up-panel-'+a(u.id)+'"><div class="up-detail-grid up-detail-first"><section class="up-box"><div class="up-box-head"><h2>Rol en bedrijf</h2></div>'+choiceButtons(dashboardRoles,c.companies,draft.role,draft.companyId,{editable:roleEditable&&!busy,owner:isAccessOwner(u)})+(info?'<p class="up-help">'+info+'</p>':'')+(!chief(draft.role)&&!draft.companyId?'<p class="up-notice">Kies een bedrijf voor deze rol.</p>':'')+'</section>'+companiesBox(c,u)+'</div><div class="up-detail-grid up-detail-second">'+menuBox(c,u)+rightsBox(c,u)+'</div>'+
+  return '<div class="up-expanded" id="up-panel-'+a(u.id)+'"><div class="up-detail-grid up-detail-first"><section class="up-box"><div class="up-box-head"><h2>Rol en bedrijf</h2></div>'+rolesBox(c,u,roleEditable&&!busy)+(info?'<p class="up-help">'+info+'</p>':'')+(!chief(draft.role)&&!draft.companyId?'<p class="up-notice">Kies een bedrijf voor deze rol.</p>':'')+'</section>'+companiesBox(c,u)+'</div><div class="up-detail-grid up-detail-second">'+menuBox(c,u)+rightsBox(c,u)+'</div>'+
   '<div class="up-footer"><div class="up-footer-actions">'+(c.canDossier(u)?action('Dossier openen','user-dossier',u):'')+(counts?.expired?'<span class="up-badge up-expired">'+counts.expired+' verlopen</span>':'')+(counts?.expiring?'<span class="up-badge up-warning">'+counts.expiring+' verloopt binnenkort</span>':'')+(c.canReset(u)?action('Tijdelijk wachtwoord','temporary-password',u):'')+(c.canDelete(u)?action('Verwijderen','delete-user',u,'up-danger'):'')+'</div><div class="up-footer-actions"><span class="up-save-status '+(error||changed?'up-unsaved':'up-saved')+'" role="status">'+esc(error||(busy?'Opslaan…':changed?'Nog niet opgeslagen':message))+'</span>'+button('Ongedaan maken','data-up-action="undo"'+disabled(!changed||busy))+button(busy?'Opslaan…':'Wijzigingen opslaan','data-up-action="save"'+disabled(!changed||busy),'up-primary')+'</div></div></div>';
  }
  function rows(c){
-  const selected=filterUsers(c.users,c.companies,search,filter);
-  if(!selected.length)return '<p class="up-empty">'+(filter!=='all'&&!c.users.some(u=>u.role===filter)?'Er zijn nog geen gebruikers met de rol '+esc(userRoleLabel(filter))+'.':'Geen gebruikers gevonden voor deze zoekopdracht.')+'</p>';
+  const selected=filterUsers(c.users,c.companies,search,filter,c);
+  if(!selected.length)return '<p class="up-empty">'+(filter!=='all'&&!c.users.some(u=>u.role===filter)?'Er zijn nog geen gebruikers met de rol '+esc(displayName(c,filter))+'.':'Geen gebruikers gevonden voor deze zoekopdracht.')+'</p>';
   return selected.map((u,i)=>{const expanded=openId===u.id;
-   return '<div class="up-user-row '+(i%2?'up-alt':'')+(expanded?' up-open':'')+'"><button type="button" class="up-row" data-up-open="'+a(u.id)+'" aria-expanded="'+expanded+'" aria-label="'+a((expanded?'Sluit':'Open')+' de gegevens van '+u.name)+'"'+(expanded?' aria-controls="up-panel-'+a(u.id)+'"':'')+'><span class="up-user"><span><strong>'+esc(u.name)+'</strong>'+(u.id===c.viewer.id?' <span class="up-badge up-you">Jij</span>':'')+'</span><small>'+esc(u.email)+'</small></span><span class="up-role-label '+(chief(u.role)?'up-chief':u.role==='bedrijfsbeheerder'?'up-own-admin':'')+'">'+esc(userRoleLabel(u.role))+'</span><span class="up-company">'+companyLabel(c.companies.find(co=>co.id===u.companyId))+'</span><span>'+summary(c,u,'visible')+'</span><span>'+summary(c,u,'calc')+'</span><span>'+menuSummary(c,u)+'</span><span class="up-badge '+(u.status==='actief'?'up-active':'up-warning')+'">'+(u.status==='actief'?'Actief':'Uitgenodigd')+'</span><span class="up-chevron">'+chevron+'</span></button>'+(expanded&&draft?panel(c,u):'')+'</div>';
+   return '<div class="up-user-row '+(i%2?'up-alt':'')+(expanded?' up-open':'')+'"><button type="button" class="up-row" data-up-open="'+a(u.id)+'" aria-expanded="'+expanded+'" aria-label="'+a((expanded?'Sluit':'Open')+' de gegevens van '+u.name)+'"'+(expanded?' aria-controls="up-panel-'+a(u.id)+'"':'')+'><span class="up-user"><span><strong>'+esc(u.name)+'</strong>'+(u.id===c.viewer.id?' <span class="up-badge up-you">Jij</span>':'')+'</span><small>'+esc(u.email)+'</small></span><span class="up-role-label '+(chief(u.role)?'up-chief':u.role==='bedrijfsbeheerder'?'up-own-admin':'')+'">'+esc(roleNames(c,u))+'</span><span class="up-company">'+companyLabel(c.companies.find(co=>co.id===u.companyId))+'</span><span>'+summary(c,u,'visible')+'</span><span>'+summary(c,u,'calc')+'</span><span>'+menuSummary(c,u)+'</span><span class="up-badge '+(u.status==='actief'?'up-active':'up-warning')+'">'+(u.status==='actief'?'Actief':'Uitgenodigd')+'</span><span class="up-chevron">'+chevron+'</span></button>'+(expanded&&draft?panel(c,u):'')+'</div>';
   }).join('');
  }
- function count(c){const n=filterUsers(c.users,c.companies,search,filter).length;return (filter==='all'&&!search.trim()?n:n+' van '+c.users.length)+(c.users.length===1?' gebruiker':' gebruikers');}
+ function count(c){const n=filterUsers(c.users,c.companies,search,filter,c).length;return (filter==='all'&&!search.trim()?n:n+' van '+c.users.length)+(c.users.length===1?' gebruiker':' gebruikers');}
  function warning(){return pending?'<div class="up-confirm-backdrop"><section class="up-confirm" role="dialog" aria-modal="true" aria-labelledby="up-confirm-title"><h2 id="up-confirm-title">Niet-opgeslagen wijzigingen</h2><p>Wil je de wijzigingen opslaan voordat je verdergaat?</p><div>'+button('Annuleren','data-up-action="cancel-switch"')+button('Niet opslaan','data-up-action="discard-switch"')+button('Opslaan','data-up-action="save-switch"','up-primary')+'</div></section></div>':'';}
  function html(){
   const c=sync();if(openId&&!draft)reset(c);if(draft&&!dirty(c)&&!busy&&!error){const saved=message;reset(c);message=saved;}
-  return '<div class="up-page" data-users-page><header class="up-heading"><div><p class="up-crumb">Beheer / Gebruikers</p><h1>Gebruikers en ZZP’ers</h1><p>Klik op een gebruiker om de rol, de bedrijven en de rechten te bekijken en te wijzigen.</p></div>'+(c.canInvite?button(plus+' Gebruiker uitnodigen','data-action="invite"','up-primary'):'')+'</header><section class="up-filters"><div class="up-filter-line"><label class="up-search">'+searchIcon+'<input type="search" data-up-search aria-label="Zoek op naam, e-mailadres, rol of bedrijf" placeholder="Zoek op naam, e-mailadres, rol of bedrijf" value="'+a(search)+'"></label><span data-up-count role="status">'+count(c)+'</span></div><div class="up-filter-roles"><strong>Rol</strong>'+['all',...dashboardRoles].map(r=>button(esc(r==='all'?'Alle':userRoleLabel(r))+' <span>'+ (r==='all'?c.users.length:c.users.filter(u=>u.role===r).length)+'</span>','data-up-filter="'+r+'"'+pressed(filter===r),'up-filter-choice')).join('')+'</div></section><section class="up-table"><div class="up-table-inner"><div class="up-column-head" aria-hidden="true">'+['Gebruiker','Rol','Bedrijf','Ziet bedrijven','Calculeert voor','Menu','Status',''].map(h=>'<span>'+h+'</span>').join('')+'</div><div data-up-rows>'+rows(c)+'</div></div></section><div data-up-warning>'+warning()+'</div></div>';
+  return '<div class="up-page" data-users-page><header class="up-heading"><div><p class="up-crumb">Beheer / Gebruikers</p><h1>Gebruikers en ZZP’ers</h1><p>Klik op een gebruiker om de rol, de bedrijven en de rechten te bekijken en te wijzigen.</p></div>'+(c.canInvite?button(plus+' Gebruiker uitnodigen','data-action="invite"','up-primary'):'')+'</header><section class="up-filters"><div class="up-filter-line"><label class="up-search">'+searchIcon+'<input type="search" data-up-search aria-label="Zoek op naam, e-mailadres, rol of bedrijf" placeholder="Zoek op naam, e-mailadres, rol of bedrijf" value="'+a(search)+'"></label><span data-up-count role="status">'+count(c)+'</span></div><div class="up-filter-roles"><strong>Rol</strong>'+['all',...(c.roleAdmin?.roles.map(r=>r.id)??dashboardRoles)].map(r=>button(esc(r==='all'?'Alle':displayName(c,r))+' <span>'+ (r==='all'?c.users.length:c.users.filter(u=>assigned(u,r)).length)+'</span>','data-up-filter="'+r+'"'+pressed(filter===r),'up-filter-choice')).join('')+'</div></section><section class="up-table"><div class="up-table-inner"><div class="up-column-head" aria-hidden="true">'+['Gebruiker','Rol','Bedrijf','Ziet bedrijven','Calculeert voor','Menu','Status',''].map(h=>'<span>'+h+'</span>').join('')+'</div><div data-up-rows>'+rows(c)+'</div></div></section><div data-up-warning>'+warning()+'</div></div>';
  }
  function repaint({focus}={}){
   const root=document.querySelector('[data-users-page]');if(!root)return;

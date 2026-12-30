@@ -60,7 +60,15 @@ const total=(records,key)=>records.reduce((sum,r)=>sum+(r[key]||0),0);
 const invoiceDelta=value=>value==null?'—':(value<0?'−':value>0?'+':'')+mins(Math.abs(value));
 const euroFormat=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
 const hourlyRate=cents=>cents==null?'—':euroFormat.format(cents/100)+' / uur';
-const reportLink=(label,type)=>'<a class="btn small" href="./api/export?format='+type+'&amp;week='+h(state.dash.week)+'">'+h(label)+'</a>';
+const permitted=right=>!state.user?.rights||state.user.rights[right]===true;
+const tabRight={week:'viewOthers',notices:'viewOthers',directory:'viewOthers',workers:'viewOthers',
+  planning:'plan',projects:'plan',documents:'manage',agencies:'manage',corrections:'viewOthers',settings:'manage'};
+const canTab=key=>permitted(tabRight[key]);
+const ownView=new URLSearchParams(location.search).get('myHours')==='1';
+const ownSuffix=ownView?'&myHours=1':'';
+const switchView=()=>state.user?.rights?.worker&&state.user?.rights?.admin?
+  (state.user.role==='worker'?'<a class="btn small" href="?myHours=0">Team</a>':'<a class="btn" href="?myHours=1">Mijn uren</a>'):'';
+const reportLink=(label,type)=>!permitted('export')?'':'<a class="btn small" href="./api/export?format='+type+'&amp;week='+h(state.dash.week)+'">'+h(label)+'</a>';
 const alerts=r=>[r.start_outside||r.stop_outside?'Buiten straal':null,r.start_drift||r.stop_drift?'Tijdsafwijking':null,r.auto_closed?'Niet afgemeld':null,r.pending_correction?'Open correctie':null,r.planning_projects?'Afwijking van planning':null].filter(Boolean);
 const state={session:null,user:null,dash:null,documents:null,documentProject:null,documentPage:0,worker:null,tab:'week',workerTab:'clock',week:null,plan:null,planWeek:null,planDay:null,planMode:'worker',expanded:new Set(),sidebar:false,selected:null,unlock:null,queue:[],online:navigator.onLine,loginMode:'link',busy:false};
 let dismiss,toastTimer,mapCounter=0;
@@ -71,6 +79,7 @@ const maps=new Map();
 
 async function api(path,body){
   const pdf=body instanceof File;
+  if(ownView)path+=(path.includes('?')?'&':'?')+'myHours=1';
   let response;
   try{
     response=await fetch('./api/'+path,{method:body==null?'GET':'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(pdf?40000:11000),
@@ -140,7 +149,7 @@ function loginFrame(title,body){
 function pinView(){
   const first=state.user?.needsPin;
   return loginFrame(first?'Kies je pincode':'App ontgrendelen','<p class="muted">'+(first?'Kies zes cijfers om je sessie op dit toestel te beschermen.':'Voer je pincode van zes cijfers in.')+'</p>'+
-    form('pin',fld('Pincode','pin','','type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required')+submit(first?'Pincode opslaan':'Ontgrendelen'))+(state.session?.integrated?'':btn('Uitloggen','logout','subtle','logout')));
+    form('pin',fld('Pincode','pin','','type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required')+submit(first?'Pincode opslaan':'Ontgrendelen'))+(state.session?.integrated?switchView():btn('Uitloggen','logout','subtle','logout')));
 }
 function render(){
   if(!state.user)root.innerHTML=loginView();
@@ -163,7 +172,7 @@ function dashboardView(){
   const banner=admin&&state.dash.unread&&state.tab!=='notices'?'<div class="alert-strip">'+icon('bell')+h(state.dash.unread===1?'1 ongelezen locatiemelding':state.dash.unread+' ongelezen locatiemeldingen')+btn('Bekijk meldingen','tab','small','right','notices')+'</div>':'';
   const views={directory:directoryView,week:weekView,planning:planningView,notices:noticesView,workers:workersView,projects:projectsView,documents:documentsView,agencies:agenciesView,corrections:correctionAdminView,settings:settingsView};
   if(state.session.integrated){
-    const navigation=hoursTabs(navKeys);
+    const navigation=switchView()+hoursTabs(navKeys.filter(canTab));
     return '<main class="content hours-content"><nav class="hours-tabs" aria-label="Onderdelen urenregistratie">'+navigation+'</nav>'+banner+views[state.tab]()+'</main>';
   }
   return '<div class="shell">'+sidebar+'<div class="main"><header class="topbar"><div class="crumb">'+ibtn(state.sidebar?'Menu sluiten':'Menu openen','menu',state.sidebar?'x':'menu',null,'mobile-nav')+'<span>Urenregistratie</span>'+icon('right')+'<strong>'+h(tabs[state.tab][0])+'</strong></div><div class="profile">'+avatar(state.user.name)+'<div><strong>'+h(state.user.name)+'</strong><small>'+roles[state.user.role]+(state.user.demo?' · Demo':'')+'</small></div></div></header><main class="content">'+banner+views[state.tab]()+'</main></div></div>';
@@ -240,9 +249,9 @@ function weekModal(){
 }
 function dayTable(records){
   if(!records.length)return empty('Geen registraties in deze week.');
-  return '<div class="scroll"><table class="table detail-table"><thead><tr><th>Dag</th><th>Project</th><th>Start en adres</th><th>Stop en adres</th><th>Werk</th><th>Reis</th><th>Uurtarief</th><th>Signalen</th></tr></thead><tbody>'+records.map(r=>'<tr><td>'+date(r.work_day)+'</td><td>'+h(r.project_name)+'</td><td>'+time(r.corrected_start||r.start_device)+'<br><small>'+h(r.start_address||'Adres onbekend')+'</small></td><td>'+time(r.corrected_stop||r.stop_device)+'<br><small>'+h(r.stop_device?(r.stop_address||'Adres onbekend'):'Lopend')+'</small></td><td>'+mins(r.work_minutes)+'</td><td>'+mins(r.travel_minutes)+'</td><td class="rate-value">'+h(hourlyRate(r.rate_cents))+'</td><td>'+alerts(r).map(label=>badge(label,'orange')).join(' ')+
+  return '<div class="scroll"><table class="table detail-table"><thead><tr><th>Dag</th><th>Project</th><th>Start en adres</th><th>Stop en adres</th><th>Werk</th><th>Reis</th>'+(permitted('rates')?'<th>Uurtarief</th>':'')+'<th>Signalen</th></tr></thead><tbody>'+records.map(r=>'<tr><td>'+date(r.work_day)+'</td><td>'+h(r.project_name)+'</td><td>'+time(r.corrected_start||r.start_device)+'<br><small>'+h(r.start_address||'Adres onbekend')+'</small></td><td>'+time(r.corrected_stop||r.stop_device)+'<br><small>'+h(r.stop_device?(r.stop_address||'Adres onbekend'):'Lopend')+'</small></td><td>'+mins(r.work_minutes)+'</td><td>'+mins(r.travel_minutes)+'</td>'+(permitted('rates')?'<td class="rate-value">'+h(hourlyRate(r.rate_cents))+'</td>':'')+'<td>'+alerts(r).map(label=>badge(label,'orange')).join(' ')+
     (r.planning_reason?'<div class="plan-reason"><small><strong>Gepland</strong> '+h(JSON.parse(r.planning_projects).join(', '))+'<br><strong>Reden</strong> '+h(r.planning_reason)+'</small></div>':'')+
-    (r.corrected_start?' '+badge('Gecorrigeerd','green'):'')+(state.user.role==='admin'&&r.auto_closed&&!r.auto_confirmed?btn('Uren bevestigen','confirm-auto','small','check',r.id):'')+'</td></tr>').join('')+'</tbody></table></div>';
+    (r.corrected_start?' '+badge('Gecorrigeerd','green'):'')+(state.user.role==='admin'&&permitted('approve')&&r.auto_closed&&!r.auto_confirmed?btn('Uren bevestigen','confirm-auto','small','check',r.id):'')+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function noticesView(){
   const {notices,unread}=state.dash;
@@ -257,16 +266,16 @@ function currentAgency(id){return assignmentHistory(id).find(item=>item.from_day
 function directoryView(){
   const directory=state.directory;
   const rows=directory.users.map(user=>{
-    const role=user.role?roles[user.role]:'Geen rol';
+    const role=user.managed?'Via gebruikersrollen':user.role?roles[user.role]:'Geen rol';
     const agency=state.dash.agencies.find(a=>a.id===user.agency)?.name||'—';
-    const edit=directory.canEdit&&!user.owner?btn('Koppeling wijzigen','directory-edit','small',null,user.id):'';
+    const edit=directory.canEdit&&!user.owner?(user.managed?'<a class="btn small" href="/#roles" target="_top">Gebruikersrollen</a>':btn('Koppeling wijzigen','directory-edit','small',null,user.id)):'';
     return '<tr><td><strong>'+h(user.name)+'</strong><br><small>'+h(user.email||'')+'</small></td><td>'+h(user.company||'—')+'</td><td>'+h(user.status)+'</td><td>'+h(role)+'</td><td>'+h(agency)+'</td><td>'+edit+'</td></tr>';
   }).join('');
   return heading('Gebruikers','Dashboardaccounts en hun rol binnen de urenregistratie.')+card('Dashboardgebruikers','<div class="scroll"><table class="table"><thead><tr><th>Gebruiker</th><th>Dashboardbedrijf</th><th>Accountstatus</th><th>Urenrol</th><th>Bemiddelaar</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>');
 }
 function editDirectory(id){
   const u=state.directory.users.find(user=>user.id===id);
-  if(!u||u.owner||!state.directory.canEdit)return;
+  if(!u||u.owner||u.managed||!state.directory.canEdit)return;
   modal('Koppeling wijzigen',form('directory','<input type="hidden" name="id" value="'+h(id)+'"><strong>'+h(u.name)+'</strong>'+select('Urenrol','role',[['','Geen rol'],['worker','Zzp’er'],['agency','Bemiddelaar'],['admin','Urenbeheerder']],u.role)+select('Bemiddelaar','agency',[['','Geen bemiddelaar'],...state.dash.agencies.map(a=>[a.id,a.name])],u.agency)+submit('Koppeling opslaan')));
 }
 function workersView(){
@@ -276,20 +285,20 @@ function workersView(){
     const rate=state.dash.rates.find(r=>r.user_id===u.id);
     const actions=(rate?btn('Uurtarief','worker-rate','small',null,u.id):'')+(admin&&!state.session.integrated&&!u.anonymized?btn('Bewerken','edit-worker','small',null,u.id):'');
     return '<tr><td><div class="row">'+avatar(u.name,i)+'<div><strong>'+h(u.name)+'</strong>'+(admin&&u.email?'<br><small>'+h(u.email)+'</small>':'')+'</div></div></td><td>'+h(group)+'</td>'+(admin?'<td>'+h(u.phone||'—')+'</td>':'')+
-      '<td class="rate-value">'+h(hourlyRate(rate?.cents))+'</td><td>'+badge(u.anonymized?'Geanonimiseerd':u.active?'Actief':'Inactief',u.active?'green':'')+'</td><td><div class="actions">'+actions+'</div></td></tr>';
+      (permitted('rates')?'<td class="rate-value">'+h(hourlyRate(rate?.cents))+'</td>':'')+'<td>'+badge(u.anonymized?'Geanonimiseerd':u.active?'Actief':'Inactief',u.active?'green':'')+'</td><td><div class="actions">'+actions+'</div></td></tr>';
   }).join('');
   return heading('Zzp’ers',admin?(state.session.integrated?'Zzp’ers met een gekoppelde urenrol.':'Beheer accounts, uitnodigingen en koppelingen met bemiddelaars.'):'Zzp’ers die in deze periode aan je bedrijf zijn gekoppeld.',
-    admin&&!state.session.integrated?btn('Zzp’er toevoegen','edit-worker','primary','plus'):'')+card('Zzp’ers',rows?'<div class="scroll"><table class="table"><thead><tr><th>Naam</th><th>Bemiddelaar</th>'+(admin?'<th>Mobiel</th>':'')+'<th>Huidig uurtarief</th><th>Status</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('Geen zzp’ers gevonden.'));
+    admin&&!state.session.integrated?btn('Zzp’er toevoegen','edit-worker','primary','plus'):'')+card('Zzp’ers',rows?'<div class="scroll"><table class="table"><thead><tr><th>Naam</th><th>Bemiddelaar</th>'+(admin?'<th>Mobiel</th>':'')+(permitted('rates')?'<th>Huidig uurtarief</th>':'')+'<th>Status</th><th>Actie</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('Geen zzp’ers gevonden.'));
 }
 function projectsView(){
   const admin=state.user.role==='admin';
-  return heading('Projecten',admin?'Projectadressen, kaartpins en de straal voor in- en uitklokken.':'Projecten met registraties van je bedrijf in deze week.',admin?btn('Project toevoegen','edit-project','primary','plus'):'')+
+  return heading('Projecten',admin?'Projectadressen, kaartpins en de straal voor in- en uitklokken.':'Projecten met registraties van je bedrijf in deze week.',admin&&permitted('plan')?btn('Project toevoegen','edit-project','primary','plus'):'')+
     (state.dash.projects.length?'<div class="project-grid">'+state.dash.projects.map(p=>'<article class="card project-card"><div class="row spaced"><h3>'+h(p.name)+'</h3>'+badge(active(p)?'Actief':'Inactief',active(p)?'green':'')+'</div><p class="muted">'+h(address(p))+'</p>'+
-      mapHTML({lat:p.lat,lng:p.lng,radius:p.radius,label:p.name})+'<div class="row spaced"><strong>'+p.radius+' m straal</strong>'+(admin?btn('Bewerken','edit-project','small',null,p.id):'')+'</div></article>').join('')+'</div>':empty('Geen projecten gevonden.'));
+      mapHTML({lat:p.lat,lng:p.lng,radius:p.radius,label:p.name})+'<div class="row spaced"><strong>'+p.radius+' m straal</strong>'+(admin&&permitted('plan')?btn('Bewerken','edit-project','small',null,p.id):'')+'</div></article>').join('')+'</div>':empty('Geen projecten gevonden.'));
 }
-const pdfUrl=id=>'./api/project-document?id='+encodeURIComponent(id);
+const pdfUrl=id=>'./api/project-document?id='+encodeURIComponent(id)+ownSuffix;
 const agreementTemplateUrl=id=>'./api/admin/agreement-template'+(id?'?id='+encodeURIComponent(id):'');
-const signedAgreementUrl=id=>'./api/agreement-signed?registration='+encodeURIComponent(id);
+const signedAgreementUrl=id=>'./api/agreement-signed?registration='+encodeURIComponent(id)+ownSuffix;
 const pdfAction=(url,label='PDF openen')=>'<a class="btn small" href="'+h(url)+'" target="_blank" rel="noopener">'+icon('file')+h(label)+'</a>';
 const pdfLink=id=>pdfAction(pdfUrl(id));
 function documentsView(){
@@ -515,10 +524,10 @@ function observed(){
 }
 function workerView(){
   const user=state.user;
-  const header='<header class="worker-bar">'+brand()+'<div class="actions">'+ibtn('App installeren','install','phone')+ibtn('App vergrendelen','lock','lock')+(state.session?.integrated?'':ibtn('Uitloggen','logout','logout'))+'</div></header>';
+  const header='<header class="worker-bar">'+brand()+'<div class="actions">'+switchView()+ibtn('App installeren','install','phone')+ibtn('App vergrendelen','lock','lock')+(state.session?.integrated?'':ibtn('Uitloggen','logout','logout'))+'</div></header>';
   const data=observed();
   const unread=(data?.planning?.messages||[]).filter(n=>!n.seen).length;
-  const workerTabs='<nav class="worker-tabs" aria-label="Zzp-navigatie">'+[['clock','Klokken','clock'],['planning','Mijn planning','calendar'],['hours','Mijn uren','calendar'],['profile','Profiel','users']].map(([key,label,symbol])=>
+  const workerTabs='<nav class="worker-tabs" aria-label="Zzp-navigatie">'+[['clock','Klokken','clock'],['planning','Mijn planning','calendar'],['hours','Mijn uren','calendar'],['profile','Profiel','users']].filter(([key])=>key!=='clock'||permitted('register')).map(([key,label,symbol])=>
     '<button class="btn subtle" '+use('worker-tab',key)+(state.workerTab===key?' aria-current="page"':'')+'>'+icon(symbol)+h(label)+(key==='planning'&&unread?' <span class="plan-counter">'+unread+'</span>':'')+'</button>').join('')+'</nav>';
   if(!user.consent&&state.workerTab==='clock')return header+'<main class="worker-main">'+workerTabs+'<div class="worker-title"><h1>Locatie bij het klokken</h1></div>'+
     card('Eenmalige locatie per klokactie',pad('<p>Bij Start werk en Stop werk slaan we eenmalig je GPS-positie op en tonen we die als adres. We volgen je niet tussendoor.</p>'+
@@ -602,7 +611,7 @@ function recordView(r){
     (r.auto_closed?'<div>'+badge(r.auto_confirmed?'Niet afgemeld · bevestigd':'Niet afgemeld · wacht op bevestiging','orange')+'</div>':'')+
     (latest?'<p class="muted">Correctie '+correctionStatus(latest.status)+'</p>':'')+
     '<div class="actions">'+(r.agreement_signed?pdfAction(signedAgreementUrl(r.id),'Ondertekende overeenkomst'):'')+
-    (!r.pending&&latest?.status!=='open'?btn('Correctie aanvragen','request-correction','small',null,r.id):'')+'</div></article>';
+    (permitted('editOwn')&&!r.pending&&latest?.status!=='open'?btn('Correctie aanvragen','request-correction','small',null,r.id):'')+'</div></article>';
 }
 function workdayView(day,records,open,detailsOpen){
   const work=records.reduce((sum,r)=>sum+(r.pending?0:recordedWorkMinutes(r)??0),0);
@@ -657,7 +666,7 @@ function businessCard(){
   return card('Bedrijfsgegevens',pad(info),btn('Bewerken','agreement-profile','small'));
 }
 function profileView(data){
-  return '<div class="worker-title"><h1>Profiel</h1></div><div class="stack">'+card('Mijn gegevens',pad('<div class="row">'+avatar(state.user.name)+'<strong>'+h(state.user.name)+'</strong></div><hr class="divider"><p><strong>E-mailadres</strong><br>'+h(state.user.email||'—')+'</p><p><strong>Mobiel</strong><br>'+h(state.user.phone||'—')+'</p><p><strong>Bemiddelaar</strong><br>'+h(data.agency||'—')+'</p><div class="actions">'+btn('Privacyverklaring','privacy','subtle','shield')+btn('App installeren','install','subtle','phone')+'</div>'))+businessCard()+homeCard(data.home)+planningPreferenceCard(data.planning?.preferences)+subscriptionCard()+'</div>';
+  return '<div class="worker-title"><h1>Profiel</h1></div><div class="stack">'+card('Mijn gegevens',pad('<div class="row">'+avatar(state.user.name)+'<strong>'+h(state.user.name)+'</strong></div><hr class="divider"><p><strong>E-mailadres</strong><br>'+h(state.user.email||'—')+'</p><p><strong>Mobiel</strong><br>'+h(state.user.phone||'—')+'</p><p><strong>Bemiddelaar</strong><br>'+h(data.agency||'—')+'</p><div class="actions">'+btn('Privacyverklaring','privacy','subtle','shield')+btn('App installeren','install','subtle','phone')+'</div>'))+(permitted('register')?businessCard()+homeCard(data.home):'')+planningPreferenceCard(data.planning?.preferences)+subscriptionCard()+'</div>';
 }
 function tick(){
   const node=root.querySelector('[data-timer]');
@@ -737,7 +746,7 @@ function signatureDialog(event,document){
   const filename=h(document.filename);
   const url=personal?'./api/worker/agreement-preview?'+new URLSearchParams({
     template:document.id,project:event.project,action:event.id,proof:document.fingerprint
-  }):pdfUrl(document.id);
+  })+ownSuffix:pdfUrl(document.id);
   const details=personal?'<p><strong>'+h(document.details.name)+' · '+h(document.details.company)+'</strong><br>'+
     h(document.details.businessAddress)+' · KvK '+h(document.details.kvk)+'</p>':'';
   modal(personal?'Overeenkomst ondertekenen':'Projectdocument ondertekenen',form('project-signature',
@@ -849,7 +858,7 @@ async function synchronize(){
 async function loadDashboard(day=state.week){
   const query=day?'?week='+encodeURIComponent(day):'';
   state.dash=await api('dashboard'+query);
-  if(state.user?.role==='admin'&&state.session?.integrated)state.directory=await api('directory');
+  if(state.user?.role==='admin'&&state.session?.integrated&&canTab('directory'))state.directory=await api('directory');
   state.week=state.dash.week;
 }
 async function loadWorker(){
@@ -868,8 +877,8 @@ async function useSession(user){
   state.plan=null;state.planWeek=null;state.planDay=null;state.planMode='worker';state.agendaProject=null;state.agendaWorker=null;state.selected=null;
   documentRequest++;
   state.documents=null;state.documentProject=null;state.documentPage=0;
-  state.tab=user?.role==='admin'?'planning':'week';
-  state.workerTab='clock';
+  state.tab=user?.role==='admin'?['planning','week','agencies'].find(canTab):'week';
+  state.workerTab=permitted('register')?'clock':'hours';
   if(user&&user.role!=='worker')await loadDashboard();
   if(state.tab==='planning')await refreshPlanning();
   render();
@@ -889,7 +898,7 @@ async function startApp(){
       try{user=(await api('auth/redeem',{token})).user;}catch(error){toast(error.message,true);}
     }
     await useSession(user);
-    if(user?.role==='admin'&&query.get('tab')==='planning'){
+    if(user?.role==='admin'&&canTab('planning')&&query.get('tab')==='planning'){
       state.tab='planning';
       state.planWeek=requestedWeek||state.planWeek;
       await refreshPlanning();
@@ -902,7 +911,7 @@ async function startApp(){
       }
     }
     if(user?.role==='worker'&&query.get('tab')==='planning')state.workerTab='planning';
-    if(user?.role==='admin'&&query.get('tab')==='notices'){state.tab='notices';render();}
+    if(user?.role==='admin'&&canTab('notices')&&query.get('tab')==='notices'){state.tab='notices';render();}
   }catch(error){
     const known=offlineHint();
     if(error.network&&known&&known.expires>Date.now()){
@@ -924,6 +933,7 @@ async function unlock(pin){
     if(!local.data||local.data.user.expires<=Date.now())throw new Error('Je sessie is verlopen. Maak verbinding om opnieuw in te loggen.');
     state.user={...local.data.user,needsPin:false,locked:false,unlockedUntil:Date.now()+30*60000};
   }
+  if(!permitted('register')&&state.workerTab==='clock')state.workerTab='hours';
   state.unlock=local;
   state.queue=(local.data?.queue||[]).filter(event=>event.kind==='start'||event.kind==='stop');
   state.worker=local.data?.worker||null;
@@ -988,7 +998,7 @@ async function buttonAction(action,id,node){
     case 'install':return install();
     case 'menu':state.sidebar=!state.sidebar;return render();
     case 'tab':{
-      if(!Object.hasOwn(tabs,id)||(!['week','planning','workers','projects'].includes(id)&&state.user?.role!=='admin'))return;
+      if(!Object.hasOwn(tabs,id)||!canTab(id)||(!['week','planning','workers','projects'].includes(id)&&state.user?.role!=='admin'))return;
       state.tab=id;state.sidebar=false;
       if(id==='planning')await refreshPlanning();
       else if(id==='settings')await refreshOperations();
@@ -1090,6 +1100,7 @@ async function buttonAction(action,id,node){
     case 'anonymize':await api('admin/anonymize',{id});closeModal();await refreshDash();return toast('Zzp’er geanonimiseerd.');
     case 'consent':await api('worker/consent',{});state.user.consent=true;await loadWorker();return render();
     case 'worker-tab':{
+      if(id==='clock'&&!permitted('register'))return;
       state.workerTab=id;
       if(id==='planning')return refreshPlanning();
       if(id==='clock')await refreshClockData();
@@ -1342,7 +1353,7 @@ function weekApproval(){
     return '<div class="row row-item spaced"><div><h3>'+h(a.name)+'</h3>'+
       (w?.approved_at||w?.signed_at?'<small>'+date(w.approved_at||w.signed_at)+'</small>':'')+
       '</div><div class="actions">'+badge(w?.approved_at?'Goedgekeurd':w?.signed_at?'Afgetekend':'Open',w?.approved_at?'green':w?.signed_at?'orange':'')+
-      (agency?(w||!ended?'':btn('Week aftekenen','week-sign','small','check')):(w&&!w.approved_at?btn('Week goedkeuren','week-approve','small','check',a.id):''))+'</div></div>';
+      (agency?(w||!ended?'':btn('Week aftekenen','week-sign','small','check')):(permitted('approve')&&w&&!w.approved_at?btn('Week goedkeuren','week-approve','small','check',a.id):''))+'</div></div>';
   }).join('');
   const tools=agency&&!weeks.length?'<div class="actions">'+reportLink('Factuurblad','template')+btn('Excel uploaden','invoice-import','small')+'</div>':'';
   return card('Weekaftekening',rows||empty('Er zijn geen bemiddelaars.'),tools,agency&&!ended?'Je kunt de week na afloop aftekenen.':'');
@@ -1363,6 +1374,7 @@ async function workerRateModal(id){
   const schedule=await api('rates?user='+encodeURIComponent(id));
   const lastDay=schedule.next_day?' max="'+h(addDay(schedule.next_day,-1))+'"':'';
   const history=schedule.rates.map(r=>'<li><span>'+h(longDate.format(new Date(r.from_day)))+'</span><strong>'+h(r.cents==null?'Geen tarief':hourlyRate(r.cents))+'</strong></li>').join('');
+  if(!permitted('editRates'))return modal('Uurtarief · '+worker.name,pad('<strong>'+h(hourlyRate(current.cents))+'</strong><ul class="rate-history">'+history+'</ul>'));
   modal('Uurtarief · '+worker.name,form('worker-rate','<input type="hidden" name="user" value="'+h(id)+'">'+
     '<input type="hidden" name="agency" value="'+h(schedule.agency_id)+'">'+
     '<p class="muted">'+h(current.agency_name)+' · Huidig tarief '+h(hourlyRate(current.cents))+'</p>'+
@@ -1427,7 +1439,7 @@ function correctionAdminView(){
   return heading('Correcties','Bekijk de oorspronkelijke tijden en de voorgestelde wijziging.')+card('Correctieverzoeken',entries.length?entries.map(c=>
     '<article class="row-item stack"><div class="row spaced"><h3>'+h(c.worker_name)+' · '+h(c.project_name)+'</h3>'+badge(correctionStatus(c.status),c.status==='approved'?'green':c.status==='open'?'orange':'')+
     '</div><p class="muted">'+date(c.work_day)+' · Oorspronkelijk '+time(c.start_device)+'–'+time(c.stop_device)+' · Voorstel '+time(c.start_at)+'–'+time(c.stop_at)+' ('+mins(c.minutes)+')</p><p>'+h(c.reason)+'</p>'+
-    (c.status==='open'?'<div>'+btn('Beoordelen','correction-decide','small',null,c.id)+'</div>':'<small>Beoordeeld door '+h(c.decided_by||'MSGroup')+'</small>')+'</article>').join(''):empty('Geen correctieverzoeken.'));
+    (c.status==='open'?(permitted('editOthers')?'<div>'+btn('Beoordelen','correction-decide','small',null,c.id)+'</div>':''):'<small>Beoordeeld door '+h(c.decided_by||'MSGroup')+'</small>')+'</article>').join(''):empty('Geen correctieverzoeken.'));
 }
 function decisionModal(id){
   const c=state.dash.corrections.find(item=>item.id===id);
@@ -1461,9 +1473,9 @@ function operationsView(){
   const reminder=rules.map(r=>'<div class="row-item row spaced"><div><strong>'+h(r.name)+'</strong><br><small>'+h(reminderTypes[r.kind])+' · '+h(scopeName(r.scope,r.target))+'</small></div><div class="actions">'+badge(r.enabled?'Aan':'Uit',r.enabled?'green':'')+btn('Bewerken','push-rule','small',null,r.id)+'</div></div>').join('');
   const recent=deliveries.map(d=>'<div class="row-item row spaced"><div><strong>'+h(d.subject)+'</strong><br><small>'+date(d.claimed)+' om '+time(d.claimed)+'</small></div>'+badge(({demo:'Voorbeeld',sent:'Verzonden',pending:'In behandeling',failed:'Mislukt'})[d.status],d.status==='failed'?'red':'')+'</div>').join('');
   return card('Reisvergoedingsregels',reimbursement||empty('Standaard geldt de berekende autorijtijd heen en terug.'),btn('Regel toevoegen','travel-rule','small','plus'),state.user.demo?'Routes in deze testomgeving zijn voorbeeldberekeningen.':'Projectregels gaan voor op bemiddelaarsregels.')+
-    card('Wekelijkse e-mail',pad(planning)+recipients,btn('Ontvanger toevoegen','report-recipient','small','plus'),operations.mail?'Verzendt een overzicht van de vorige week.':'Voorbeeldmodus. Rapporten zijn downloadbaar en geplande verzending verschijnt in het log.')+
+    (permitted('export')?card('Wekelijkse e-mail',pad(planning)+recipients,btn('Ontvanger toevoegen','report-recipient','small','plus'),operations.mail?'Verzendt een overzicht van de vorige week.':'Voorbeeldmodus. Rapporten zijn downloadbaar en geplande verzending verschijnt in het log.'):'')+
     card('Klokherinneringen',reminder||empty('Er zijn nog geen herinneringsregels.'),btn('Regel toevoegen','push-rule','small','plus'),operations.push?'Web Push is ingesteld.':'Herinneringen verschijnen als voorbeeld in het log.')+
-    subscriptionCard()+card('Achtergrondcontrole',pad('<p>Verwerk geplande rapporten, klokherinneringen en automatische afsluitingen.</p>'+btn('Nu controleren','jobs-now'))+recent);
+    subscriptionCard()+(permitted('export')?card('Achtergrondcontrole',pad('<p>Verwerk geplande rapporten, klokherinneringen en automatische afsluitingen.</p>'+btn('Nu controleren','jobs-now'))+recent):'');
 }
 function scopeFields(scope,target,all){
   return select('Bereik','scope',[[all,'Iedereen'],['agency','Bemiddelaar'],['project','Project']],scope)+
@@ -1619,7 +1631,7 @@ function planningNotes(messages){
 }
 
 function workDrawingLink(shift){
-  return shift.workDrawing?pdfAction('./api/work-drawing?shift='+encodeURIComponent(shift.id),'Werktekening bekijken'):'';
+  return shift.workDrawing?pdfAction('./api/work-drawing?shift='+encodeURIComponent(shift.id)+ownSuffix,'Werktekening bekijken'):'';
 }
 function planningPreview(data){
   const info=data.planning;

@@ -30,10 +30,17 @@ export function guardPlanningWrite(sqlite,lookup,write){
     if(next<=previous)continue;
     if(!(rule?.budget>0))throw Object.assign(new Error('Vul eerst de begrote uren voor deze klus in.'),{status:409});
     const other=rule.otherMinutes(row.kind,dayMinutes);
+    if(rule.closed)throw Object.assign(new Error(rule.name+' is financieel afgesloten. Je kunt geen extra uren inplannen.'),{status:409});
     const maximum=Math.floor(rule.budget*rule.percent/100);
     if(next+other>maximum){
       const message=rule.name+': maximaal '+hours(maximum)+' uur ('+rule.percent+'% van '+hours(rule.budget)+' begrote uren). Met deze wijziging zou '+hours(next+other)+' uur zijn ingepland.';
       throw Object.assign(new Error(message),{status:409});
+    }
+    // Eén goedgekeurd totaal geldt samen voor de centrale en de bedrijfsplanning.
+    // Reeds gewerkte uren worden buiten deze planningscontrole geregistreerd.
+    const approved=Math.max(rule.budget,rule.approvedMinutes||0);
+    if(rule.controlled&&next+other>approved){
+      throw Object.assign(new Error(rule.name+' komt op '+hours(next+other)+' geplande uren. Er zijn '+hours(approved)+' uur toegestaan. Vraag eerst toestemming voor extra uren bij Projecten → Prognose.'),{status:409});
     }
   }
   return result;

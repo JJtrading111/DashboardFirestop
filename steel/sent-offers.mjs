@@ -182,6 +182,17 @@ export function sentOfferImport({db,transaction,settings,readState,transport,fai
         }
       }
       for(const row of db.prepare('SELECT * FROM steel_sent_offers WHERE job IS NULL').all())link(row,companies);
+      // Only a verified Calculator account can establish ownership. Two
+      // employees with the same display name never share personal dossiers.
+      for(const row of rows){
+        if(!Object.hasOwn(row,'calculatorAccount')||!Number.isSafeInteger(row.nativeId))continue;
+        if(typeof row.calculatorAccount==='string'&&/^[a-f0-9]{64}$/.test(row.calculatorAccount))
+          run(`INSERT INTO steel_job_calculator(job,native_id,account)
+            SELECT job,native_id,? FROM steel_sent_offers WHERE calc=? AND native_id=? AND job IS NOT NULL
+            ON CONFLICT(job) DO UPDATE SET native_id=excluded.native_id,account=excluded.account
+            WHERE native_id<>excluded.native_id OR account<>excluded.account`,row.calculatorAccount,row.calc,row.nativeId);
+        else run('DELETE FROM steel_job_calculator WHERE job=(SELECT job FROM steel_sent_offers WHERE calc=? AND native_id=?)',row.calc,row.nativeId);
+      }
       for(const row of rows.filter(row=>row.intake&&row.customerRef)){
         const linked=one('SELECT x.job,x.name,j.company FROM steel_sent_offers x JOIN steel_jobs j ON j.id=x.job WHERE x.calc=?',row.calc);
         if(!linked)continue;

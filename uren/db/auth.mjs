@@ -25,6 +25,7 @@ export function signedIn(user, role) {
 export function profile(user) {
   if (!user) return null;
   return {id:user.id,role:user.role,name:user.name,email:user.email,phone:user.phone,agency:user.agency,
+    ...(user.rights?{rights:user.rights}:{}),
     ...(user.role==='worker'&&user.unlocked_until>Date.now()?{business:user.business?JSON.parse(user.business):null}:{}),
     consent:!!user.consent,demo:!!user.demo,needsPin:user.role === 'worker' && !user.pin,
     locked:user.role === 'worker' && !!user.pin && user.unlocked_until <= Date.now(), expires:user.expires,

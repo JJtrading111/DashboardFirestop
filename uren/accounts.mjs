@@ -1,4 +1,39 @@
 import {dayAt,userColumns} from './db/core.mjs';
+import {can,scopeFor} from '../public/permissions.mjs';
+
+// De urenapp gebruikt fysieke werkplekken per bedrijf. Bepaal de toegestane
+// handelingen telkens voor die werkplek, ook bij rollen in meerdere bedrijven.
+export function hoursRights(user,cid) {
+  if(!user?.rbac) return null;
+  const scope=scopeFor(user,'hours',cid);
+  if(!cid||scope==='none'||!can(user,'menu.uren',cid))return null;
+  const grant=key=>can(user,'hours.'+key,cid);
+  const team=scope!=='own';
+  const viewOthers=team&&grant('viewOthers');
+  const plan=team&&grant('plan');
+  const manage=team&&grant('manage');
+  const admin=viewOthers||plan||manage;
+  const worker=!admin||grant('register')||grant('editOwn');
+  const rates=viewOthers&&can(user,'finance.hourly',cid)&&!['none','own'].includes(scopeFor(user,'finance',cid));
+  return {admin,worker,viewOthers,plan,manage,rates,register:grant('register'),editOwn:grant('editOwn'),
+    editOthers:viewOthers&&grant('editOthers'),approve:viewOthers&&grant('approve'),
+    export:viewOthers&&grant('export'),editRates:rates&&grant('editRates')};
+}
+
+export function hoursCompany(user) {
+  if(!user?.rbac)return user?.companyId;
+  return [user.companyId,...Object.keys(user.rbac.byCompany)].find(cid=>hoursRights(user,cid))??null;
+}
+
+export function hoursMembers(users,cid,viewer) {
+  return users.flatMap(user=>{
+    if(!user.rbac)return user.companyId===cid||user.id===viewer?.id?[user]:[];
+    const rights=hoursRights(user,cid);
+    // Een medewerker met extra taken moet planbaar blijven. Het beheerprofiel
+    // wordt voor de duur van het verzoek geselecteerd, nooit permanent opgeslagen.
+    return rights?[{...user,urenRole:rights.worker?'worker':'admin'}]:[];
+  });
+}
 
 // Dashboard IDs remain stable when names, companies or email addresses change.
 export function syncAccounts(sqlite,users) {

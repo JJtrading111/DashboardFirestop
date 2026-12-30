@@ -2,11 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
 import {randomBytes} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {loadFrontend} from './frontend-vm.mjs';
 import vm from 'node:vm';
 import {createApp} from '../server.mjs';
 import {enrichLeadWithPresentation,mapProjectToLead} from '../scraper/bouwberichten-api.mjs';
-import * as model from '../public/model.mjs';
 
 const email='workbook-admin@example.test';
 const password='Long-workbook-test-password!';
@@ -120,13 +119,12 @@ test('the upgraded worker refreshes a previously completed test selection once',
 
 test('shared lead opening renders the workbook and both flags directly below the note action',async()=>{
  const listeners=new Map();
- const source=(await readFile(new URL('../public/app.mjs',import.meta.url),'utf8')).replace(/^import .*\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');
  const lead={...item(),id:'lead-workbook',source:'bouw',tags:[]};
  const seller={id:'seller',name:'Verkoper',companyId:'company',role:'verkoper',status:'actief'};
  const initialState={users:[seller],companies:[{id:'company',name:'Bedrijf',columns:[{id:'nieuw',name:'Nieuw'}]}],leads:[lead],workspaces:{},settings:{},callLog:[],sources:[{id:'bouw',name:'Bouwberichten'}]};
- const context=vm.createContext({...model,URL,URLSearchParams,initialState,document:{addEventListener:(type,listener)=>listeners.set(type,listener)},window:{addEventListener(){}},
+ const context=vm.createContext({URL,URLSearchParams,initialState,document:{addEventListener:(type,listener)=>listeners.set(type,listener)},window:{addEventListener(){}},
   location:{hash:'#kanban'},localStorage:{getItem:()=>null},setInterval:()=>0});
- vm.runInContext(source,context);
+ loadFrontend(context);
  const html=vm.runInContext("state=initialState;ui.drawer='lead-workbook';ui.companyId='company';ui.userId='seller';drawerHTML();",context);
  assert.match(html,/workbook-columns/);assert.match(html,/Hoofdaannemer[\s\S]*Voorbeeldaannemer[\s\S]*tel:0302222222/);
  assert.match(html,/Notitie toevoegen<\/button><\/form>\s*<div class="workbook-checks">[\s\S]*Toezegging ontvangen[\s\S]*Klaar voor calculatie/);

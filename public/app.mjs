@@ -1,11 +1,17 @@
+import {createNotificationCenter} from './notification-center.mjs';
+import {createNotificationRules} from './notification-rules.mjs';
+import {createProjectOverview} from './project-overview.mjs';
 import {dossierBody,documentAlertsBody,documentRulesHTML,encodeDocument} from './user-dossiers-ui.mjs';
+import {createRolesPage} from './roles-page.mjs';
+import {showRolePreview} from './role-preview.mjs';
+import {can} from './permissions.mjs';
 import {createUsersPage,invitationAccessFields} from './users-page.mjs';
 import {attentionHTML,mountAttentionSettings} from './preparation-attention-ui.mjs';
-import {buildLeadActivity,getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,hasCompanyScope,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles,dossierRoles,roleName} from './model.mjs';
+import {buildLeadActivity,getWorkspace,callEligibility,isLeadVisibleToCompany,callOutcomeNames,reportRows,nextFollowUpAt,sortFollowUpLeads,leadSourceIds,leadMatchesSource,buildAdminOverview,effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact,buildCallReport,renderControlekamer,enhanceControlekamer,updateControlekamerClock,navigationSections,hasCompanyScope,accessAreas,accessAreaForRoute,hasSectionAccess,hasAccessRestrictions,isAccessOwner,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles,roleName} from './model.mjs';
+import {mountEmailSettings} from './email-settings-ui.mjs';
 import {mountCustomers,mountCustomerFields,openNewCustomerDialog,openNewContactDialog} from './customers-ui.mjs';
 import {mountDvProducts} from './dv-products-ui.mjs';
 import {mountMaintenance} from './maintenance-ui.mjs';
-import {mountEmailSettings} from './email-settings-ui.mjs';
 import {companyInstallationSummary,openCompanyInstallation} from './company-onboarding-ui.mjs';
 import {mountMaintenanceSettings} from './maintenance-settings-ui.mjs';
 import {mountDvOfferTexts} from './dv-offer-texts.mjs';
@@ -24,18 +30,22 @@ const priorityNames={high:'Hoog',medium:'Normaal',low:'Laag'};
 const routes=navigationSections.flatMap(section=>section.items);
 const requestedRoute=()=>routes.find(([id])=>id===location.hash.slice(1))?.[0];
 let directoryView;
-let callListView,callSettingsView,preparationSettingsView,maintenanceSettingsView,emailSettingsView;
-function destroyCallViews(){preparationSettingsView?.destroy();preparationSettingsView=null;callListView?.destroy();callSettingsView?.destroy();callListView=null;callSettingsView=null;}
+let emailSettingsView,callListView,callSettingsView,preparationSettingsView,maintenanceSettingsView;
+function destroyCallViews(){emailSettingsView?.destroy();emailSettingsView=null;preparationSettingsView?.destroy();preparationSettingsView=null;callListView?.destroy();callSettingsView?.destroy();callListView=null;callSettingsView=null;}
 const collapsedMenuGroups=new Set();
 
 let offerPreparation=null;
 let linkedCallOffer=new URLSearchParams(location.search).get('belactieOfferte')||null;
 function steelPanel(view,lead="",layout=''){
  const preparation=view==='offers'&&offerPreparation?.viewer===ui.userId?' data-preparation-offer="'+esc(JSON.stringify(offerPreparation.data))+'"':'';
- return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(layout==='controlekamer'?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}" layout="${esc(layout)}"${preparation}></steel-workspace>`;
+ return `<steel-workspace view="${esc(view)}" viewer="${esc(ui.userId)}" company="${esc(ui.companyId)}" lead="${esc(lead)}" scope="${esc(layout==='controlekamer'?(controlekamerState.companyId==="all"?"":controlekamerState.companyId):"")}" layout="${esc(layout)}"${preparation}${view==='projects'&&linkedProject?' open-project="'+esc(linkedProject)+'"':''}></steel-workspace>`;
 }
-const preparationAction=(action,body={})=>api('/api/steel/action',{method:'POST',body:{action,...body}});
-let linkedPreparation=null;
+const preparationAction=async(action,body={})=>{
+ const result=await api('/api/steel/action',{method:'POST',body:{action,...body}});
+ if(['preparationDocuments','preparationUpdate','preparationSave','preparationDelete','preparationOpen'].includes(action))void noticeCenter.refresh();
+ return result;
+};
+let linkedPreparation=null,linkedProject=null;
 const preparationStatuses={
   wachten_op_stukken:'Wachten op stukken',
   wachten_klant:'Wachten op reactie klant',
@@ -88,10 +98,12 @@ async function preparationDetails(root,id,today,back,companies,calculators){
   dialog.showModal();
   const message=dialog.querySelector('p');
   try{
-    const [{row,members,events,fixedCalculators={},attention=null},applicants]=await Promise.all([preparationAction('preparationDetail',{id}),preparationAction('calculationApplicants')]);
+    const {row,members,events,fixedCalculators={},attention=null}=await preparationAction('preparationDetail',{id});
+    const rights=row.preparationRights;
+    companies=companies.filter(c=>c.id===row.company||rights?.transfer!==false&&c.canTransfer!==false);
     if(!dialog.open)return;
     const current=preparationStatusOf(row);
-    const changeNames={company:'Bedrijf',offerNumber:'Offertenummer',kind:'Soort',name:'Projectnaam',projectType:'Projecttype',applicant:'Aanvrager',contact:'Contactpersoon',received:'Binnenkomst',deadline:'Indiening',serverUrl:'Stukken op server',status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
+    const changeNames={company:'Bedrijf',offerNumber:'Offertenummer',kind:'Soort',name:'Projectnaam',projectType:'Projecttype',applicant:'Aanvrager',contact:'Contactpersoon',received:'Binnenkomst',deadline:'Indiening',deadlineTime:'Tijdstip indiening',serverUrl:'Stukken op server',status:'Status',calculator:'Calculator',followUp:'Opvolgdatum'};
     function describe(key,value){
       if(!value)return 'Geen';
       if(key==='status')return preparationStatuses[value==='te_calculeren'?'klaar_voor_calculatie':value];
@@ -105,6 +117,20 @@ async function preparationDetails(root,id,today,back,companies,calculators){
     dialog.querySelector('h2').textContent=row.name;
     if(attention)dialog.insertAdjacentHTML('beforeend','<section data-attention-dialog><p>'+(attention.unseenReminder?'Deze aanvraag is na vijf werkdagen nog niet gezien.':attention.unseen?'Nieuwe aanvraag voor jou.':'Wekelijkse controle: zijn de stukken al ontvangen?')+'</p><button type="button" class="button primary" data-attention-id="'+esc(row.id)+'" data-attention-ack="'+(attention.unseen?'seen':'reviewed')+'">'+(attention.unseen?'Gezien':'Controle uitgevoerd · stukken ontbreken')+'</button><p data-attention-status role="status"></p></section>');
     message.textContent=[row.offerNumber,row.applicant].filter(Boolean).join(' · ');
+    if(rights?.edit===false){
+      dialog.setAttribute('aria-label','Traject bekijken');
+      const details=[
+        ['Bedrijf',companies.find(c=>c.id===row.company)?.name],['Soort',row.kind],['Projecttype',row.projectType],
+        ['Binnenkomst',describe('received',row.received)],['Indiening',[describe('deadline',row.deadline),row.deadlineTime].filter(Boolean).join(' · ')],
+        ['Status',describe('status',current)],['Opvolgdatum',describe('followUp',row.followUp)],
+        ['Calculator',members.find(c=>c.id===row.calculatorId)?.name]
+      ];
+      dialog.insertAdjacentHTML('beforeend',`<dl>${details.map(([label,value])=>`<dt>${label}</dt><dd>${esc(value||'—')}</dd>`).join('')}</dl>
+        <h3>Geschiedenis</h3><ol>${events.map(history).join('')||'<li>Nog geen notities of wijzigingen.</li>'}</ol>`);
+      return;
+    }
+    const applicants=await preparationAction('calculationApplicants');
+    if(!dialog.open)return;
     dialog.insertAdjacentHTML('beforeend',`<form>
       <label>Bedrijf<select name="targetCompany" required>${companies.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
       <label>Offertenummer<input name="offerNumber" maxlength="80" value="${esc(row.offerNumber||'')}" placeholder="Automatisch"><small>${row.offerNumber?'Maak leeg voor een nieuw automatisch nummer.':'Vul hier een eigen nummer in.'}</small></label>
@@ -116,6 +142,8 @@ async function preparationDetails(root,id,today,back,companies,calculators){
       <label class="wide">Contactpersoon<select name="contactId"></select><small data-person></small></label>
       <label>Datum binnenkomst<input name="received" type="date" required value="${esc(row.received)}"></label>
       <label>Indieningsdatum<input name="deadline" type="date" ${row.deadline?'required':''} value="${esc(row.deadline)}"></label>
+      <label>Tijdstip indiening (optioneel)<input name="deadlineTime" type="time" value="${esc(row.deadlineTime)}"><small>Nederlandse tijd. Leeg betekent de hele dag.</small></label>
+      <label class="wide" hidden data-delay-reason>Reden voor uitstel<textarea name="deadlineReason" rows="2" maxlength="2000"></textarea></label>
       <label class="wide">Stukken op server<input name="serverUrl" type="url" placeholder="https://" value="${esc(row.serverUrl||'')}"></label>
       <label>Status${preparationStatusSelect()}</label>
       <label>Verantwoordelijke calculator<select name="calculatorId"><option value="">Niet toegewezen</option>${members.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -124,7 +152,14 @@ async function preparationDetails(root,id,today,back,companies,calculators){
       <p role="alert"></p><div class="preparation-actions"><button type="submit" class="offers-primary">Opslaan</button><button type="button" class="button secondary" data-cancel>Annuleren</button></div>
       </form><h3>Geschiedenis</h3><ol>${events.map(history).join('')||'<li>Nog geen notities of wijzigingen.</li>'}</ol>`);
     const form=dialog.querySelector('form'),fields=form.elements,submit=form.querySelector('[type=submit]');
+    const checkTerm=()=>{
+      const later=!!row.deadline&&fields.deadline.value+'T'+(fields.deadlineTime.value||'24:00')>row.deadline+'T'+(row.deadlineTime||'24:00');
+      form.querySelector('[data-delay-reason]').hidden=!later;
+      fields.deadlineReason.disabled=!later;fields.deadlineReason.required=later;
+    };
+    fields.deadline.oninput=fields.deadlineTime.oninput=checkTerm;checkTerm();
     fields.targetCompany.value=row.company;
+    fields.targetCompany.disabled=rights?.transfer===false;
     fields.kind.value=row.kind;
     fields.projectType.value=row.projectType||'';
     fields.targetCompany.onchange=()=>{
@@ -175,7 +210,9 @@ async function preparationDetails(root,id,today,back,companies,calculators){
     if(row.calculatorId&&!members.some(c=>c.id===row.calculatorId))
       fields.calculatorId.add(new Option('Niet meer beschikbaar',row.calculatorId));
     fields.calculatorId.value=row.calculatorId;
-    function fixedCalculator(){const fixed=fixedCalculators[fields.targetCompany.value];fields.calculatorId.disabled=fields.status.value==='wachten_op_stukken'&&!!fixed;if(fields.calculatorId.disabled)fields.calculatorId.value=fixed;fields.calculatorId.title=fields.calculatorId.disabled?'Vaste calculator, instelbaar via Beheer':'';}
+    function fixedCalculator(){
+      if(rights?.transfer===false){fields.calculatorId.disabled=true;return;}
+      const fixed=fixedCalculators[fields.targetCompany.value];fields.calculatorId.disabled=fields.status.value==='wachten_op_stukken'&&!!fixed;if(fields.calculatorId.disabled)fields.calculatorId.value=fixed;fields.calculatorId.title=fields.calculatorId.disabled?'Vaste calculator, instelbaar via Beheer':'';}
     fixedCalculator();fields.status.addEventListener('change',fixedCalculator);
     bindPreparationStatus(fields,today);
     fields.note.oninput=()=>{submit.textContent=fields.note.value.trim()?'Notitie toevoegen en opslaan':'Opslaan';};
@@ -232,7 +269,7 @@ function bindPreparationTable(table,viewer,rows,names,calculators,offerCompanies
   const items=rows.map((r,i)=>({
     tr:body.rows[i],
     values:[r.kind+' '+(r.projectType||''),names.get(r.company),r.offerNumber,r.name,r.applicant,
-      r.received,r.deadline,preparationStatuses[preparationStatusOf(r)],r.followUp,
+      r.received,[r.deadline,r.deadlineTime].filter(Boolean).join(" "),preparationStatuses[preparationStatusOf(r)],r.followUp,
       calculators[r.company]?.find(c=>c.id===r.calculatorId)?.name,
       r.serverUrl?'Aanwezig':'Ontbreekt',preparationBlocked(r)?0:offerCompanies.includes(r.company)?2:1]
   }));
@@ -322,13 +359,15 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
   try{
     const {companies,rows,today,previews={},offerCompanies=[],calculators={}}=await preparationAction('preparationList');
     if(!create.isConnected)return;
+    const localNow=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam',hourCycle:'h23',hour:'2-digit',minute:'2-digit'}).format(new Date());
     const names=new Map(companies.map(c=>[c.id,c.name]));
+    const createCompanies=companies.filter(c=>c.canCreate!==false);
     const date=value=>value?value.split('-').reverse().join('-'):'–';
     root.querySelector('[data-count]').textContent=rows.length+' '+(rows.length===1?'traject':'trajecten');
     root.querySelector('tbody').innerHTML=rows.map(row=>`<tr data-trajectory="${esc(row.id)}">
       <td><span class="offer-kind offer-kind-${row.kind==='DV'?'DV':'ST'}">${esc(row.kind)}</span>${row.projectType?'<span class="offer-request">'+(row.projectType==='opdracht'?'Opdracht':'Aanbesteding')+'</span>':''}</td>
       <td>${esc(names.get(row.company))}</td><td>${esc(row.offerNumber||'–')}</td><td><button type="button" class="prep-name" data-detail>${esc(row.name)}</button></td><td>${esc(row.applicant)}</td>
-      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}</td><td><span class="prep-status ${preparationStatusOf(row)}">${preparationStatuses[preparationStatusOf(row)]}</span>${row.deadline&&row.deadline<today?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
+      <td>${esc(date(row.received))}</td><td>${esc(date(row.deadline))}${row.deadlineTime?' · '+esc(row.deadlineTime):''}</td><td><span class="prep-status ${preparationStatusOf(row)}">${preparationStatuses[preparationStatusOf(row)]}</span>${row.deadline&&(row.deadline<today||row.deadline===today&&row.deadlineTime&&row.deadlineTime<=localNow)?' <strong class="ck-offer-overdue">· Te laat</strong>':''}</td>
       <td>${preparationDue(row.followUp,today)}</td><td>${esc(calculators[row.company]?.find(c=>c.id===row.calculatorId)?.name||'Niet toegewezen')}</td>
       <td><div class="preparation-actions">${row.serverUrl?'<a class="button secondary small" href="'+esc(row.serverUrl)+'" target="_blank" rel="noopener noreferrer">Stukken op server</a>':''}
         <button type="button" class="button secondary small" data-documents="${esc(row.id)}">${row.serverUrl?'Link wijzigen':'Stukken op server'}</button>
@@ -336,8 +375,14 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
       <td><div class="preparation-actions"><button type="button" class="button secondary small" data-open="${esc(row.id)}" ${preparationBlocked(row)?'disabled title="Zet het traject eerst klaar voor calculatie"':''}>Calculatie openen</button>
       ${!preparationBlocked(row)&&offerCompanies.includes(row.company)?`<button type="button" class="button secondary small" data-prepare-offer="${esc(row.id)}">Offerte aanmaken</button>`:''}
       <button type="button" class="button secondary small" data-remove-preparation="${esc(row.id)}" aria-label="Traject ${esc(row.name)} verwijderen">Verwijderen</button></div></td></tr>`).join('')||
-      '<tr><td colspan="12" class="offers-empty">Nog geen trajecten. Klik op Nieuw traject om een aanvraag in te voeren.</td></tr>';
+      '<tr><td colspan="12" class="offers-empty">Nog geen trajecten.'+(createCompanies.length?' Klik op Nieuw traject om een aanvraag in te voeren.':'')+'</td></tr>';
     const trs=root.querySelectorAll('[data-trajectory]');
+    rows.forEach(({preparationRights:rights},i)=>{
+      if(!rights)return;
+      if(!rights.edit)trs[i].querySelectorAll('[data-documents]').forEach(button=>button.remove());
+      if(!rights.open)trs[i].querySelector('[data-open]')?.remove();
+      if(!rights.remove)trs[i].querySelector('[data-remove-preparation]')?.remove();
+    });
     bindPreparationTable(root.querySelector('table'),viewer,rows,names,calculators,offerCompanies);
     const filters=root.querySelector('.prep-filters');
     const groups={all:'Alle trajecten',...preparationStatuses};
@@ -366,8 +411,10 @@ async function mountPreparation(root,viewer,start,notice='',filter='all'){
       linkedPreparation=null;
       void preparationDetails(root,id,today,back,companies,calculators);
     }
-    create.disabled=false;
-    create.onclick=()=>preparationForm(root,viewer,companies,start,back,previews,today);
+    if(createCompanies.length){
+      create.disabled=false;
+      create.onclick=()=>preparationForm(root,viewer,createCompanies,start,back,previews,today);
+    }else create.remove();
     root.querySelector('tbody').onclick=async event=>{
       const tr=event.target.closest('[data-trajectory]');
       if(tr&&(!event.target.closest('button,a')||event.target.closest('[data-detail]'))){
@@ -426,7 +473,7 @@ async function preparationDocuments(root,row,back){
     <p>${esc(row.name)}</p><form>
     <label>Link naar de stukken<input type="url" name="serverUrl" maxlength="2048" placeholder="https://" value="${esc(row.serverUrl||'')}"></label>
     ${!row.customerId?'<label>Aanvrager<select name="customerId"><option value="">Kies een bedrijf</option></select></label>':''}
-    ${!row.deadline?'<label>Indieningsdatum<input type="date" name="deadline" min="'+esc(row.received)+'"></label>':''}
+    ${!row.deadline?'<label>Indieningsdatum<input type="date" name="deadline" min="'+esc(row.received)+'"></label><label>Tijdstip indiening (optioneel)<input type="time" name="deadlineTime"></label>':''}
     <p data-message role="alert"></p><div class="preparation-actions"><button type="button" class="button secondary" data-close>Annuleren</button>
     <button type="submit" class="button secondary" value="save">Link opslaan</button>
     <button type="submit" class="offers-primary" value="ready">Klaar voor calculatie</button></div></form>`;
@@ -502,7 +549,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
             <label>Opvolgdatum<input type="date" name="followUp"><small data-follow-help></small></label>
           </div>
         </section>
-        <section class="nt-panel"><h2>Datums<small>Indieningsdatum verplicht</small></h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div></section>
+        <section class="nt-panel"><h2>Datums<small>Indieningsdatum verplicht</small></h2><div class="nt-pair"><label>Datum binnenkomst<input type="date" name="received" required></label><label>Indieningsdatum<input type="date" name="deadline" required aria-describedby="nt-deadline"><small id="nt-deadline"></small></label></div><label>Tijdstip indiening (optioneel)<input type="time" name="deadlineTime"><small>Nederlandse tijd. Zonder tijdstip geldt de hele indieningsdag.</small></label></section>
       </div>
       <aside class="nt-card nt-summary" aria-label="Samenvatting"><div class="nt-panel"><h2 data-number-title>Verwacht offertenummer</h2><output data-number></output><small data-number-help></small></div><dl class="nt-panel"></dl><p data-ready role="status"></p><button class="offers-primary" type="submit" value="save" disabled>Traject opslaan</button><button class="button secondary" type="submit" value="start" disabled>Calculatie starten →</button><p data-message role="status">Klanten laden…</p><button type="button" data-retry class="button secondary" hidden>Opnieuw laden</button></aside>
     </form></div>`;
@@ -514,12 +561,13 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   const personSelect=fields.contactId, personHelp=find('#nt-person-help'), retryContacts=find('[data-retry-contacts]');
   let people=[], contactRequest=0;
   const addApplicant=find('[data-add-applicant]'),addPerson=find('[data-add-person]');
-  const canCreate=canOpenRoute('customers');
+  const canCreate=()=>canOpenRoute('customers')&&(!companies.some(c=>c.canAddCustomer!==undefined)||
+    companies.some(c=>c.id===fields.company.value&&c.canAddCustomer));
   const directoryApi=(path,body)=>api('/api/'+path,body?{method:'POST',body}:{method:'GET'});
   const searchable=c=>({...c,searchText:normalize(c.name+' '+(c.city||''))});
   let definitions;
   async function createInDirectory(button){
-    if(button.disabled||!canCreate)return;
+    if(button.disabled||!canCreate())return;
     const customerId=fields.customerId.value;
     button.disabled=true;
     try{
@@ -567,6 +615,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
   project.value=draft.name||'';
   fields.received.value=draft.received||new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date());
   fields.deadline.value=draft.deadline||'';
+  fields.deadlineTime.value=draft.deadlineTime||'';
   fields.offerNumber.value=draft.offerNumber||'';
   fields.serverUrl.value=draft.serverUrl||'';
   fields.status.value=Object.hasOwn(preparationStatuses,draft.status)?draft.status:'klaar_voor_calculatie';
@@ -605,7 +654,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     help.textContent=!v.deadline?'Verplicht. De uiterste dag waarop de offerte binnen moet zijn.':!v.received?'Vul de datum van binnenkomst in.':days<0?'Let op: deze datum ligt vóór de datum van binnenkomst.':days===0?'Dezelfde dag als binnenkomst.':`${days} ${days===1?'dag':'dagen'} na binnenkomst.`;
     help.classList.toggle('nt-error',days<0);
     if(fields.deadline.min!==v.received)fields.deadline.min=v.received;
-    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Contactpersoon',person?.name,customer?'nog kiezen':'eerst aanvrager kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',printDay(v.deadline),'geen']];
+    const rows=[['Bedrijf',company?.name,'nog kiezen'],['Soort',v.kind&&`${v.kind} · ${kinds[v.kind]}`,'nog kiezen'],['Projecttype',types[v.projectType]],['Status',preparationStatuses[v.status]],['Project',v.name.trim(),'nog invullen'],['Aanvrager',customer?.name,'nog kiezen'],['Contactpersoon',person?.name,customer?'nog kiezen':'eerst aanvrager kiezen'],['Binnenkomst',printDay(v.received),'geen'],['Indiening',[printDay(v.deadline),v.deadlineTime].filter(Boolean).join(' · '),'geen']];
     if(v.followUp)rows.push(['Opvolging',printDay(v.followUp)]);
     if(link&&!invalidLink)rows.push(['Stukken op server',link.host]);
     const blocked=preparationBlocked(v);
@@ -617,7 +666,13 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     const ready=find('[data-ready]');
     ready.textContent=problem||'Alles is ingevuld.';
     ready.classList.toggle('nt-ready',!problem);
-    for(const b of buttons)b.disabled=busy||!!problem||(b.value==='start'&&blocked);
+    addApplicant.hidden=!canCreate();
+    addPerson.hidden=!v.customerId||!canCreate();
+    for(const b of buttons){
+      const start=b.value==='start';
+      if(start)b.hidden=company?.canStart===false;
+      b.disabled=busy||!!problem||start&&(blocked||b.hidden);
+    }
   }
   function changed(){
     refresh();
@@ -636,7 +691,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
     personSelect.disabled=true;
     personSelect.replaceChildren(new Option(customerId?'Contactpersonen laden…':'Kies eerst een aanvrager',''));
     personHelp.textContent='';
-    addPerson.hidden=!customerId||!canCreate;
+    addPerson.hidden=!customerId||!canCreate();
     if(!customerId)return;
     try{
       const contacts=await preparationAction('preparationContacts',{customerId});
@@ -648,7 +703,7 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
       }
       personSelect.disabled=!people.length;
       if(people.some(person=>person.id===preferredId))personSelect.value=preferredId;
-      if(!people.length)personHelp.textContent=canCreate?'Voeg een contactpersoon toe voor deze aanvrager.':'Voeg eerst een contactpersoon toe bij deze aanvrager in het klantenbestand.';
+      if(!people.length)personHelp.textContent=canCreate()?'Voeg een contactpersoon toe voor deze aanvrager.':'Voeg eerst een contactpersoon toe bij deze aanvrager in het klantenbestand.';
       retryContacts.hidden=!!people.length;
       refresh();
     }catch(error){
@@ -717,8 +772,8 @@ function preparationForm(root,viewer,companies,start,back,previews={},today) {
       const customers=await preparationAction('calculationApplicants');
       if(!form.isConnected)return;
       applicants=customers.sort((a,b)=>a.name.localeCompare(b.name,'nl')).map(searchable);
-      addApplicant.hidden=!canCreate;
-      search.disabled=!customers.length&&!canCreate;
+      addApplicant.hidden=!canCreate();
+      search.disabled=!customers.length&&!canCreate();
       message.textContent=customers.length?'':'Er staan nog geen bedrijven in het klantenbestand.';
       showApplicant(fields.customerId.value,draft.contactId);refresh();
     } catch(error){message.textContent=error.message;retry.hidden=false;}
@@ -801,7 +856,7 @@ let pref;try{pref=JSON.parse(localStorage.getItem(PREF));}catch{}pref||={};
 const ui={route:requestedRoute()??'dashboard',userId:null,companyId:pref.companyId||null,query:'',source:'all',priority:'all',status:'all',owner:'all',availability:'all',constructionFrom:'',constructionTo:'',deliveryFrom:'',deliveryTo:'',projectDateSort:null,drawer:null,modal:null,feedFilter:'all',reportCompany:'current',reportSeller:'all',reportSource:'all',reportFrom:'',reportTo:'',dismissed:pref.dismissed||[],mobile:false};
 let transient=[],lastFocus=null,drawerScroll=0;
 let navigationDraft=null,menuAccessDraft=null,navigationBusy=false,menuAccessBusy=false;
-const accessFingerprint=user=>JSON.stringify([user.sectionAccess??{},user.menuAccess??{},user.visibleCompanyIds??null]);
+const accessFingerprint=user=>JSON.stringify([user.rbac??null,user.sectionAccess??{},user.menuAccess??{},user.visibleCompanyIds??null]);
 const navigationEditing=()=>ui.route==='settings'&&!!(navigationDraft?.dirty||menuAccessDraft?.dirty||navigationBusy||menuAccessBusy);
 let sourceLogbookVersion=0;
 const emptySourceLogbook=()=>({viewerId:null,entries:[],status:'failed',source:'all',loaded:false,loading:false,error:'',total:0,hasMore:false,workerOnline:true,busyJobId:null});
@@ -824,14 +879,20 @@ const leadFields=['status','priority','ownerId','commitment','calculation',...le
 const combinedWorkspace=()=>!!state&&state.companies.length>1&&(isChief()||hasCompanyScope(currentUser()));
 const currentUser=()=>state.users.find(x=>x.id===ui.userId)||state.users[0];
 const isChief=()=>currentUser().role==='hoofdbeheerder';
+const canManageSources=()=>isChief()||can(currentUser(),'menu.sources',company().id)&&can(currentUser(),'admin.sources',company().id);
 const canSee=key=>hasSectionAccess(currentUser(),key);
-const canOpenRoute=route=>hasRouteAccess(currentUser(),route);
-const canManageAccounts=()=>canManage()&&!hasAccessRestrictions(currentUser());
+const canOpenRoute=route=>(route!=='roles'||state.roleAdmin?.canManage||state.roleAdmin?.canAssign)
+ &&(route!=='notifications'||currentUser()?.rbac||currentUser()?.role==='bedrijfsbeheerder'||isNavigationAdmin(currentUser()))
+ &&hasRouteAccess(currentUser(),route);
+const may=(key,cid)=>!currentUser().rbac||can(currentUser(),key,cid);
+const mayDeleteLead=()=>isChief()||can(currentUser(),'leads.delete')&&state.companies.every(c=>can(currentUser(),'leads.delete',c.id));
+const roleLabel=role=>state?.roleLabels?.[role]||state?.roleAdmin?.roles.find(r=>r.id===role)?.name||roleName(role);
+const canManageAccounts=()=>currentUser().rbac?can(currentUser(),'admin.invite'):canManage()&&!hasAccessRestrictions(currentUser());
 const isAdminOverview=()=>!!state&&isChief()&&canOpenRoute(ui.route)&&['dashboard','all-companies'].includes(ui.route);
 const isControlekamer=()=>!!state&&canOpenRoute('dashboard')&&ui.route==='dashboard';
 const isAllKanban=()=>!!state&&(isChief()||combinedWorkspace())&&canOpenRoute('kanban')&&ui.route==='kanban'&&!ui.kanbanScoped;
 const isAllCallbacks=()=>!!state&&(isChief()||combinedWorkspace())&&canOpenRoute('callbacks')&&ui.route==='callbacks';
-const canManage=()=>isChief()||currentUser().role==='bedrijfsbeheerder';
+const canManage=()=>currentUser().rbac?can(currentUser(),'admin.companies'):isChief()||currentUser().role==='bedrijfsbeheerder';
 const company=()=>state.companies.find(x=>x.id===ui.companyId)||state.companies[0]||{id:null,name:'Hoofdbeheer',initials:'HB',columns:[],color:'#dce8ff'};
 const activeUsers=()=>state.users.filter(u=>u.companyId===company().id&&u.status!=='uitgenodigd');
 const userName=id=>state.users.find(x=>x.id===id)?.name||'Niet toegewezen';
@@ -888,6 +949,7 @@ function applyServer(result){if(!session?.authenticated)throw Error('Je sessie i
 async function refreshState(companyId=ui.companyId,{renderPage=true,force=false,preserveEditing=false}={}){
  if(loggingOut||!session?.authenticated||(!force&&pendingMutations))return;
  const version=++refreshVersion;
+ const popup=ui.modal;
  const actorSession=session;let result,recoveredCompany=false;
  try{result=await api('/api/state'+(companyId?'?companyId='+encodeURIComponent(companyId):''));}
  catch(error){if(![403,404].includes(error.status)||!companyId||loggingOut||version!==refreshVersion||session!==actorSession)throw error;result=await api('/api/state');recoveredCompany=!result.state.companies.some(c=>c.id===companyId);}
@@ -895,14 +957,18 @@ async function refreshState(companyId=ui.companyId,{renderPage=true,force=false,
  const previousAccess=state?accessFingerprint(currentUser()):null;
  applyServer(result);
  if(previousAccess!==null&&previousAccess!==accessFingerprint(currentUser())){
+  // Een wijziging van toegangsrechten maakt ook lokaal bewaarde schermen ongeldig.
+  clearMonitoring();destroyCallViews();rolesEditor.reset();rolesViewer=null;usersEditor.reset();
+  document.querySelector('.role-preview')?.remove();
+  document.querySelector('#app')?.replaceChildren();
   ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;ui.adminReturn=null;resetFilters();render();return result;
  }
  if(recoveredCompany){ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;ui.adminReturn=null;resetFilters();if(ui.adminCompany===companyId)ui.adminCompany='all';}
  if(closeUnavailableLead())return result;
  if(ui.modal&&['callback','call-outcome','project-photo','select-party-contact','delete-lead'].includes(ui.modal.type)&&ui.modal.id&&!workspaceLeadAvailable(ui.modal.id)){ui.modal=null;render();return result;}
  // Offer settings owns its draft, focus and dialogs throughout background synchronization.
- const editing=preparationSettingsView?.isEditing()||maintenanceSettingsView?.isEditing()||emailSettingsView?.isEditing()||(['maintenance','maintenance-inspect'].includes(ui.route)&&directoryView?.isEditing?.())||callListView?.isEditing()||callSettingsView?.isEditing()||updates.open||ui.route==='bug-reports'||!!document.getElementById?.('bug-report-dialog')||ui.route==='offer-settings'||navigationEditing()||(ui.route==='users'&&usersEditor.isEditing())||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
- if(recoveredCompany||renderPage&&!(preserveEditing&&editing))render();else{if(ui.route==='deleted-leads')renderDeletedLeadResults();if(preserveEditing&&['source-scraper','document-alerts'].includes(ui.modal?.type))renderOverlay();const notifications=$('[data-document-notifications]');if(notifications){const markup=documentNotificationButton();if(notifications.innerHTML!==markup)notifications.innerHTML=markup;}renderToasts();}
+ const editing=notificationRules.isEditing()||(ui.route==='roles'&&rolesEditor.isEditing())||emailSettingsView?.isEditing()||preparationSettingsView?.isEditing()||maintenanceSettingsView?.isEditing()||(['maintenance','maintenance-inspect'].includes(ui.route)&&directoryView?.isEditing?.())||callListView?.isEditing()||callSettingsView?.isEditing()||updates.open||ui.route==='bug-reports'||!!document.getElementById?.('bug-report-dialog')||ui.route==='offer-settings'||navigationEditing()||(ui.route==='users'&&usersEditor.isEditing())||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
+ if(recoveredCompany||renderPage&&!(preserveEditing&&editing))render();else{if(ui.route==='deleted-leads')renderDeletedLeadResults();if(preserveEditing&&(!popup||popup===ui.modal)&&['source-scraper','document-alerts'].includes(ui.modal?.type))renderOverlay();const notifications=$('[data-document-notifications]');if(notifications){const markup=documentNotificationButton();if(notifications.innerHTML!==markup)notifications.innerHTML=markup;}renderToasts();mountMonitoring();}
  return result;
 }
 function closeUnavailableLead(){
@@ -973,10 +1039,10 @@ function authMarkup(){
  let content;
  if(invalid)content='<p>Vraag de beheerder om een nieuwe uitnodigingslink. Een link werkt één keer en heeft een vervaldatum.</p><button class="button secondary" data-action="show-login">Naar inloggen</button>';
  else if(activating&&!activation)content='<p role="status">Uitnodiging controleren…</p>';
- else content='<form id="'+(activating?'activation-form':'login-form')+'"'+(activating?' novalidate':'')+'>'+(activating?'<div class="invitation-summary"><strong>'+esc(activation.companyName)+'</strong><span>'+esc(roleName(activation.role))+'</span><span>Geldig tot '+fmt(activation.expiresAt)+'</span></div><label class="field"><span>Je naam</span><input name="name" required maxlength="100" autocomplete="name" value="'+esc(activation.name)+'"></label>':'')+'<label class="field"><span>E-mailadres</span><input name="email" type="email" required maxlength="160" autocomplete="username" '+(activating?'readonly value="'+esc(activation.email)+'"':'')+'></label>'+passwordField('password',activating?'Kies een wachtwoord':'Wachtwoord',activating)+(activating?passwordField('passwordConfirm','Herhaal je wachtwoord',true)+activationPasswordRequirements()+'<p class="muted help-text">'+(activation.role==='hoofdbeheerder'?'Als hoofdbeheerder heb je toegang tot alle bedrijven.':'Je account is gekoppeld aan '+esc(activation.companyName)+'.')+'</p>':'<label class="remember-login"><input name="rememberMe" type="checkbox" value="true" '+(authRemember?'checked':'')+'><span>Aangemeld blijven<small>30 dagen op dit apparaat</small></span></label><p class="muted help-text">Nog geen account of je wachtwoord vergeten? Vraag je beheerder om hulp.</p>')+'<button type="submit" class="button primary auth-submit" '+(authBusy?'disabled':'')+'>'+(authBusy?'Even geduld…':activating?'Account activeren':'Inloggen')+'</button></form>';
+ else content='<form id="'+(activating?'activation-form':'login-form')+'"'+(activating?' novalidate':'')+'>'+(activating?'<div class="invitation-summary"><strong>'+esc(activation.companyName)+'</strong><span>'+esc(activation.roleLabel||roleName(activation.role))+'</span><span>Geldig tot '+fmt(activation.expiresAt)+'</span></div><label class="field"><span>Je naam</span><input name="name" required maxlength="100" autocomplete="name" value="'+esc(activation.name)+'"></label>':'')+'<label class="field"><span>E-mailadres</span><input name="email" type="email" required maxlength="160" autocomplete="username" '+(activating?'readonly value="'+esc(activation.email)+'"':'')+'></label>'+passwordField('password',activating?'Kies een wachtwoord':'Wachtwoord',activating)+(activating?passwordField('passwordConfirm','Herhaal je wachtwoord',true)+activationPasswordRequirements()+'<p class="muted help-text">'+(activation.role==='hoofdbeheerder'?'Als hoofdbeheerder heb je toegang tot alle bedrijven.':'Je account is gekoppeld aan '+esc(activation.companyName)+'.')+'</p>':'<label class="remember-login"><input name="rememberMe" type="checkbox" value="true" '+(authRemember?'checked':'')+'><span>Aangemeld blijven<small>30 dagen op dit apparaat</small></span></label><p class="muted help-text">Nog geen account of je wachtwoord vergeten? Vraag je beheerder om hulp.</p>')+'<button type="submit" class="button primary auth-submit" '+(authBusy?'disabled':'')+'>'+(authBusy?'Even geduld…':activating?'Account activeren':'Inloggen')+'</button></form>';
  return intro+content+'<div class="auth-bottom">'+icon('shield')+' Alleen toegang na een uitnodiging.</div></section></main>';
 }
-function renderAuth(){usersEditor.reset();destroyCallViews();updates.mount(null);globalThis.MSGroupBugs?.syncBugReporter(null);resetControlekamerRuntime();navigationDraft=null;menuAccessDraft=null;navigationBusy=false;menuAccessBusy=false;ui.menuAccessUser=null;document.body.classList.remove('ck-dashboard');clearSourceLogbook();document.body.classList.remove('overlay-open');$('#overlay-root').innerHTML='';if(toastRoot){toastRoot.innerHTML='';syncToastLayer();}$('#app').innerHTML=authMarkup();}
+function renderAuth(){clearMonitoring();rolesEditor.reset();rolesViewer=null;document.querySelector('.role-preview')?.remove();usersEditor.reset();destroyCallViews();updates.mount(null);globalThis.MSGroupBugs?.syncBugReporter(null);resetControlekamerRuntime();navigationDraft=null;menuAccessDraft=null;navigationBusy=false;menuAccessBusy=false;ui.menuAccessUser=null;document.body.classList.remove('ck-dashboard');clearSourceLogbook();document.body.classList.remove('overlay-open');$('#overlay-root').innerHTML='';if(toastRoot){toastRoot.innerHTML='';syncToastLayer();}$('#app').innerHTML=authMarkup();}
 function updateLogoutUI(){
  const root=$('.modal');if(!root||ui.modal?.type!=='account')return;
  const button=root.querySelector('[data-action="logout"]'),close=root.querySelectorAll('[data-action="close-modal"]'),error=root.querySelector('[data-logout-error]');
@@ -1102,7 +1168,7 @@ function filteredLeads(c=company(),candidates=workspaceLeads()){
  });
  return sortLeadRows(leads,sort,workspace);
 }
-function navTo(route,{scopedKanban=false}={}){closeRailPanel();adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
+function navTo(route,{scopedKanban=false}={}){if(ui.route==='notifications'&&route!=='notifications'&&!notificationRules.mayLeave())return false;closeRailPanel();adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
 function btn(text,action,style='secondary',extra=''){return `<button type="button" class="button ${style}" data-action="${action}" ${extra}>${text}</button>`;}
 const activeSources=()=>state.sources.filter(s=>!s.deleted);
 const leadSources=()=>activeSources().filter(s=>s.id!=='outlook'&&s.kind!=='mail');
@@ -1147,7 +1213,7 @@ function sourceScraperStatus(s){
  const test=scraper.jobMode==='test'||!scraper.jobMode&&!scraper.lastTestPassed;
  return {not_configured:{label:'Login vereist',tone:'amber'},ready:{label:'Klaar',tone:'blue'},queued:{label:test?'Proef ingepland':'Ophalen ingepland',tone:'blue'},running:{label:test?'Proef bezig':'Ophalen bezig',tone:'blue'},test_passed:{label:'Proef geslaagd',tone:'green'},active:{label:'Actief',tone:'green'},login_required:{label:'Login vereist',tone:'amber'},error:{label:'Fout bij ophalen',tone:'red'}}[scraper.status]||{label:'Login vereist',tone:'amber'};
 }
-function sourceScraperCardHTML(s){if(!isChief()||sourceProvider(s)!=='bouwberichten')return '';const status=sourceScraperStatus(s);return '<div class="scraper-card-status"><span>Automatisch ophalen</span><span class="badge '+status.tone+'">'+status.label+'</span></div>';}
+function sourceScraperCardHTML(s){if(!canManageSources()||sourceProvider(s)!=='bouwberichten')return '';const status=sourceScraperStatus(s);return '<div class="scraper-card-status"><span>Automatisch ophalen</span><span class="badge '+status.tone+'">'+status.label+'</span></div>';}
 function manualScrapeBlock(s){
  const scraper=s.scraper||{};
  if(['queued','running'].includes(scraper.status))return 'Er staat al een ophaalronde klaar of er wordt opgehaald.';
@@ -1213,7 +1279,7 @@ function editScraperScheduleTime(input){
  const source=leadSources().find(source=>source.id===modal.id);if(source)updateScraperModal($('.modal'),source,modal);
 }
 async function saveScraperSchedule(id,enabled,{timeOnly=false}={}){
- if(!state||!isChief())return;
+ if(!state||!canManageSources())return;
  const modal=ui.modal,source=leadSources().find(source=>source.id===id&&sourceProvider(source)==='bouwberichten');
  if(!source||modal?.type!=='source-scraper'||modal.id!==id||modal.scraperBusy)return;
  const time=$('[data-scraper-time]')?.value??modal.scheduleTimeDraft??scraperScheduleTime(source.scraper||{});
@@ -1229,7 +1295,7 @@ async function saveScraperSchedule(id,enabled,{timeOnly=false}={}){
 }
 
 async function scraperAction(type,id,payload={}){
- if(!isChief())throw Error('Alleen de hoofdbeheerder kan automatisch ophalen instellen.');
+ if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan automatisch ophalen instellen.');
  const source=leadSources().find(s=>s.id===id&&sourceProvider(s)==='bouwberichten'),modal=ui.modal;if(!source||modal?.type!=='source-scraper'||modal.id!==id)throw Error('Open eerst de instellingen voor automatisch ophalen.');
  if(modal.scraperBusy)return;modal.scraperError='';modal.scraperBusy=true;renderOverlay();
  try{return await mutate(type,{id,...payload});}catch(error){modal.scraperError=error.message||'Deze actie is niet gelukt. Probeer het opnieuw.';throw error;}finally{modal.scraperBusy=false;if(state)render();}
@@ -1261,8 +1327,8 @@ function sourceLogbookEntries(){
  return log.entries.map(entry=>{
   const [label,tone]=logbookStatuses[entry.status]||['Onbekend','gray'],source=state.sources.find(s=>s.id===entry.sourceId&&!s.deleted),failed=entry.status==='failed';
   const count=Number(entry.processed)||0,total=entry.total==null?'':String(Number(entry.total)||0),error=entry.error;
-  const retry=failed&&isChief()?btn(log.busyJobId===entry.id?'Inplannen…':'Opnieuw proberen','retry-source-import','primary','data-id="'+esc(entry.sourceId)+'" data-job-id="'+esc(entry.id)+'"'+(!entry.canRetry||log.busyJobId?' disabled':'')+(!entry.canRetry?' title="'+esc(entry.retryBlockedReason||'Opnieuw proberen is niet beschikbaar.')+'"':'')):'';
-  return '<article class="logbook-entry" data-logbook-job="'+esc(entry.id)+'"><div class="logbook-entry-head"><div><h2>'+esc(entry.sourceName)+'</h2><span class="muted">'+(entry.mode==='full'?'Volledige selectie':'Proef met 5 projecten')+(entry.retryOf?' · Nieuwe poging':'')+'</span></div><span class="badge '+tone+'">'+label+'</span></div><div class="logbook-meta"><span>Ingepland: '+fmt(entry.queuedAt)+'</span>'+(entry.startedAt?'<span>Gestart: '+fmt(entry.startedAt)+'</span>':'')+(entry.finishedAt?'<span>Afgerond: '+fmt(entry.finishedAt)+'</span>':'')+'</div><div class="logbook-meta"><strong>'+count+(total?' van '+total:'')+' projecten verwerkt</strong><span>'+importCountSummary(entry.counts||{})+'</span></div>'+(error?'<div class="logbook-error"><p><strong>'+esc(error.message)+'</strong></p>'+logbookDiagnosticHTML(error)+(error.advice?'<p>'+esc(error.advice)+'</p>':'')+'</div>':'')+(failed&&entry.retryBlockedReason?'<p class="scraper-help">'+esc(entry.retryBlockedReason)+'</p>':'')+'<div class="logbook-actions">'+retry+(isChief()&&source&&sourceProvider(source)==='bouwberichten'?btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(entry.sourceId)+'"'):'')+'</div></article>';
+  const retry=failed&&canManageSources()?btn(log.busyJobId===entry.id?'Inplannen…':'Opnieuw proberen','retry-source-import','primary','data-id="'+esc(entry.sourceId)+'" data-job-id="'+esc(entry.id)+'"'+(!entry.canRetry||log.busyJobId?' disabled':'')+(!entry.canRetry?' title="'+esc(entry.retryBlockedReason||'Opnieuw proberen is niet beschikbaar.')+'"':'')):'';
+  return '<article class="logbook-entry" data-logbook-job="'+esc(entry.id)+'"><div class="logbook-entry-head"><div><h2>'+esc(entry.sourceName)+'</h2><span class="muted">'+(entry.mode==='full'?'Volledige selectie':'Proef met 5 projecten')+(entry.retryOf?' · Nieuwe poging':'')+'</span></div><span class="badge '+tone+'">'+label+'</span></div><div class="logbook-meta"><span>Ingepland: '+fmt(entry.queuedAt)+'</span>'+(entry.startedAt?'<span>Gestart: '+fmt(entry.startedAt)+'</span>':'')+(entry.finishedAt?'<span>Afgerond: '+fmt(entry.finishedAt)+'</span>':'')+'</div><div class="logbook-meta"><strong>'+count+(total?' van '+total:'')+' projecten verwerkt</strong><span>'+importCountSummary(entry.counts||{})+'</span></div>'+(error?'<div class="logbook-error"><p><strong>'+esc(error.message)+'</strong></p>'+logbookDiagnosticHTML(error)+(error.advice?'<p>'+esc(error.advice)+'</p>':'')+'</div>':'')+(failed&&entry.retryBlockedReason?'<p class="scraper-help">'+esc(entry.retryBlockedReason)+'</p>':'')+'<div class="logbook-actions">'+retry+(canManageSources()&&source&&sourceProvider(source)==='bouwberichten'?btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(entry.sourceId)+'"'):'')+'</div></article>';
  }).join('');
 }
 function sourceLogbookPage(){
@@ -1304,7 +1370,7 @@ async function retrySourceImport(id,jobId){
  log.busyJobId=jobId;log.error='';updateSourceLogbookView();
  try{
   await mutate('source.scraper.retry',{id,jobId});
-  if(sourceLogbook!==log||!state||!isChief()||currentUser().id!==log.viewerId)return;
+  if(sourceLogbook!==log||!state||!canManageSources()||currentUser().id!==log.viewerId)return;
   if(log.status===startingStatus&&log.source===startingSource)log.status='all';toast('Nieuwe ophaalpoging ingepland.');await refreshSourceLogbook();
  }catch(error){if(sourceLogbook===log)log.error=error.message||'De nieuwe poging kon niet worden ingepland.';}
  finally{if(sourceLogbook===log){log.busyJobId=null;updateSourceLogbookView();}}
@@ -1397,6 +1463,53 @@ function setMobileMenu(open){
 function hideUnavailableRouteLinks(){
  for(const link of document.querySelectorAll?.('[data-route]')||[])if(!canOpenRoute(link.dataset.route)&&!link.classList.contains('brand'))link.remove();
 }
+const notificationRules=createNotificationRules({api,onSave:()=>void noticeCenter.refresh()});
+const noticeCenter=createNotificationCenter({api,notify:toast,open:openMonitoredRecord,
+ settings:{canManage:()=>canOpenRoute('notifications'),open:()=>navTo('notifications')}});
+const projectOverview=createProjectOverview({api,open:row=>openMonitoredRecord({company:row.company,projectId:row.id})});
+function clearMonitoring(){
+ noticeCenter.reset();notificationRules.reset();projectOverview.reset();
+ linkedProject=linkedPreparation=linkedCallOffer=null;
+}
+function openMonitoredRecord(row){
+ const route=row.projectId?'projects':row.offerId?'offers':'nieuw';
+ if(!canOpenRoute(route)||!state.companies.some(c=>c.id===row.company)||!may('menu.'+route,row.company)){
+  toast('Je hebt geen toegang meer tot dit dossier.','amber');return false;
+ }
+ const openDialog=document.querySelector('dialog[open]:not(.mn-dialog)')||document.querySelector('steel-workspace')?.shadowRoot?.querySelector('dialog[open]');
+ if((openDialog||ui.modal||ui.drawer||rolesEditor.isEditing()||document.querySelector('.nt-page')||ui.route==='calculator')&&!confirm('Wil je dit dossier openen? Niet-opgeslagen wijzigingen op het huidige scherm kunnen verloren gaan.'))return false;
+ const previous=ui.companyId;
+ ui.companyId=row.company;
+ if(route==='projects')linkedProject=row.projectId;
+ if(route==='offers')linkedCallOffer=row.offerId;
+ if(route==='nieuw')linkedPreparation=row.preparationId;
+ if(navTo(route)===false){linkedProject=linkedPreparation=linkedCallOffer=null;ui.companyId=previous;return false;}
+ document.querySelector('#main')?.scrollTo?.(0,0);
+ return true;
+}
+function projectCompanies(full){
+ const u=currentUser();
+ if(!canOpenRoute('projects'))return [];
+ return state.companies.filter(c=>u.rbac?
+  can(u,'menu.projects',c.id)&&can(u,'finance.results',c.id)&&(full||can(u,'menu.dashboard',c.id)):
+  isChief()||u.role==='bedrijfsbeheerder'&&u.companyId===c.id);
+}
+function overviewSlot(full=false){
+ if(!projectCompanies(full).length)return '';
+ const content='<div data-pb-root></div>';
+ return full?'<details class="pb-drawer"><summary>Projectbewaking en verwachte winst</summary>'+content+'</details>':content;
+}
+function mountBoard(){
+ const full=ui.route==='projects',slot=$('[data-pb-root]');
+ projectOverview.mount(slot,{viewer:ui.userId,stamp:isControlekamer()?controlekamerState.nextAt:lastSync,full,companyId:full||!isControlekamer()?'all':controlekamerState.companyId,companies:slot?projectCompanies(full):[]});
+}
+function mountMonitoring(){
+ noticeCenter.mount($('[data-mn-bell]'),ui.userId,lastSync);
+ const area=$('[data-notification-rules]');
+ if(area)void notificationRules.mount(area,ui.companyId);
+ else if(ui.route!=='notifications')notificationRules.reset();
+ mountBoard();
+}
 function documentNotificationButton(){
  const total=state?.documentAlerts?.length||0;
  return total?`<button class="button secondary small document-notification" data-action="document-alerts" aria-label="${total} documentmeldingen" title="Documentmeldingen">${icon('bell')} <span class="document-notification-label">Documenten</span><strong>${total}</strong></button>`:'';
@@ -1412,7 +1525,7 @@ function render(){
  const focusedMenuRoute=openPanel?.contains(document.activeElement)?document.activeElement.dataset.route:null;
  if(!isControlekamer()&&document.body.classList.contains('ck-dashboard'))resetControlekamerRuntime();
  disposeControlekamerView();document.body.classList.toggle('ck-dashboard',isControlekamer());
- if(!isChief())ui.companyId=currentUser().companyId;if(!state.companies.some(c=>c.id===ui.companyId))ui.companyId=state.companies[0]?.id||null;
+ if(!isChief()&&!currentUser().rbac)ui.companyId=currentUser().companyId;if(!state.companies.some(c=>c.id===ui.companyId))ui.companyId=state.companies[0]?.id||null;
  const page=routes.find(r=>r[0]===ui.route)||routes[0],due=(isAllCallbacks()?allOpenCompanyCallbacks():callbacks()).filter(c=>Date.parse(c.dueAt)<=Date.now()).length;
  const section=navigationSections.find(group=>group.items.includes(page));
  const crumb=canOpenRoute(ui.route)?page[1]:'Dashboard';
@@ -1425,9 +1538,10 @@ function render(){
  }).join('');
  const allKanban=isAllKanban(),sharedDirectory=['customers','dv-products','maintenance','maintenance-inspect'].includes(ui.route);
  const globalWorkspace=allKanban||isAllCallbacks()||sharedDirectory||(isChief()&&['offers','archive'].includes(ui.route)),allCompanies=isAdminOverview()||globalWorkspace;
- const wideWorkspace=allKanban||['users','calls','upcoming-calls','leads','nieuw','offers','archive','projects','waiting-orders','customers','dv-products','calculator','uren','maintenance','maintenance-inspect'].includes(ui.route);
- const markup=`<div class="app-shell"><div class="rail-backdrop" data-action="menu" aria-hidden="true"></div><nav id="dashboard-sidebar" aria-label="Hoofdmenu" class="sidebar rail-sidebar ${ui.mobile?'open':''}"><a href="#${home}" class="brand" title="MSGroup System" data-route="${home}">${dashboardBrand()}</a><div class="rail-links">${navItems}</div><div class="sidebar-footer"><button type="button" class="profile-button" data-action="account" aria-label="Account van ${esc(currentUser().name)}, ${esc(roleName(currentUser().role))}" title="${esc(currentUser().name)} · ${esc(roleName(currentUser().role))}"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span></button></div></nav><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-controls="dashboard-sidebar" aria-expanded="${String(ui.mobile)}" aria-label="${ui.mobile?'Menu sluiten':'Menu openen'}">${icon('menu')}</button>${mobileCompanyLogo()}<nav class="breadcrumbs" aria-label="Kruimelpad">${sectionCrumb}<strong aria-current="page">${esc(crumb)}</strong></nav><div class="top-actions">${state.companies.length===1&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="${esc(company().name)}">`:''}<span data-document-notifications>${documentNotificationButton()}</span>${canSee('leads')?`<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen">${icon('bell')}${due?'<span class="notification-dot"></span>':''}</button>`:''}</div></header><main id="main" class="main${wideWorkspace?' main-full-width':''}${ui.route==='calculator'?' main-full-width main-calculator':''}${ui.route==='users'?' main-users':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}</main><div class="page-footer-wrap${isControlekamer()?' ck-page-footer':''}${wideWorkspace?' page-footer-wide':''}"><footer class="page-footer"><span>${isControlekamer()?'MSGroup System · automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens':'MSGroup System'}</span><span data-bug-report-slot></span></footer></div></div></div>`;
- const retainedAttention=$('[data-preparation-attention-settings]'),retainedEmail=$('[data-email-settings]');
+ const wideWorkspace=allKanban||['users','roles','notifications','calls','upcoming-calls','leads','nieuw','offers','archive','projects','waiting-orders','customers','dv-products','calculator','uren','maintenance','maintenance-inspect'].includes(ui.route);
+ const markup=`<div class="app-shell"><div class="rail-backdrop" data-action="menu" aria-hidden="true"></div><nav id="dashboard-sidebar" aria-label="Hoofdmenu" class="sidebar rail-sidebar ${ui.mobile?'open':''}"><a href="#${home}" class="brand" title="MSGroup System" data-route="${home}">${dashboardBrand()}</a><div class="rail-links">${navItems}</div><div class="sidebar-footer"><button type="button" class="profile-button" data-action="account" aria-label="Account van ${esc(currentUser().name)}, ${esc(roleLabel(currentUser().role))}" title="${esc(currentUser().name)} · ${esc(roleLabel(currentUser().role))}"><span class="avatar">${esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))}</span></button></div></nav><div class="workspace"><header class="topbar"><button class="button icon menu-toggle" data-action="menu" aria-controls="dashboard-sidebar" aria-expanded="${String(ui.mobile)}" aria-label="${ui.mobile?'Menu sluiten':'Menu openen'}">${icon('menu')}</button>${mobileCompanyLogo()}<nav class="breadcrumbs" aria-label="Kruimelpad">${sectionCrumb}<strong aria-current="page">${esc(crumb)}</strong></nav><div class="top-actions">${state.companies.length===1&&companyLogoSource(company())?`<img class="workspace-company-logo" src="${esc(companyLogoSource(company()))}" alt="${esc(company().name)}">`:''}<button class="button icon mn-bell" type="button" aria-label="Meldingen" data-mn-bell>${icon('bell')}<b hidden></b></button><span data-document-notifications>${documentNotificationButton()}</span>${canSee('leads')?`<button class="button icon" data-route="callbacks" aria-label="Terugbelafspraken, ${due} verlopen" title="Terugbelafspraken">${icon('phone')}${due?'<span class="notification-dot"></span>':''}</button>`:''}</div></header><main id="main" class="main${wideWorkspace?' main-full-width':''}${ui.route==='calculator'?' main-full-width main-calculator':''}${ui.route==='users'?' main-users':''}" tabindex="-1">${adminReturnBanner()}${renderPage()}</main><div class="page-footer-wrap${isControlekamer()?' ck-page-footer':''}${wideWorkspace?' page-footer-wide':''}"><footer class="page-footer"><span>${isControlekamer()?'MSGroup System · automatisch vernieuwd iedere 30 seconden · tijden in Nederland · cijfers uitsluitend uit opgeslagen dashboardgegevens':'MSGroup System'}</span><span data-bug-report-slot></span></footer></div></div></div>`;
+ const retainedEmail=$('[data-email-settings]');
+ const retainedAttention=$('[data-preparation-attention-settings]');
  const retainedCalls=$('[data-call-list]'),retainedCallSettings=$('[data-call-list-settings]'),retainedMaintenance=$('[data-maintenance-settings]');
  const existing=$('ms-calculator'), existingOffers=$('steel-workspace[view="offers"],steel-workspace[view="archive"]');
  const keepCalculator=ui.route==='calculator'&&canOpenRoute('calculator')&&existing?.getAttribute('viewer')===ui.userId;
@@ -1435,17 +1549,22 @@ function render(){
  const currentCrm=$('[data-crm-view]'),keepCrm=['customers','customer-fields','dv-products','dv-offer-texts','maintenance','maintenance-inspect'].includes(ui.route)&&canOpenRoute(ui.route)
   &&currentCrm?.dataset.crmView===ui.route&&currentCrm.dataset.viewer===ui.userId&&currentCrm.dataset.company===String(ui.companyId??'');
  const preparation=$('[data-preparation-view]');
- const keepPreparation=ui.route==='nieuw'&&canOpenRoute('nieuw')&&preparation?.dataset.viewer===ui.userId;
- if(keepCalculator||keepOffers||keepCrm||keepPreparation){
+ const keepRules=ui.route==='notifications'&&canOpenRoute('notifications')&&$('[data-notification-rules]')?.dataset.viewer===ui.userId;
+ const projects=$('steel-workspace[view="projects"]');
+ const keepProjects=ui.route==='projects'&&!linkedProject&&canOpenRoute('projects')&&projects?.getAttribute('viewer')===ui.userId&&projects.getAttribute('company')===String(ui.companyId??'');
+ const keepPreparation=ui.route==='nieuw'&&!linkedPreparation&&canOpenRoute('nieuw')&&preparation?.dataset.viewer===ui.userId;
+ if(keepCalculator||keepOffers&&!linkedCallOffer||keepCrm||keepPreparation||keepRules||keepProjects){
   // Keep open forms and controls intact during dashboard refreshes.
   const next=document.createElement('template');next.innerHTML=markup;
   for(const selector of ['#dashboard-sidebar','.topbar','.page-footer-wrap']){
    $(selector).replaceWith(next.content.querySelector(selector));
   }
   if(keepOffers&&!existingOffers.busy&&!existingOffers.shadowRoot.querySelector('dialog[open]'))void existingOffers.load();
+  if(keepProjects&&!projects.busy&&!projects.openProjectId&&!projects.shadowRoot?.querySelector('dialog[open]'))void projects.load();
   if(keepCrm)void directoryView?.refresh?.();
  }else{
   $('#app').innerHTML=markup;
+  if(ui.route==='projects')linkedProject=null;
   if(ui.route==='calculator')preparedCalculation=null;
   if(ui.route==='offers')offerPreparation=null;
   const slot=$('[data-preparation-view]');
@@ -1454,20 +1573,22 @@ function render(){
    preparedCalculation={viewer:ui.userId,data};navTo('calculator');
   });
   const crm=$('[data-crm-view]');
-  directoryView=crm?.dataset.crmView==='customers'?mountCustomers(crm,{api}):
-   crm?.dataset.crmView==='dv-products'?mountDvProducts(crm,{api}):
+  directoryView=crm?.dataset.crmView==='customers'?mountCustomers(crm,{api,editable:!currentUser().rbac||state.companies.some(c=>can(currentUser(),'menu.customers',c.id)&&can(currentUser(),'admin.customers',c.id))}):
+   crm?.dataset.crmView==='dv-products'?mountDvProducts(crm,{api,
+     editRate:!currentUser().rbac||state.companies.some(c=>can(currentUser(),'menu.dv-products',c.id)&&can(currentUser(),'calculator.laborPrices',c.id)),
+     editProducts:!currentUser().rbac||state.companies.some(c=>can(currentUser(),'menu.dv-products',c.id)&&can(currentUser(),'calculator.standardPrices',c.id))}):
    ['maintenance','maintenance-inspect'].includes(crm?.dataset.crmView)?mountMaintenance(crm,{api,view:crm.dataset.crmView==='maintenance-inspect'?'inspect':'overview',viewer:ui.userId}):undefined;
   if(crm?.dataset.crmView==='customer-fields')mountCustomerFields(crm,{api});
    if(crm?.dataset.crmView==='dv-offer-texts')void mountDvOfferTexts(crm,{api,companyId:company().id||state.companies[0]?.id});
  }
  if(ui.route==='offers'&&linkedCallOffer){const panel=$('steel-workspace[view="offers"]');if(panel){panel.offerDialogId=linkedCallOffer;linkedCallOffer=null;}}
- const attentionSettings=$('[data-preparation-attention-settings]');
- if(attentionSettings){if(retainedAttention?.dataset.viewer===ui.userId&&preparationSettingsView){attentionSettings.replaceWith(retainedAttention);void preparationSettingsView.refresh();}else{preparationSettingsView?.destroy();preparationSettingsView=mountAttentionSettings(attentionSettings,{api,onChanged:()=>refreshState(ui.companyId,{force:true,renderPage:false})});}}else{preparationSettingsView?.destroy();preparationSettingsView=null;}
  const emailSlot=$('[data-email-settings]');
  if(emailSlot){
   if(retainedEmail?.dataset.viewer===ui.userId&&emailSettingsView){emailSlot.replaceWith(retainedEmail);void emailSettingsView.refresh();}
-  else{emailSettingsView?.destroy();emailSettingsView=mountEmailSettings(emailSlot,{api,companyId:ui.companyId});}
+  else{emailSettingsView?.destroy();emailSettingsView=mountEmailSettings(emailSlot,{api,companyId:company().id});}
  }else{emailSettingsView?.destroy();emailSettingsView=null;}
+ const attentionSettings=$('[data-preparation-attention-settings]');
+ if(attentionSettings){if(retainedAttention?.dataset.viewer===ui.userId&&preparationSettingsView){attentionSettings.replaceWith(retainedAttention);void preparationSettingsView.refresh();}else{preparationSettingsView?.destroy();preparationSettingsView=mountAttentionSettings(attentionSettings,{api,onChanged:()=>refreshState(ui.companyId,{force:true,renderPage:false})});}}else{preparationSettingsView?.destroy();preparationSettingsView=null;}
  const maintenanceSlot=$('[data-maintenance-settings]');
  if(maintenanceSlot){if(retainedMaintenance?.dataset.viewer===ui.userId&&maintenanceSettingsView){maintenanceSlot.replaceWith(retainedMaintenance);void maintenanceSettingsView.refresh();}else{maintenanceSettingsView?.destroy();maintenanceSettingsView=mountMaintenanceSettings(maintenanceSlot,{api});}}else{maintenanceSettingsView?.destroy();maintenanceSettingsView=null;}
  const callSlot=$('[data-call-list]'),settingsSlot=$('[data-call-list-settings]');
@@ -1488,11 +1609,31 @@ function render(){
   const trigger=$('[data-action="rail-panel"][data-nav-section="'+openSection+'"]');
   if(trigger)openRailPanel(trigger,focusedMenuRoute);
  }
+ if(ui.route==='roles'&&canOpenRoute('roles')){
+  rolesEditor.bind($('#app'));
+  if(rolesViewer!==ui.userId){rolesViewer=ui.userId;void rolesEditor.load();}
+ }else if(rolesViewer){rolesViewer=null;rolesEditor.reset();}
+ mountMonitoring();applyRoleControls($('#app'));
  updates.mount(ui.userId,$('.top-actions'));
  hideUnavailableRouteLinks();renderOverlay();renderToasts();save();mountControlekamerView();syncHoursFrame();globalThis.MSGroupBugs?.syncBugReporter({user:currentUser(),route:ui.route,api});if(ui.route==='bug-reports')globalThis.MSGroupBugs?.mountBugAdmin($('[data-bug-admin]'),api);
  if(ui.route==='logbook'&&canOpenRoute('logbook')&&!sourceLogbook.loaded&&!sourceLogbook.loading)void refreshSourceLogbook();
 }
-function renderPage(){if(hasCompanyScope(currentUser())&&!state.companies.length&&!['dashboard','customers','dv-products'].includes(ui.route))return heading('Geen bedrijven toegewezen','Je beheerder kan bedrijven toewijzen onder Beheer → Gebruikers.');if(!canOpenRoute(ui.route))return heading('Geen toegang','Kies een beschikbaar onderdeel in het menu.');if(!state.companies.length&&['leads','kanban','calls','upcoming-calls','callbacks','feed'].includes(ui.route))return heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om leads op te volgen.',btn('Bedrijf toevoegen','new-company','primary'));switch(ui.route){case'seller-overview':return !company().id?heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om het verkopersoverzicht te bekijken.',btn('Bedrijf toevoegen','new-company','primary')):sellerDashboardPage();case'leads':return leadsPage();case'kanban':return kanbanPage();case'calls':case'upcoming-calls':return callsPage();case'callbacks':return callbacksPage();case'feed':return feedPage();case'reports':return reportsPage();case'sources':return sourcesPage();case'logbook':return sourceLogbookPage();case'deleted-leads':return deletedLeadsPage();case'all-companies':return adminOverviewPage();case'team':return teamPage();case'users':return usersPage();case'settings':return settingsPage();case'bug-reports':return heading('Bugmeldingen','Verzamel en behandel meldingen uit alle bedrijven.')+'<section data-bug-admin></section>';case'offer-settings':return steelPanel('offer-settings');case'archive':return steelPanel('archive');case'offers':return steelPanel('offers');case'maintenance':case'maintenance-inspect':case'customers':case'customer-fields':case'dv-products':case'dv-offer-texts':return '<section data-crm-view="'+esc(ui.route)+'" data-viewer="'+esc(ui.userId)+'" data-company="'+esc(ui.companyId)+'"></section>';case'projects':return steelPanel('projects');case'waiting-orders':return steelPanel('waiting-orders');case'uren':if(!isAccessOwner(currentUser())&&!currentUser().urenRole)return heading('Uren','Vraag de hoofdbeheerder om je een urenrol te geven.');if(hasCompanyScope(currentUser())&&state.companies.length>1)return heading('Uren','Urenwerkplekken van je toegewezen bedrijven.')+state.companies.map(c=>'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(c.id)+'/index.html" target="_blank" rel="noopener">'+esc(c.name)+'</a>').join(' ');return (isChief()?steelPanel('hours'):'')+'<div data-hours-slot></div>';case'nieuw':return '<section class="offers-page preparation-page" data-preparation-view data-viewer="'+esc(ui.userId)+'"></section>';case'calculator':return calculatorPage();default:return dashboardPage();}}
+function applyRoleControls(root){
+ if(!currentUser().rbac||!root)return;
+ const actions={'new-lead':'leads.create','export':'leads.export','export-report':'leads.export','export-call-report':'leads.export',callback:'leads.callback','complete-callback':'leads.callback','edit-callback':'leads.callback','call-outcome':'leads.note','steel-request':'offers.request','select-party-contact':'leads.edit','edit-company':'admin.companies'};
+ for(const control of root.querySelectorAll('[data-action]')){
+  const key=actions[control.dataset.action];
+  if(key&&!can(currentUser(),key,control.dataset.companyId||company().id))control.hidden=true;
+ }
+ for(const field of root.querySelectorAll('[data-work]')){
+  const key=field.dataset.work;
+  field.disabled=!may(key==='ownerId'?'leads.assign':['commitment','calculation'].includes(key)?'offers.request':'leads.edit',company().id);
+ }
+ const note=root.querySelector('#note-form');
+ if(note&&!may('leads.note',company().id))note.hidden=true;
+ for(const card of root.querySelectorAll('.kanban-card'))if(!may('leads.edit',card.dataset.companyId||company().id))card.draggable=false;
+}
+function renderPage(){if(hasCompanyScope(currentUser())&&!state.companies.length&&!['dashboard','customers','dv-products'].includes(ui.route))return heading('Geen bedrijven toegewezen','Je beheerder kan bedrijven toewijzen onder Beheer → Gebruikers.');if(!canOpenRoute(ui.route))return heading('Geen toegang','Kies een beschikbaar onderdeel in het menu.');if(!state.companies.length&&['leads','kanban','calls','upcoming-calls','callbacks','feed'].includes(ui.route))return heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om leads op te volgen.',btn('Bedrijf toevoegen','new-company','primary'));switch(ui.route){case'seller-overview':return !company().id?heading('Voeg een bedrijf toe','Maak een bedrijfswerkplek aan om het verkopersoverzicht te bekijken.',btn('Bedrijf toevoegen','new-company','primary')):sellerDashboardPage();case'leads':return leadsPage();case'kanban':return kanbanPage();case'calls':case'upcoming-calls':return callsPage();case'callbacks':return callbacksPage();case'feed':return feedPage();case'reports':return reportsPage();case'sources':return sourcesPage();case'logbook':return sourceLogbookPage();case'deleted-leads':return deletedLeadsPage();case'all-companies':return adminOverviewPage();case'team':return teamPage();case'users':return usersPage();case'roles':return rolesEditor.render();case'notifications':return '<section data-notification-rules data-viewer="'+esc(ui.userId)+'"></section>';case'settings':return settingsPage();case'bug-reports':return heading('Bugmeldingen','Verzamel en behandel meldingen uit alle bedrijven.')+'<section data-bug-admin></section>';case'offer-settings':return steelPanel('offer-settings');case'archive':return steelPanel('archive');case'offers':return steelPanel('offers');case'maintenance':case'maintenance-inspect':case'customers':case'customer-fields':case'dv-products':case'dv-offer-texts':return '<section data-crm-view="'+esc(ui.route)+'" data-viewer="'+esc(ui.userId)+'" data-company="'+esc(ui.companyId)+'"></section>';case'projects':return overviewSlot(true)+steelPanel('projects');case'waiting-orders':return steelPanel('waiting-orders');case'uren':if(!isAccessOwner(currentUser())&&!currentUser().urenRole)return heading('Uren','Vraag de hoofdbeheerder om je een urenrol te geven.');if(hasCompanyScope(currentUser())&&state.companies.length>1)return heading('Uren','Urenwerkplekken van je toegewezen bedrijven.')+state.companies.filter(c=>may('menu.uren',c.id)).map(c=>'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(c.id)+'/index.html" target="_blank" rel="noopener">'+esc(c.name)+'</a>').join(' ');return (isChief()?steelPanel('hours'):'')+'<div data-hours-slot></div>';case'nieuw':return '<section class="offers-page preparation-page" data-preparation-view data-viewer="'+esc(ui.userId)+'"></section>';case'calculator':return calculatorPage();default:return dashboardPage();}}
 function myCallCounter(counts){return counts&&canOpenRoute('calls')?'<section class="cl-counter" data-call-counter><div><strong>Mijn bellijst · '+counts.total+'</strong><p>'+counts.overdue+' achterstallig · '+counts.new+' nieuwe leads beschikbaar</p></div><a class="button primary" href="#calls" data-route="calls">Open mijn bellijst</a></section>':'';}
 function dashboardPage(){return controlekamerPage();}
 function sellerDashboardPage(){const all=workspaceLeads(),available=all.filter(l=>eligible(l).allowed),todo=callbacks(),due=todo.filter(c=>new Date(c.dueAt)<=Date.now()),commitments=all.filter(l=>work(l).commitment).length,calc=all.filter(l=>work(l).calculation).length;return `${heading('Elke kans in beeld.','Van eerste signaal naar een goed gesprek. Dit is je werkvoorraad voor vandaag.',btn(`${icon('plus')} Nieuwe lead`,'new-lead','primary'))}<div class="stats-grid">${stat('Centrale leads',all.length,`${leadSources().length} bronnen`,'layers','blue')}${stat('Nu te bellen',available.length,`${all.length-available.length} binnen de belwachttijd`,'phone','green')}${stat('Terugbelafspraken',todo.length,`${due.length} vragen nu aandacht`,'calendar','amber')}${stat('Toezeggingen',commitments,`${calc} klaar voor calculatie`,'chart','blue')}</div><div class="content-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">AAN DE SLAG</div><h2>Kansen om op te pakken</h2></div><button class="button ghost small" data-route="leads">Alle leads bekijken</button></div><div class="filter-row dashboard-filters"><div class="tabs"><button class="tab ${ui.availability==='all'?'active':''}" data-action="dash-filter" data-value="all">Alle kansen</button><button class="tab ${ui.availability==='available'?'active':''}" data-action="dash-filter" data-value="available">Nu belbaar</button><button class="tab ${ui.owner==='me'?'active':''}" data-action="dash-filter" data-value="me">Mijn leads</button></div></div>${leadTable(filteredLeads().slice(0,6),true)}<div class="panel-bottom"><span>${filteredLeads().length} kansen in je selectie</span><button class="button secondary small" data-route="calls">${icon('phone')} Open mijn bellijst</button></div></section><div class="dashboard-right"><section class="panel"><div class="panel-head"><h2>Je terugbelmomenten</h2><span class="badge amber">${due.length} openstaand</span></div><div class="panel-body callback-list">${todo.slice(0,3).map(c=>callbackCard(c)).join('')||'<p class="muted">Je planning is helemaal bij.</p>'}</div><button class="panel-link" data-route="callbacks">Bekijk de volledige planning</button></section><section class="panel"><div class="panel-head"><h2>Laatste signalen</h2>${icon('activity')}</div><div class="news-list">${feedItems().slice(0,3).map(newsItem).join('')}</div><button class="panel-link" data-route="feed">Open de nieuwsfeed</button></section></div></div><section class="sources-strip"><div>${icon('link')}<strong>Je bronnen, op één plek</strong><span class="muted">Beheer de importinstellingen per bron.</span></div><div>${leadSources().map(s=>`${sourceBadge(s.id)}<span class="muted source-demo">${sourceImportStatus(s).label}</span>`).join('')}${canSee('sources')?'<button class="button ghost small" data-route="sources">Beheer bronnen</button>':''}</div></section>`;}
@@ -1565,7 +1706,7 @@ function controlekamerHTML(){
   else room.openApplicantGroups.delete(group.dataset.ckOfferApplicants);
  }
  const remaining=Math.max(0,Math.min(8000,room.slideEnd-Date.now()));
- return renderControlekamer(data,{...room,...controlekamerClock(),roleName,pending:room.drafts.size>0,
+ return renderControlekamer(data,{projectOverview:data.viewer?.id===ui.userId?overviewSlot():'',...room,...controlekamerClock(),roleName,pending:room.drafts.size>0,
   playing:controlekamerPlaying(),reduced:controlekamerMotion.matches,remaining,progress:1-remaining/8000,
   callCounter:myCallCounter(data.myCallList),preparationAttention:controlekamerPreparations(data),
   steelPanel:room.section==='offers'&&room.offerTab==='steel'?controlekamerSteelPanel(data):''});
@@ -1576,6 +1717,7 @@ function mountControlekamerView(replay=false){
  const root=$('#controlekamer-root');if(!root)return;
  const room=controlekamerState;
  room.view=enhanceControlekamer(root,{replay});
+ mountBoard();
  updateControlekamerClock(root,controlekamerClock());
  if(!room.data&&!room.busy&&!room.nextAt)void refreshControlekamer({replay:true});
 }
@@ -1634,6 +1776,7 @@ async function refreshControlekamer({manual=false,replay=manual,force=false,targ
   if(newSection)room.section=result.visible[0]??'';
   if(replay||newSection||!room.slideEnd)restartControlekamerSlides();
   room.nextAt=Date.now()+30000;room.updatedUntil=manual?Date.now()+1600:0;
+  void noticeCenter.refresh();
   renderControlekamerContent(target,{replay:replay||newSection});
   return true;
  }catch(error){
@@ -1936,27 +2079,37 @@ function conversionReportsPage(){const cid=combinedWorkspace()&&!isChief()?'all'
 function chartRow(r){const n=r.total?Math.round(r.commitments/r.total*100):0;return `<div class="chart-row"><div class="chart-label"><strong>${esc(r.name)}</strong><span>${r.commitments} van ${r.total} leads</span></div><div class="chart-track"><div class="chart-fill" style="width:${n}%"></div></div><span class="chart-value">${n}%</span></div>`;}
 function sourcesPage(){
  const sources=activeSources();
- return heading('Een centrale plek voor je bronnen','Maak voor elke Bouwfilterselectie een eigen bron. Overlappende projecten delen dezelfde opvolging.',isChief()?btn(icon('plus')+' Bron toevoegen','new-source','primary'):'')+'<div class="integration-grid">'+(sources.map(s=>{
+ return heading('Een centrale plek voor je bronnen','Maak voor elke Bouwfilterselectie een eigen bron. Overlappende projecten delen dezelfde opvolging.',canManageSources()?btn(icon('plus')+' Bron toevoegen','new-source','primary'):'')+'<div class="integration-grid">'+(sources.map(s=>{
   const mail=s.id==='outlook'||s.kind==='mail',bouw=sourceProvider(s)==='bouwberichten',status=sourceImportStatus(s);
-  return '<section class="integration-card"><div class="integration-card-top"><span class="integration-icon '+(mail?'blue':'')+'">'+icon(mail?'mail':s.id==='hotels'?'building':s.id==='vve'?'users':'layers')+'</span><span class="badge '+status.tone+'">'+status.label+'</span></div><h2>'+esc(s.name)+'</h2><p>'+(bouw?'Projectkansen uit jouw Bouwberichten-selectie, centraal beschikbaar voor ieder bedrijf.':s.id==='hotels'?'Hotelprojecten, renovaties en contactgegevens op één plek.':s.id==='vve'?'Onderhouds- en renovatiekansen bij verenigingen van eigenaars.':mail?'Later: e-mails matchen op contact, organisatie en project. Alleen na toestemming.':'Een eigen bron voor centrale leads. Voeg leads handmatig toe of laat je connector projecten importeren.')+'</p>'+sourceFilterHTML(s)+'<div class="integration-meta"><strong>'+(mail?'0 gekoppelde mailboxen':state.leads.filter(l=>leadMatchesSource(l,s.id)).length+' leads')+'</strong>'+(mail?'<span>Nog geen e-mailtoegang</span>':sourceImportSummary(s))+'</div>'+sourceScraperCardHTML(s)+(s.url?'<div class="configured-url">Ingestelde URL: '+esc(s.url)+'</div>':'')+(isChief()?'<div class="source-actions">'+(!mail?(bouw?sourceManualRunButton(s)+btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(s.id)+'"'):'')+btn('Import instellen','source-import',bouw?'secondary':'primary','data-id="'+esc(s.id)+'"'):'')+btn(mail?'Bekijk koppelplan':'Bron configureren','source-config','secondary','data-id="'+esc(s.id)+'"')+(bouw?btn('Filter als nieuwe bron','new-source-filter','secondary','data-id="'+esc(s.id)+'"'):'')+btn('Verwijderen','delete-source','danger','data-id="'+esc(s.id)+'" aria-label="Verwijder bron '+esc(s.name)+'"')+'</div>':'<p class="muted">De hoofdbeheerder beheert deze bron.</p>')+'</section>';
- }).join('')||'<section class="panel source-empty"><div class="empty-state">'+icon('layers')+'<h2>Nog geen bronnen</h2><p>'+(isChief()?'Voeg een bron toe om nieuwe leads aan te koppelen.':'Vraag de hoofdbeheerder om een bron toe te voegen.')+'</p>'+(isChief()?btn('Bron toevoegen','new-source','primary'):'')+'</div></section>')+'</div><section class="panel security-panel"><div class="panel-body split">'+icon('shield')+'<div><h2>Veilige import per bron</h2><p>Iedere bron heeft een eigen importadres en token. Een scraper levert daar projecten aan; het dashboard logt niet zelf in op bronsites. De opgeslagen Bouwfilterlink bepaalt welke selectie bij die bron hoort. Na de eerste geslaagde aanlevering zie je de importdatum en aantallen. Outlook krijgt later een afzonderlijke toestemmingsstap.</p></div></div></section>';
+  return '<section class="integration-card"><div class="integration-card-top"><span class="integration-icon '+(mail?'blue':'')+'">'+icon(mail?'mail':s.id==='hotels'?'building':s.id==='vve'?'users':'layers')+'</span><span class="badge '+status.tone+'">'+status.label+'</span></div><h2>'+esc(s.name)+'</h2><p>'+(bouw?'Projectkansen uit jouw Bouwberichten-selectie, centraal beschikbaar voor ieder bedrijf.':s.id==='hotels'?'Hotelprojecten, renovaties en contactgegevens op één plek.':s.id==='vve'?'Onderhouds- en renovatiekansen bij verenigingen van eigenaars.':mail?'Later: e-mails matchen op contact, organisatie en project. Alleen na toestemming.':'Een eigen bron voor centrale leads. Voeg leads handmatig toe of laat je connector projecten importeren.')+'</p>'+sourceFilterHTML(s)+'<div class="integration-meta"><strong>'+(mail?'0 gekoppelde mailboxen':state.leads.filter(l=>leadMatchesSource(l,s.id)).length+' leads')+'</strong>'+(mail?'<span>Nog geen e-mailtoegang</span>':sourceImportSummary(s))+'</div>'+sourceScraperCardHTML(s)+(s.url?'<div class="configured-url">Ingestelde URL: '+esc(s.url)+'</div>':'')+(canManageSources()?'<div class="source-actions">'+(!mail?(bouw?sourceManualRunButton(s)+btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(s.id)+'"'):'')+btn('Import instellen','source-import',bouw?'secondary':'primary','data-id="'+esc(s.id)+'"'):'')+btn(mail?'Bekijk koppelplan':'Bron configureren','source-config','secondary','data-id="'+esc(s.id)+'"')+(bouw?btn('Filter als nieuwe bron','new-source-filter','secondary','data-id="'+esc(s.id)+'"'):'')+btn('Verwijderen','delete-source','danger','data-id="'+esc(s.id)+'" aria-label="Verwijder bron '+esc(s.name)+'"')+'</div>':'<p class="muted">De hoofdbeheerder beheert deze bron.</p>')+'</section>';
+ }).join('')||'<section class="panel source-empty"><div class="empty-state">'+icon('layers')+'<h2>Nog geen bronnen</h2><p>'+(canManageSources()?'Voeg een bron toe om nieuwe leads aan te koppelen.':'Vraag de hoofdbeheerder om een bron toe te voegen.')+'</p>'+(canManageSources()?btn('Bron toevoegen','new-source','primary'):'')+'</div></section>')+'</div><section class="panel security-panel"><div class="panel-body split">'+icon('shield')+'<div><h2>Veilige import per bron</h2><p>Iedere bron heeft een eigen importadres en token. Een scraper levert daar projecten aan; het dashboard logt niet zelf in op bronsites. De opgeslagen Bouwfilterlink bepaalt welke selectie bij die bron hoort. Na de eerste geslaagde aanlevering zie je de importdatum en aantallen. Outlook krijgt later een afzonderlijke toestemmingsstap.</p></div></div></section>';
 }
 
 function inviteStatus(i){if(i.status==='revoked')return 'Ingetrokken';if(i.status==='accepted'||i.status==='used')return 'Geaccepteerd';if(i.status==='expired'||new Date(i.expiresAt)<=Date.now())return 'Verlopen';return 'Openstaand';}
 function inviteOpen(i){return !['revoked','accepted','used'].includes(i.status);}
-const canManageInvitation=i=>canManage()&&(isChief()||i.companyId===currentUser().companyId&&i.role!=='hoofdbeheerder');
+const canManageInvitation=i=>currentUser().rbac?can(currentUser(),'admin.invite',i.companyId)&&!!state.roleAdmin?.roles.find(r=>r.id===i.role)?.inviteCompanies?.includes(i.companyId):canManage()&&(isChief()||i.companyId===currentUser().companyId&&i.role!=='hoofdbeheerder');
 const companyUsers=id=>state.users.filter(user=>user.companyId===id);
 function companyManagementCard(c){
  const users=companyUsers(c.id),canDelete=isChief()&&!users.length;
  return `<section class="company-card ${c.id===company().id?'selected':''}" data-company-card="${esc(c.id)}">${companyLogoMarkup(c)}<div><h2>${esc(c.name)}</h2><p>${users.length} gebruikers · ${c.columns.length} Kanban-kolommen</p></div><div class="company-card-actions">${isChief()?btn(c.id===company().id?'Actieve werkplek':'Open werkplek','switch-company','ghost small',`data-id="${esc(c.id)}"`):'<span class="badge blue">Jouw bedrijf</span>'}${canManage()?btn(`${icon('edit')} Bewerken`,'edit-company','secondary small',`data-id="${esc(c.id)}" aria-label="Bewerk ${esc(c.name)}"`)+btn(companyLogoSource(c)?'Logo wijzigen':'Logo toevoegen','edit-company','secondary small',`data-id="${esc(c.id)}" data-logo-shortcut aria-label="${companyLogoSource(c)?'Wijzig':'Voeg'} logo ${esc(c.name)}"`):''}${isChief()&&canSee('leads')?btn('Bedrijf verwijderen','delete-company','danger small',`data-id="${esc(c.id)}" ${canDelete?'':`disabled aria-describedby="company-delete-help-${esc(c.id)}"`}`):''}</div>${isChief()&&users.length?`<p class="company-delete-help" id="company-delete-help-${esc(c.id)}">Verwijderen kan zodra alle gebruikers aan een ander bedrijf zijn gekoppeld.</p>`:''}</section>`;
 }
 function invitationActions(i){if(!canManageAccounts()||!canManageInvitation(i))return '—';return '<div class="invitation-actions">'+(inviteOpen(i)?btn('Nieuwe link','rotate-invite','secondary small','data-id="'+esc(i.id)+'"')+' '+btn('Intrekken','revoke-invite','ghost small','data-id="'+esc(i.id)+'"'):'')+' '+btn('Verwijderen','delete-invite','danger small','data-id="'+esc(i.id)+'" aria-label="Verwijder uitnodiging voor '+esc(i.email)+'"')+'</div>';}
-function canDeleteUser(user){return !!user&&isChief()&&canManageAccounts()&&user.id!==ui.userId&&user.id!=='u-admin';}
+function canDeleteUser(user){return !!user&&(currentUser().rbac?can(currentUser(),'admin.deleteUsers',user.companyId)&&!['hoofdbeheerder','bedrijfsbeheerder'].includes(user.role):isChief()&&canManageAccounts())&&user.id!==ui.userId&&user.id!=='u-admin';}
+let rolesViewer=null;
+const roleRequest=body=>api('/api/roles',{method:'POST',body});
+const openRolePreview=id=>showRolePreview(id,roleRequest).catch(error=>toast(error.message,'red'));
+const rolesEditor=createRolesPage({request:roleRequest,openPreview:openRolePreview,notify:message=>toast(message),
+ refresh:async updated=>{
+  if(updated)await refreshState(ui.companyId,{force:true,renderPage:false});
+  if(ui.route==='roles'&&session?.authenticated)render();
+ }});
 const usersEditor=createUsersPage({
- getContext:()=>({viewer:currentUser(),users:state.users.filter(u=>u.status!=='historisch'&&(isChief()||u.companyId===company().id)),companies:state.companies,settings:state.settings,admin:isNavigationAdmin(currentUser()),canInvite:canManageAccounts(),documentSummaries:state.documentSummaries,
- canManageRole:u=>isChief()&&canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser())),
- canManageMenu:u=>isNavigationAdmin(currentUser())&&!isAccessOwner(u),
- canDossier:u=>u.id===ui.userId||isNavigationAdmin(currentUser())||currentUser().role==='bedrijfsbeheerder'&&canManageAccounts()&&u.companyId===currentUser().companyId&&u.role!=='hoofdbeheerder',
+ getContext:()=>({viewer:currentUser(),roleAdmin:state.roleAdmin,users:state.users.filter(u=>u.status!=='historisch'&&(currentUser().rbac?can(currentUser(),'menu.users',u.companyId):isChief()||u.companyId===company().id)),companies:state.companies,settings:state.settings,admin:isNavigationAdmin(currentUser()),canInvite:canManageAccounts(),documentSummaries:state.documentSummaries,
+ canManageRole:u=>!u.rbac&&u.id!==ui.userId&&isChief()&&canManageAccounts()&&(!isAccessOwner(u)||isAccessOwner(currentUser())),
+ canManageMenu:u=>!u.rbac&&isNavigationAdmin(currentUser())&&!isAccessOwner(u),
+ canDossier:u=>u.id===ui.userId||isNavigationAdmin(currentUser())||u.role!=='hoofdbeheerder'&&(currentUser().rbac?
+   can(currentUser(),'admin.readDossiers',u.companyId)||can(currentUser(),'admin.editDossiers',u.companyId):
+   currentUser().role==='bedrijfsbeheerder'&&canManageAccounts()&&u.companyId===currentUser().companyId),
  canReset:u=>canResetPassword(u),canDelete:u=>canDeleteUser(u)}),
  mutate,render
 });
@@ -1969,7 +2122,7 @@ function teamPage(){
  return heading('Bedrijven','Beheer bedrijven en uitnodigingslinks.',(isChief()?btn(icon('plus')+' Nieuw bedrijf','new-company','primary'):'')+(canManageAccounts()?btn(icon('link')+' Uitnodigingslink maken','invite','secondary'):''))+
  companyInstallationSummary(state.companyInstallation)+
  '<div class="company-grid">'+(cs.map(companyManagementCard).join('')||'<section class="panel empty-state"><h2>Nog geen bedrijven</h2><p>Voeg een bedrijf toe en kies daarna een eigen logo.</p>'+btn('Bedrijf toevoegen','new-company','primary')+'</section>')+'</div>'+
- '<section class="panel"><div class="panel-head"><div><h2>Uitnodigingslinks</h2><p>Deel de link zelf met de bedoelde ontvanger. Er wordt geen e-mail verzonden.</p></div><span class="badge blue">Eenmalig · 7 dagen geldig</span></div><div class="table-wrap"><table><thead><tr><th>E-mailadres</th><th>Bedrijf</th><th>Rol</th><th>Status en verloopdatum</th><th>Actie</th></tr></thead><tbody>'+invs.map(i=>'<tr><td><strong>'+esc(i.name)+'</strong><div>'+esc(i.email)+'</div></td><td>'+esc(accountCompanyName(i))+'</td><td>'+esc(roleName(i.role))+'</td><td><span class="badge '+(inviteStatus(i)==='Openstaand'?'blue':'neutral')+'">'+inviteStatus(i)+'</span><div class="lead-meta">'+fmt(i.expiresAt)+'</div></td><td>'+invitationActions(i)+'</td></tr>').join('')+(invs.length?'':'<tr><td colspan="5" class="muted">Nog geen uitnodigingen. Maak een link om een collega uit te nodigen.</td></tr>')+'</tbody></table></div></section>'+
+ '<section class="panel"><div class="panel-head"><div><h2>Uitnodigingslinks</h2><p>Deel de link zelf met de bedoelde ontvanger. Er wordt geen e-mail verzonden.</p></div><span class="badge blue">Eenmalig · 7 dagen geldig</span></div><div class="table-wrap"><table><thead><tr><th>E-mailadres</th><th>Bedrijf</th><th>Rol</th><th>Status en verloopdatum</th><th>Actie</th></tr></thead><tbody>'+invs.map(i=>'<tr><td><strong>'+esc(i.name)+'</strong><div>'+esc(i.email)+'</div></td><td>'+esc(accountCompanyName(i))+'</td><td>'+esc(roleLabel(i.role))+'</td><td><span class="badge '+(inviteStatus(i)==='Openstaand'?'blue':'neutral')+'">'+inviteStatus(i)+'</span><div class="lead-meta">'+fmt(i.expiresAt)+'</div></td><td>'+invitationActions(i)+'</td></tr>').join('')+(invs.length?'':'<tr><td colspan="5" class="muted">Nog geen uitnodigingen. Maak een link om een collega uit te nodigen.</td></tr>')+'</tbody></table></div></section>'+
  '<div class="report-definition"><strong>Rollen en toegang</strong><p>Beheerders hebben toegang tot alle of hun eigen bedrijf. De werkrollen bepalen de standaardtoegang; aanvullende rechten worden per gebruiker ingesteld. De server controleert de toegang; notities en opvolging blijven bij het oorspronkelijke bedrijf.</p></div>';
 }
 function navigationOrderValue(settings){return {sections:orderedNavigation(settings).map(group=>group.key),items:Object.fromEntries(orderedNavigation(settings).map(group=>[group.key,group.items.map(([id])=>id)]))};}
@@ -1978,7 +2131,7 @@ function getNavigationDraft(){
  return navigationDraft;
 }
 function getMenuAccessDraft(){
- const users=state.users.filter(user=>!isAccessOwner(user)),chosen=users.find(user=>user.id===ui.menuAccessUser)||users[0];
+ const users=state.users.filter(user=>!isAccessOwner(user)&&!user.rbac),chosen=users.find(user=>user.id===ui.menuAccessUser)||users[0];
  if(!chosen){menuAccessDraft=null;return null;}
  ui.menuAccessUser=chosen.id;
  if(!menuAccessDraft||menuAccessDraft.viewerId!==ui.userId||menuAccessDraft.userId!==chosen.id||!menuAccessDraft.dirty)menuAccessDraft={viewerId:ui.userId,userId:chosen.id,permissions:Object.fromEntries(routes.map(([id])=>[id,hasRouteAccess(chosen,id)])),dirty:false,error:''};
@@ -2007,12 +2160,12 @@ function toggleNavigationGroup(button){
 }
 function navigationSettingsHTML(){
  if(!isNavigationAdmin(currentUser()))return '';
- const draft=getNavigationDraft(),groups=orderedNavigation({navigationOrder:draft.order}),access=getMenuAccessDraft(),users=state.users.filter(user=>!isAccessOwner(user));
+ const draft=getNavigationDraft(),groups=orderedNavigation({navigationOrder:draft.order}),access=getMenuAccessDraft(),users=state.users.filter(user=>!isAccessOwner(user)&&!user.rbac);
  return `<div id="navigation-settings-root" class="navigation-settings">
  <section class="panel"><div class="panel-head"><div><h2>Menuvolgorde</h2><p>Controlekamer staat bovenaan. De volgorde van de overige onderdelen geldt voor alle gebruikers.</p></div>${icon('menu')}</div>
  <form id="navigation-order-form" class="panel-body"><ol class="navigation-order-list">${groups.map((group,index)=>`<li class="navigation-order-section" data-nav-order-section="${group.key}"><div class="navigation-order-heading"><h3>${navigationGroupTitle(group,'order')}</h3>${group.key==='home'?'':`<div class="navigation-move-actions">${navigationMoveButtons('section',group.key,group.title,index-1,groups.length-1)}</div>`}</div>${group.key==='home'?'':`<ol id="${navGroupPanel('order',group.key)}" ${navGroupHidden('order',group.key)}>${group.items.map(([id,label],position)=>`<li class="navigation-order-item" data-nav-order-item="${id}"><span>${esc(label)}</span><div class="navigation-move-actions">${navigationMoveButtons('item',id,label,position,group.items.length,group.key)}</div></li>`).join('')}</ol>`}</li>`).join('')}</ol>
  <div class="navigation-settings-actions"><button type="submit" class="button primary" ${navigationBusy?'disabled':''}>${navigationBusy?'Opslaan…':'Menuvolgorde opslaan'}</button><button type="button" class="button secondary" data-action="navigation-defaults" ${navigationBusy?'disabled':''}>Standaardvolgorde</button><span class="muted" role="status">${draft.dirty?'Nog niet opgeslagen':'Opgeslagen volgorde'}</span></div><p class="auth-error" role="alert" ${draft.error?'':'hidden'}>${esc(draft.error)}</p></form></section>
- <section class="panel"><div class="panel-head"><div><h2>Toegang per gebruiker</h2><p>Vink aan welke onderdelen in het menu van deze gebruiker verschijnen.</p></div>${icon('users')}</div><div class="panel-body">
+ <section class="panel"><div class="panel-head"><div><h2>Toegang per gebruiker</h2><p>Voor gebruikers met centraal toegewezen rollen beheer je de uitzonderingen onder Gebruikersrollen. Hier staan de overige accounts.</p></div>${icon('users')}</div><div class="panel-body">
  ${access?`<form id="navigation-access-form"><label class="field"><span>Gebruiker</span><select name="userId" data-menu-user ${menuAccessBusy?'disabled':''}>${users.map(user=>`<option value="${esc(user.id)}" ${user.id===access.userId?'selected':''}>${esc(user.name)} · ${esc(accountCompanyName(user))} · ${esc(user.role)}</option>`).join('')}</select></label>
  <div class="navigation-permission-groups">${groups.map(group=>`<fieldset><legend>${navigationGroupTitle(group,'access')}</legend><div class="navigation-permission-content" id="${navGroupPanel('access',group.key)}" ${navGroupHidden('access',group.key)}>${group.items.length>1?`<div class="navigation-settings-actions"><button type="button" class="button ghost small" data-action="menu-group" data-value="on" aria-label="Alle onderdelen van ${esc(group.title)} tonen" ${menuAccessBusy?'disabled':''}>Alles tonen</button><button type="button" class="button ghost small" data-action="menu-group" data-value="off" aria-label="Alle onderdelen van ${esc(group.title)} verbergen" ${menuAccessBusy?'disabled':''}>Alles verbergen</button></div>`:''}${group.items.map(([id,label])=>`<label class="navigation-permission"><input type="checkbox" name="${id}" data-menu-permission ${access.permissions[id]?'checked':''} ${menuAccessBusy?'disabled':''}><span>${esc(label)}</span></label>`).join('')}</div></fieldset>`).join('')}</div>
  <p class="muted help-text">Werkrollen bepalen welke acties iemand mag uitvoeren. Voor Uren is een urenrol nodig. In de Calculator gelden de toegewezen calculatiebedrijven. Het oorspronkelijke beheeraccount houdt volledige toegang.</p><div class="navigation-settings-actions"><button type="submit" class="button primary" ${menuAccessBusy?'disabled':''}>${menuAccessBusy?'Opslaan…':'Toegang opslaan'}</button><span class="muted" role="status">${access.dirty?'Nog niet opgeslagen':'Opgeslagen toegang'}</span></div><p class="auth-error" role="alert" ${access.error?'':'hidden'}>${esc(access.error)}</p></form>`:'<p>Maak eerst een gebruikersaccount aan om de toegang per gebruiker in te stellen. Het oorspronkelijke beheeraccount houdt altijd toegang.</p>'}
@@ -2063,8 +2216,8 @@ async function saveNavigationSettings(form){
  }finally{if(ordering)navigationBusy=false;else menuAccessBusy=false;}
 }
 function settingsPage(){
- const unit=state.settings.cooldownUnit==='days'?'days':'hours',amount=state.settings.cooldownHours/(unit==='days'?24:1),disabled=!isChief()?'disabled':'';
- return heading('Instellingen','Beheer de menuvolgorde, toegang en afspraken voor het dashboard.',companyTermsButton())+(isNavigationAdmin(currentUser())?'<section data-email-settings data-viewer="'+esc(ui.userId)+'"></section>':'')+navigationSettingsHTML()+documentRulesHTML(state.documentRules,state.companies)+(isNavigationAdmin(currentUser())?(canOpenRoute('maintenance')?'<section data-maintenance-settings data-viewer="'+esc(ui.userId)+'"></section>':'')+'<section data-preparation-attention-settings data-viewer="'+esc(ui.userId)+'"></section><section data-call-list-settings data-viewer="'+esc(ui.userId)+'"></section>'+steelPanel('settings'):'')+'<div class="settings-grid"><section class="panel"><div class="panel-head"><h2>Belwachttijd tussen bedrijven</h2>'+icon('clock')+'</div><form id="cooldown-form" class="panel-body"><p>Na een belregistratie op een centrale lead wacht een ander bedrijf de ingestelde periode. Dit geldt alleen voor die lead.</p><div class="cooldown-duration"><label class="field"><span id="cooldown-amount-label">Aantal '+(unit==='days'?'dagen':'uren')+'</span><input name="duration" type="number" min="0" max="'+(unit==='days'?365:8760)+'" step="'+(unit==='days'?'any':'1')+'" required value="'+amount+'" aria-describedby="cooldown-help" '+disabled+'></label><label class="field"><span>Eenheid</span><select name="unit" data-duration-unit="'+unit+'" '+disabled+'><option value="hours" '+(unit==='hours'?'selected':'')+'>Uren</option><option value="days" '+(unit==='days'?'selected':'')+'>Dagen</option></select></label></div><p class="muted help-text" id="cooldown-help">1 dag = 24 uur. Maximaal 365 dagen.</p><div class="info-box"><strong>Uitzondering: eigen terugbelafspraak</strong><p>Is een open terugbelafspraak aan jou toegewezen en is het tijdstip bereikt? Dan kun je die lead bellen, ook als een ander bedrijf recent heeft gebeld.</p></div>'+(isChief()?'<button class="button primary" type="submit">Instelling opslaan</button>':'<p class="muted">Alleen de hoofdbeheerder kan dit wijzigen.</p>')+'</form></section><section class="panel"><div class="panel-head"><h2>Jouw werkplek</h2>'+icon('shield')+'</div><div class="panel-body"><p><strong>'+esc(company().name)+'</strong><br>'+esc(currentUser().name)+' · '+esc(roleName(currentUser().role))+'</p><p>Je wijzigingen worden op de server opgeslagen en gedeeld met je collega’s. De importinstellingen en de laatste aanlevering vind je bij Bronnen. Outlook is nog niet gekoppeld.</p>'+btn('Mijn account','account')+'<p class="muted help-text">Meldingen verschijnen in het geopende dashboard. Wijzigingen van collega’s worden iedere 30 seconden opgehaald.</p></div></section></div>';
+ const unit=state.settings.cooldownUnit==='days'?'days':'hours',amount=state.settings.cooldownHours/(unit==='days'?24:1),disabled=!isChief()&&!can(currentUser(),'admin.settings')?'disabled':'';
+ return heading('Instellingen','Beheer de menuvolgorde, toegang en afspraken voor het dashboard.',companyTermsButton())+navigationSettingsHTML()+documentRulesHTML(state.documentRules,state.companies,state.roleAdmin?.roles)+(isNavigationAdmin(currentUser())||state.companies.some(c=>can(currentUser(),'menu.settings',c.id)&&can(currentUser(),'admin.email',c.id))?'<section data-email-settings data-viewer="'+esc(ui.userId)+'"></section>':'')+(isNavigationAdmin(currentUser())?(canOpenRoute('maintenance')?'<section data-maintenance-settings data-viewer="'+esc(ui.userId)+'"></section>':'')+'<section data-preparation-attention-settings data-viewer="'+esc(ui.userId)+'"></section><section data-call-list-settings data-viewer="'+esc(ui.userId)+'"></section>'+steelPanel('settings'):'')+'<div class="settings-grid"><section class="panel"><div class="panel-head"><h2>Belwachttijd tussen bedrijven</h2>'+icon('clock')+'</div><form id="cooldown-form" class="panel-body"><p>Na een belregistratie op een centrale lead wacht een ander bedrijf de ingestelde periode. Dit geldt alleen voor die lead.</p><div class="cooldown-duration"><label class="field"><span id="cooldown-amount-label">Aantal '+(unit==='days'?'dagen':'uren')+'</span><input name="duration" type="number" min="0" max="'+(unit==='days'?365:8760)+'" step="'+(unit==='days'?'any':'1')+'" required value="'+amount+'" aria-describedby="cooldown-help" '+disabled+'></label><label class="field"><span>Eenheid</span><select name="unit" data-duration-unit="'+unit+'" '+disabled+'><option value="hours" '+(unit==='hours'?'selected':'')+'>Uren</option><option value="days" '+(unit==='days'?'selected':'')+'>Dagen</option></select></label></div><p class="muted help-text" id="cooldown-help">1 dag = 24 uur. Maximaal 365 dagen.</p><div class="info-box"><strong>Uitzondering: eigen terugbelafspraak</strong><p>Is een open terugbelafspraak aan jou toegewezen en is het tijdstip bereikt? Dan kun je die lead bellen, ook als een ander bedrijf recent heeft gebeld.</p></div>'+(isChief()?'<button class="button primary" type="submit">Instelling opslaan</button>':'<p class="muted">Alleen de hoofdbeheerder kan dit wijzigen.</p>')+'</form></section><section class="panel"><div class="panel-head"><h2>Jouw werkplek</h2>'+icon('shield')+'</div><div class="panel-body"><p><strong>'+esc(company().name)+'</strong><br>'+esc(currentUser().name)+' · '+esc(roleLabel(currentUser().role))+'</p><p>Je wijzigingen worden op de server opgeslagen en gedeeld met je collega’s. De importinstellingen en de laatste aanlevering vind je bij Bronnen. Outlook is nog niet gekoppeld.</p>'+btn('Mijn account','account')+'<p class="muted help-text">Meldingen verschijnen in het geopende dashboard. Wijzigingen van collega’s worden iedere 30 seconden opgehaald.</p></div></section></div>';
 }
 function changeCooldownUnit(select){
  const input=select.closest('form').querySelector('[name="duration"]'),previous=select.dataset.durationUnit,next=select.value;
@@ -2076,10 +2229,11 @@ function changeCooldownUnit(select){
 function renderOverlay(){
  if(loggingOut)return;
  const root=$('#overlay-root'),existing=root.querySelector('.modal');
- if(ui.modal?.type==='source-scraper'&&existing?.dataset.scraperSourceId===ui.modal.id){const source=leadSources().find(s=>s.id===ui.modal.id&&sourceProvider(s)==='bouwberichten');if(source&&isChief()){updateScraperModal(existing,source,ui.modal);return;}}
+ if(ui.modal?.type==='source-scraper'&&existing?.dataset.scraperSourceId===ui.modal.id){const source=leadSources().find(s=>s.id===ui.modal.id&&sourceProvider(s)==='bouwberichten');if(source&&canManageSources()){updateScraperModal(existing,source,ui.modal);return;}}
  const oldBody=root.querySelector('.detail-body');if(oldBody&&oldBody.closest('[data-drawer-id]')?.dataset.drawerId===ui.drawer)drawerScroll=oldBody.scrollTop;
  if(ui.modal){root.innerHTML=modalHTML();if(ui.modal.type==='source-scraper'){const modal=root.querySelector('.modal[data-scraper-source-id]'),source=leadSources().find(s=>s.id===ui.modal.id);if(modal&&source)updateScraperModal(modal,source,ui.modal);}if(ui.modal.type==='delete-lead'&&ui.modal.busy)root.querySelectorAll('button,input,select,textarea').forEach(control=>control.disabled=true);updateCompanyLogoPreview();requestAnimationFrame(()=>root.querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),button:not([disabled])')?.focus());}
  else if(ui.drawer){root.innerHTML=drawerHTML();const body=root.querySelector('.detail-body');if(body)body.scrollTop=drawerScroll;}else root.innerHTML='';
+ if(state)applyRoleControls(root);
  document.body.classList.toggle('overlay-open',!!(ui.modal||ui.drawer));
  syncToastLayer();
  if(ui.drawer&&!ui.modal)updateLeadSaveUI();
@@ -2119,13 +2273,13 @@ function closeLeadDrawer({saved=false}={}){
  });
 }
 function leadDeleteHTML(m){
- const lead=state.leads.find(item=>item.id===m.id);if(!lead||!isChief())return modalShell('Lead niet beschikbaar','<p>Deze lead is verwijderd of je hebt geen toegang tot deze beheeractie.</p>',btn('Sluiten','close-modal'));
+ const lead=state.leads.find(item=>item.id===m.id);if(!lead||!mayDeleteLead())return modalShell('Lead niet beschikbaar','<p>Deze lead is verwijderd of je hebt geen toegang tot deze beheeractie.</p>',btn('Sluiten','close-modal'));
  const records=Object.values(state.workspaces).map(workspace=>workspace?.[lead.id]).filter(Boolean),notes=records.reduce((n,w)=>n+(w.notes?.length||0),0),callbacks=records.reduce((n,w)=>n+(w.callbacks||[]).filter(cb=>!cb.done).length,0);
  const changed=leadDraft&&(Object.keys(leadDraft.changes).length||leadDraft.note.trim()),external=lead.importExternalId||lead.projectDetails?.projectNumber,externalLabel=state.sources.some(source=>leadSourceIds(lead).includes(source.id)&&sourceProvider(source)==='bouwberichten')?'Bouwberichten-ID':'Bron-ID';
  return modalShell('Lead voor alle bedrijven verwijderen?',`<p>Je verwijdert <strong>${esc(lead.title)}</strong>${external?` (${externalLabel}: <strong>${esc(external)}</strong>)`:''} uit de werkvoorraad van <strong>alle bedrijven</strong>.</p><div class="info-box lead-delete-consequences"><strong>Dit gebeurt na bevestigen</strong><ul><li>De lead verdwijnt uit overzichten, Kanban en bellijsten.</li><li>Open terugbelafspraken en meldingen voor deze lead stoppen.</li><li>Eerdere telefoontjes, notities en resultaten blijven bewaard; rapportages blijven meetellen.</li><li>Volgende imports slaan deze lead over, ook via een ander Bouwberichten-filter.</li></ul></div>${notes||callbacks?`<p class="muted">Opgeslagen bij deze lead: ${notes} notitie${notes===1?'':'s'} en ${callbacks} open terugbelafspraak${callbacks===1?'':'en'}.</p>`:''}${changed?'<p class="lead-delete-draft-warning"><strong>Je hebt nog niet opgeslagen wijzigingen.</strong> Deze conceptwijzigingen worden bij verwijderen niet opgeslagen. Kies Annuleren om terug te gaan.</p>':''}<label class="field"><span>Reden (optioneel)</span><textarea data-lead-delete-reason maxlength="1000" rows="2" placeholder="Bijvoorbeeld: geen werkzaamheden voor onze groep">${esc(m.reason||'')}</textarea></label><p class="auth-error" data-lead-delete-error role="alert" ${m.error?'':'hidden'}>${esc(m.error||'')}</p>`,btn('Annuleren','close-modal','secondary',m.busy?'disabled':'')+btn(m.busy?'Lead verwijderen…':'Verwijder lead compleet','confirm-delete-lead','danger',`data-id="${esc(m.id)}" ${m.busy?'disabled':''}`),false,'data-lead-delete-confirm');
 }
 async function deleteLeadCompletely(context){
- if(!isChief()||ui.modal!==context||context.type!=='delete-lead'||context.busy||ui.drawer!==context.id)return;
+ if(!mayDeleteLead()||ui.modal!==context||context.type!=='delete-lead'||context.busy||ui.drawer!==context.id)return;
  context.reason=$('[data-lead-delete-reason]')?.value||context.reason||'';context.error='';context.busy=true;renderOverlay();
  try{await mutate('lead.delete',{leadId:context.id,confirmed:true,reason:context.reason},context.companyId);if(ui.modal!==context||!state)return;context.busy=false;ui.modal=null;closeLeadDrawer({saved:true});toast('Lead voor alle bedrijven verwijderd. Rapportages blijven bewaard.');}
  catch(error){context.busy=false;if(state&&ui.modal===context){context.error=error.message||'Verwijderen is niet gelukt. Probeer het opnieuw.';renderOverlay();}}
@@ -2297,13 +2451,18 @@ function drawerHTML(){
  return `<div class="detail-overlay" data-action="close-drawer"></div><aside class="detail-drawer workbook-drawer" data-drawer-id="${esc(l.id)}" role="dialog" aria-modal="true" aria-labelledby="detail-title">
   <div class="detail-header workbook-header"><div class="workbook-heading"><div class="workbook-badges">${isAllKanban()||isAllCallbacks()?`<span class="badge neutral">${esc(company().name)}</span>`:''}${leadSourceBadges(l)}${l.phase?`<span class="badge neutral">${esc(l.phase)}</span>`:''}${l.demo?'<span class="badge neutral">Demolead</span>':''}</div><h2 id="detail-title" tabindex="-1">${esc(l.title)}</h2>${context?`<p class="muted">${context}</p>`:''}</div><button class="button icon" data-action="close-drawer" aria-label="Lead sluiten">${icon('close')}</button></div>
   <div class="detail-body workbook-columns">${workbookProjectHTML(l)}${workbookContactHTML(l,w,eligible(l))}${workbookFollowupHTML(l,w)}</div>
-  <footer class="workbook-footer"><p class="workbook-save-error" role="alert" hidden></p>${isChief()?`<button type="button" class="button danger workbook-delete-lead" data-action="delete-lead" data-id="${esc(l.id)}">Verwijder lead compleet</button>`:''}<button type="button" class="button primary" data-action="save-close-lead">Opslaan en sluiten</button></footer>
+  <footer class="workbook-footer"><p class="workbook-save-error" role="alert" hidden></p>${mayDeleteLead()?`<button type="button" class="button danger workbook-delete-lead" data-action="delete-lead" data-id="${esc(l.id)}">Verwijder lead compleet</button>`:''}<button type="button" class="button primary" data-action="save-close-lead">Opslaan en sluiten</button></footer>
  </aside>`;
 }
 function modalShell(title,body,footer='',wide=false,attributes=''){return `<div class="modal-backdrop" data-action="close-modal"></div><section class="modal ${wide?'wide':''}" ${attributes} role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-header"><h2 id="modal-title">${title}</h2><button class="button icon" data-action="close-modal" aria-label="Venster sluiten">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}</section>`;}
 function formButtons(label='Opslaan'){return `<div class="modal-form-actions">${btn('Annuleren','close-modal')}<button type="submit" class="button primary">${label}</button></div>`;}
 function accountAccessFields(role,companyId){
- return invitationAccessFields(dashboardRoles.filter(r=>isChief()||r!=='hoofdbeheerder'),state.companies.filter(c=>isChief()||c.id===company().id),role,companyId);
+ const options=state.roleAdmin?.roles.filter(r=>r.invite)??dashboardRoles.filter(r=>isChief()||r!=='hoofdbeheerder').map(id=>({id,name:roleName(id)}));
+ const ids=options.map(r=>r.id),companies=state.companies.filter(c=>isChief()||options.some(r=>r.inviteCompanies?.includes(c.id))||c.id===company().id&&!currentUser().rbac);
+ const selected=companies.some(c=>c.id===companyId)?companyId:companies[0]?.id;
+ const allowedHere=options.filter(r=>!r.inviteCompanies||r.inviteCompanies.includes(selected));
+ if(!ids.length)return '<p role="alert">Je kunt geen actieve rollen toewijzen. Vraag hoofdbeheer om toegang.</p>';
+ return invitationAccessFields(ids,companies,allowedHere.find(r=>r.id===role)?.id||allowedHere[0]?.id||ids[0],selected,Object.fromEntries(options.map(r=>[r.id,r.name])),Object.fromEntries(options.filter(r=>r.inviteCompanies).map(r=>[r.id,r.inviteCompanies])));
 }
 const canResetPassword=u=>isNavigationAdmin(currentUser())&&canOpenRoute('users')&&u.status==='actief'&&u.id!==ui.userId&&(!isAccessOwner(u)||isAccessOwner(currentUser()));
 function modalHTML(){const m=ui.modal;switch(m.type){
@@ -2329,7 +2488,7 @@ case'delete-invite':{const invitation=state.invitations.find(i=>i.id===m.id);ret
 case'edit-company':{const c=state.companies.find(item=>item.id===m.id);return c?companyEditorHTML(c):modalShell('Bedrijf niet gevonden','<p>Sluit dit venster en vernieuw de pagina.</p>',btn('Sluiten','close-modal'));}
 case'delete-company':{const c=state.companies.find(item=>item.id===m.id);if(!c)return modalShell('Bedrijf niet gevonden','<p>Dit bedrijf is al verwijderd.</p>',btn('Sluiten','close-modal'));const count=companyUsers(c.id).length,pending=state.invitations.filter(invitation=>invitation.companyId===c.id&&inviteStatus(invitation)==='Openstaand').length;return modalShell('Bedrijf verwijderen?',`<p>Wil je <strong>${esc(c.name)}</strong> uit het bedrijvenoverzicht verwijderen?</p><p>De werkplek en het logo verdwijnen uit het dashboard. Eerdere telefoontjes, notities en resultaten blijven bewaard voor de rapportages.</p>${pending?`<p><strong>${pending} openstaande uitnodigingslink${pending===1?' wordt':'s worden'} ingetrokken.</strong></p>`:''}${count?'<p class="auth-error" role="alert">Dit bedrijf heeft nog gebruikers. Koppel hen eerst aan een ander bedrijf.</p>':''}`,btn('Annuleren','close-modal')+(count?'':btn('Bedrijf verwijderen','confirm-delete-company','danger',`data-id="${esc(c.id)}"`)));}
 case'demo-info':return modalShell('Je gedeelde werkplek','<p>Accounts, uitnodigingslinks, notities, Kanban, belregistraties en terugbelafspraken werken met gedeelde opslag op de server.</p><div class="info-box"><strong>Bronnen en gegevens</strong><p>Zelf toegevoegde leads en jullie opvolging worden gedeeld opgeslagen. Een importtoken staat klaar voor je connector; pas na een geslaagde aanlevering zijn leads geïmporteerd. Outlook is nog niet aangesloten.</p></div><p>Uitnodigingslinks geven echte toegang aan de bedoelde gebruiker. Deel ze zelf; het dashboard verstuurt geen e-mails. Meldingen verschijnen wanneer het dashboard geopend is.</p>',btn('Begrepen','close-modal','primary'));
-case'account':return modalShell('Mijn account','<div class="account-summary"><span class="avatar">'+esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))+'</span><div><strong>'+esc(currentUser().name)+'</strong><p>'+esc(currentUser().email)+'</p></div></div><dl class="project-facts"><dt>Bedrijf</dt><dd>'+esc(accountCompanyName(currentUser()))+'</dd><dt>Rol</dt><dd>'+esc(roleName(currentUser().role))+'</dd></dl><p class="muted">'+(isChief()?'Je hebt toegang tot alle bedrijven. Kies bovenaan welke werkplek je wilt openen.':'Je toegang hoort bij één bedrijf. De hoofdbeheerder kan je koppeling aanpassen.')+'</p><p class="auth-error" data-logout-error role="alert" '+(m.logoutError?'':'hidden')+'>'+esc(m.logoutError||'')+'</p>',btn('Mijn dossier','user-dossier','secondary','data-id=+esc(currentUser().id)+')+btn('Sluiten','close-modal')+btn('Uitloggen','logout','primary'));
+case'account':return modalShell('Mijn account','<div class="account-summary"><span class="avatar">'+esc(currentUser().name.split(' ').map(s=>s[0]).slice(0,2).join(''))+'</span><div><strong>'+esc(currentUser().name)+'</strong><p>'+esc(currentUser().email)+'</p></div></div><dl class="project-facts"><dt>Bedrijf</dt><dd>'+esc(accountCompanyName(currentUser()))+'</dd><dt>Rol</dt><dd>'+esc(roleLabel(currentUser().role))+'</dd></dl><p class="muted">'+(isChief()?'Je hebt toegang tot alle bedrijven. Kies bovenaan welke werkplek je wilt openen.':'Je toegang hoort bij één bedrijf. De hoofdbeheerder kan je koppeling aanpassen.')+'</p><p class="auth-error" data-logout-error role="alert" '+(m.logoutError?'':'hidden')+'>'+esc(m.logoutError||'')+'</p>',btn('Mijn dossier','user-dossier','secondary','data-id=+esc(currentUser().id)+')+btn('Sluiten','close-modal')+btn('Uitloggen','logout','primary'));
 case'invite-link':return modalShell('Je uitnodigingslink is klaar','<p>Deel deze persoonlijke link met <strong>'+esc(m.invitation?.name||m.invitation?.email||'de ontvanger')+'</strong>. De link werkt één keer en vervalt na zeven dagen.</p><label class="field"><span>Persoonlijke uitnodigingslink</span><input id="invite-link" type="text" readonly value="'+esc(m.inviteUrl)+'" autocomplete="off"></label><p class="muted help-text">De volledige link wordt alleen nu getoond. Later kun je een nieuwe link maken; de vorige werkt dan niet meer.</p><div class="info-box"><strong>Geen e-mail verzonden</strong><p>Kopieer de link en stuur hem zelf naar het ingevulde e-mailadres.</p></div>',btn(icon('link')+' Link kopiëren','copy-invite','primary')+btn('Gereed','close-modal'));
 
 case'new-lead':if(!leadSources().length)return modalShell('Voeg eerst een bron toe','<p>Voeg een bron toe voordat je een nieuwe lead maakt. De hoofdbeheerder beheert de bronnen.</p>',isChief()?btn('Bron toevoegen','new-source','primary'):btn('Sluiten','close-modal'));return modalShell('Een nieuwe kans toevoegen',`<form id="lead-form"><div class="form-grid"><label class="field full"><span>Projectnaam</span><input name="title" required maxlength="150" placeholder="Bijv. Renovatie Stationskwartier"></label><label class="field"><span>Organisatie</span><input name="organization" required maxlength="120"></label><label class="field"><span>Plaats</span><input name="city" required maxlength="100"></label><label class="field"><span>Broncategorie</span><select name="source">${leadSources().map(source=>source.id).map(s=>`<option value="${s}">${esc(sourceName(s))}</option>`).join('')}</select></label><label class="field"><span>Contactpersoon</span><input name="contact" required maxlength="100"></label><label class="field"><span>Telefoon</span><input name="phone" type="tel" required maxlength="30" pattern="[+0-9 ()-]{6,30}"></label><label class="field"><span>E-mailadres</span><input name="email" type="email" required maxlength="160"></label><label class="field full"><span>Projectomschrijving</span><textarea name="description" required maxlength="3000" rows="3"></textarea></label></div><p class="muted">De lead wordt centraal zichtbaar voor alle bedrijven. Opvolging blijft per bedrijf.</p>${formButtons('Lead toevoegen')}</form>`, '',true);
@@ -2379,10 +2538,10 @@ case'edit-access':{
   </fieldset><p class="muted">De rol bepaalt welke handelingen deze gebruiker mag uitvoeren. Uitgevinkte onderdelen worden afgeschermd.</p>
   ${formButtons('Toegang opslaan')}</form>`);
 }
-case'source-scraper':{const s=leadSources().find(s=>s.id===m.id&&sourceProvider(s)==='bouwberichten');return s&&isChief()?sourceScraperHTML(s,m):modalShell('Automatisch ophalen niet beschikbaar','<p>Deze bron is verwijderd of je hebt geen toegang tot deze instellingen.</p>',btn('Sluiten','close-modal'));}
-case'source-scraper-disconnect':{const s=leadSources().find(s=>s.id===m.id);return s&&isChief()?modalShell('Bronlogin verwijderen?','<p>Verwijder de opgeslagen bronlogin van <strong>'+esc(s.name)+'</strong>?</p><p>De dagelijkse planning stopt en ophaalopdrachten worden geannuleerd. Het opgeslagen wachtwoord wordt verwijderd. Bestaande leads, notities en afspraken blijven behouden.</p>','<div class="source-import-footer">'+btn('Annuleren','source-scraper','secondary','data-id="'+esc(s.id)+'"')+btn('Bronlogin verwijderen','confirm-disconnect-source-scraper','danger','data-id="'+esc(s.id)+'"')+'</div>'):modalShell('Bron niet gevonden','<p>Sluit dit venster om verder te gaan.</p>',btn('Sluiten','close-modal'));}
-case'source-import':{const s=leadSources().find(s=>s.id===m.id);return s&&isChief()?sourceImportHTML(s,m):modalShell('Import niet beschikbaar','<p>Deze bron is verwijderd of je hebt geen toegang tot de importinstellingen.</p>',btn('Sluiten','close-modal'));}
-case'source-import-revoke':{const s=leadSources().find(s=>s.id===m.id);return s&&isChief()?modalShell('Importtoken intrekken?','<p>Trek het importtoken van <strong>'+esc(s.name)+'</strong> in?</p><p>De connector kan daarna geen leads meer aanleveren met dit token. Bestaande leads, notities en afspraken blijven behouden. Om later weer te importeren moet je een nieuw token maken.</p>','<div class="source-import-footer">'+btn('Annuleren','source-import','secondary','data-id="'+esc(s.id)+'"')+btn('Token intrekken','confirm-revoke-source-import','danger','data-id="'+esc(s.id)+'"')+'</div>'):modalShell('Bron niet gevonden','<p>Sluit dit venster om verder te gaan.</p>',btn('Sluiten','close-modal'));}
+case'source-scraper':{const s=leadSources().find(s=>s.id===m.id&&sourceProvider(s)==='bouwberichten');return s&&canManageSources()?sourceScraperHTML(s,m):modalShell('Automatisch ophalen niet beschikbaar','<p>Deze bron is verwijderd of je hebt geen toegang tot deze instellingen.</p>',btn('Sluiten','close-modal'));}
+case'source-scraper-disconnect':{const s=leadSources().find(s=>s.id===m.id);return s&&canManageSources()?modalShell('Bronlogin verwijderen?','<p>Verwijder de opgeslagen bronlogin van <strong>'+esc(s.name)+'</strong>?</p><p>De dagelijkse planning stopt en ophaalopdrachten worden geannuleerd. Het opgeslagen wachtwoord wordt verwijderd. Bestaande leads, notities en afspraken blijven behouden.</p>','<div class="source-import-footer">'+btn('Annuleren','source-scraper','secondary','data-id="'+esc(s.id)+'"')+btn('Bronlogin verwijderen','confirm-disconnect-source-scraper','danger','data-id="'+esc(s.id)+'"')+'</div>'):modalShell('Bron niet gevonden','<p>Sluit dit venster om verder te gaan.</p>',btn('Sluiten','close-modal'));}
+case'source-import':{const s=leadSources().find(s=>s.id===m.id);return s&&canManageSources()?sourceImportHTML(s,m):modalShell('Import niet beschikbaar','<p>Deze bron is verwijderd of je hebt geen toegang tot de importinstellingen.</p>',btn('Sluiten','close-modal'));}
+case'source-import-revoke':{const s=leadSources().find(s=>s.id===m.id);return s&&canManageSources()?modalShell('Importtoken intrekken?','<p>Trek het importtoken van <strong>'+esc(s.name)+'</strong> in?</p><p>De connector kan daarna geen leads meer aanleveren met dit token. Bestaande leads, notities en afspraken blijven behouden. Om later weer te importeren moet je een nieuw token maken.</p>','<div class="source-import-footer">'+btn('Annuleren','source-import','secondary','data-id="'+esc(s.id)+'"')+btn('Token intrekken','confirm-revoke-source-import','danger','data-id="'+esc(s.id)+'"')+'</div>'):modalShell('Bron niet gevonden','<p>Sluit dit venster om verder te gaan.</p>',btn('Sluiten','close-modal'));}
 case'source-config':{const s=activeSources().find(s=>s.id===m.id);if(!s)return modalShell('Bron niet gevonden','<p>Deze bron is verwijderd. Sluit dit venster en vernieuw het overzicht.</p>',btn('Sluiten','close-modal'));if(s.id==='outlook')return modalShell('Outlook: het koppelplan','<p>De toekomstige Outlook-connector matcht e-mails met leads via het e-mailadres van het contact, de organisatie en een projectkenmerk.</p><ol><li>De gebruiker geeft zelf toestemming via Microsoft OAuth.</li><li>De connector zoekt binnen de toegestane mailbox en bewaart geheimen op de server.</li><li>Voorgestelde matches worden zichtbaar ter controle; twijfelgevallen vragen een handmatige keuze.</li><li>E-mails en matches blijven bij het eigen bedrijf.</li></ol><span class="badge amber">Nog niet aangesloten · geen toegang tot je mailbox</span>',btn('Begrepen','close-modal','primary'));return sourceEditorHTML(s);}
 
 default:return '';}}
@@ -2459,6 +2618,7 @@ document.addEventListener('click',async e=>{
   if(a==='toggle-password'){const input=document.getElementById(target.getAttribute('aria-controls'));if(!input||!target.closest('.password-field')?.contains(input))return;const visible=input.type==='password';input.type=visible?'text':'password';target.textContent=visible?'Verbergen':'Tonen';target.setAttribute('aria-pressed',String(visible));target.setAttribute('aria-label',document.querySelector(`label[for="${input.id}"]`).textContent+(visible?' verbergen':' tonen'));return;}
   if(!state)return;
   switch(a){
+   case'open-notification-center':noticeCenter.showList();break;
    case'rail-panel':{
     const expanded=target.getAttribute('aria-expanded')==='true';
     closeRailPanel(expanded);
@@ -2533,7 +2693,7 @@ document.addEventListener('click',async e=>{
    case'open-lead':if((combinedWorkspace()||isAllKanban()||isAllCallbacks())&&target.dataset.companyId)await openAdminLead(target.dataset.companyId,id,target);else openLeadDrawer(id,target);break;
     case'kanban-more':showMoreKanbanCards(target);break;
    case'close-drawer':closeLeadDrawer();break;
-   case'delete-lead':{if(!isChief()||ui.drawer!==id||!state.leads.some(lead=>lead.id===id))throw Error('Alleen de hoofdbeheerder kan deze lead voor alle bedrijven verwijderen.');openModal('delete-lead',id,{companyId:ui.companyId,reason:'',error:'',busy:false});break;}
+   case'delete-lead':{if(!mayDeleteLead()||ui.drawer!==id||!state.leads.some(lead=>lead.id===id))throw Error('Alleen de hoofdbeheerder kan deze lead voor alle bedrijven verwijderen.');openModal('delete-lead',id,{companyId:ui.companyId,reason:'',error:'',busy:false});break;}
    case'confirm-delete-lead':if(ui.modal?.type==='delete-lead'&&ui.modal.id===id)await deleteLeadCompletely(ui.modal);break;
    case'select-party-contact':await selectPartyContact(id,Number(target.dataset.partyIndex),target.dataset.partyFingerprint,target.dataset.expectedContact);break;
    case'confirm-select-party-contact':if(ui.modal?.type==='select-party-contact'&&ui.modal.id===id)await saveSelectedPartyContact(ui.modal,true);break;
@@ -2556,41 +2716,47 @@ document.addEventListener('click',async e=>{
     catch(error){m.error=error.message;}finally{m.busy=false;if(ui.modal===m)render();}break;
    }
    case'close-modal':closeModal();break;
+   case'role-assign':{
+    if(!canOpenRoute('roles'))break;
+    navTo('roles');await rolesEditor.load();
+    if(ui.route==='roles')rolesEditor.editUser(id);break;
+   }
+   case'role-preview':await openRolePreview(id);break;
    case'edit-access':if(isNavigationAdmin(currentUser())){menuAccessDraft=null;ui.menuAccessUser=id;navTo('settings');requestAnimationFrame(()=>$('#navigation-access-form')?.scrollIntoView({block:'start'}));}break;
    case'new-company':case'company-install':{
     if(!isChief()||!isNavigationAdmin(currentUser()))throw Error('Alleen de hoofdbeheerder kan bedrijven inrichten.');
     await openCompanyInstallation({id:a==='company-install'?id:null,api,refresh:()=>refreshState(ui.companyId,{force:true}),notify:toast});break;
    }
    case'demo-info':case'account':case'columns':case'invite':case'new-source':case'source-config':
-    if(['new-company','new-source','source-config'].includes(a)&&!isChief())throw Error('Deze actie is voor de hoofdbeheerder.');
-    if(['columns','invite'].includes(a)&&!canManage())throw Error('Je hebt geen beheerrol.');openModal(a,id);break;
+    if(['new-source','source-config'].includes(a)&&!canManageSources())throw Error('Je hebt geen toegang tot deze beheeractie.');
+    if(a==='columns'&&!canManage()||a==='invite'&&!canManageAccounts())throw Error('Je hebt geen beheerrol.');openModal(a,id);break;
    case'refresh-source-logbook':await refreshSourceLogbook();break;
    case'more-source-logbook':await refreshSourceLogbook({append:true});break;
    case'retry-source-import':await retrySourceImport(id,target.dataset.jobId);break;
-   case'source-scraper':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan automatisch ophalen instellen.');if(!leadSources().some(s=>s.id===id&&sourceProvider(s)==='bouwberichten'))throw Error('Automatisch ophalen is alleen beschikbaar voor Bouwberichten-bronnen.');openModal('source-scraper',id);break;}
+   case'source-scraper':{if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan automatisch ophalen instellen.');if(!leadSources().some(s=>s.id===id&&sourceProvider(s)==='bouwberichten'))throw Error('Automatisch ophalen is alleen beschikbaar voor Bouwberichten-bronnen.');openModal('source-scraper',id);break;}
    case'test-source-scraper':await scraperAction('source.scraper.test',id);toast('Proef met 5 projecten ingepland.');break;
    case'save-source-scraper-time':{const source=leadSources().find(source=>source.id===id);await saveScraperSchedule(id,!!source?.scraper?.scheduleEnabled,{timeOnly:true});break;}
    case'run-source-scraper':{
     const source=leadSources().find(s=>s.id===id&&sourceProvider(s)==='bouwberichten');
-    if(!isChief()||!source)throw Error('Deze bron kan niet handmatig worden opgehaald.');
+    if(!canManageSources()||!source)throw Error('Deze bron kan niet handmatig worden opgehaald.');
     if(ui.modal?.type==='source-scraper'&&ui.modal.id===id&&ui.modal.scraperBusy)return;
     const reason=manualScrapeBlock(source);if(reason)throw Error(reason);
     if(ui.modal?.type!=='source-scraper'||ui.modal.id!==id)openModal('source-scraper',id);
     await scraperAction('source.scraper.run',id);
     toast('De volledige filterselectie staat klaar om opgehaald te worden.');break;
    }
-   case'disconnect-source-scraper':{if(!isChief()||!leadSources().find(s=>s.id===id)?.scraper?.configured)throw Error('Er is geen opgeslagen bronlogin om te verwijderen.');openModal('source-scraper-disconnect',id);break;}
-   case'confirm-disconnect-source-scraper':{if(!isChief()||ui.modal?.type!=='source-scraper-disconnect'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.scraper.disconnect',{id});ui.modal={type:'source-scraper',id};render();toast('Bronlogin verwijderd. Automatisch ophalen is gestopt.');break;}
-   case'source-import':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan imports instellen.');if(!leadSources().some(s=>s.id===id))throw Error('Deze bron kan geen leads importeren.');openModal('source-import',id);break;}
-   case'rotate-source-import':{if(!isChief()||ui.modal?.type!=='source-import'||ui.modal.id!==id)return;target.disabled=true;target.setAttribute('aria-busy','true');const response=await mutate('source.import.rotate',{id}),details=response.result||{};if(!details.importToken)throw Error('Het token is gemaakt, maar kon niet worden getoond. Maak een nieuw token.');ui.modal={type:'source-import',id,importToken:details.importToken,importUrl:details.importUrl};render();toast('Importtoken gemaakt. Kopieer en bewaar het nu bij je connector.');break;}
-   case'toggle-source-import':{if(!isChief()||ui.modal?.type!=='source-import'||ui.modal.id!==id)return;const source=leadSources().find(s=>s.id===id);if(!source?.importConfigured)throw Error('Maak eerst een importtoken.');target.disabled=true;const enabled=!source.importEnabled;await mutate('source.import.toggle',{id,enabled});render();toast(enabled?'Import hervat. Je connector kan weer leads aanleveren.':'Import gepauzeerd. Bestaande leads blijven behouden.');break;}
-   case'revoke-source-import':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan importtokens intrekken.');if(!leadSources().find(s=>s.id===id)?.importConfigured)throw Error('Er is geen importtoken om in te trekken.');openModal('source-import-revoke',id);break;}
-   case'confirm-revoke-source-import':{if(!isChief()||ui.modal?.type!=='source-import-revoke'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.import.revoke',{id});ui.modal={type:'source-import',id};render();toast('Importtoken ingetrokken. De connector kan niet meer importeren.');break;}
-   case'copy-import-url':case'copy-import-token':{if(!isChief()||ui.modal?.type!=='source-import')return;const field=$(a==='copy-import-token'?'#source-import-token':'#source-import-url');if(!field?.value)return;field.focus();field.select();try{await navigator.clipboard.writeText(field.value);toast(a==='copy-import-token'?'Importtoken gekopieerd. Bewaar het veilig bij je connector.':'Importadres gekopieerd.');}catch{toast('Het veld is geselecteerd. Kopieer de tekst met Ctrl+C.','amber');}break;}
-   case'new-source-filter':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bronnen toevoegen.');const source=leadSources().find(s=>s.id===id&&sourceProvider(s)==='bouwberichten');if(!source)throw Error('Deze Bouwbron is niet beschikbaar.');openModal('new-source',null,{sourceDraft:{provider:'bouwberichten',name:'',filterUrl:source.filterUrl||'',url:source.url||'https://portal.bouwberichten.nl/projecten'}});break;}
-   case'delete-source':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bronnen verwijderen.');if(!activeSources().some(s=>s.id===id))throw Error('Deze bron is al verwijderd.');openModal('delete-source',id);break;}
-   case'confirm-delete-source':{if(!isChief()||ui.modal?.type!=='delete-source'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.delete',{id});if(!state.leads.some(l=>leadMatchesSource(l,id))){if(ui.source===id)ui.source='all';if(ui.reportSource===id)ui.reportSource='all';}ui.modal=null;render();toast('Bron verwijderd. Bestaande leads en opvolging blijven behouden.');break;}
-   case'edit-company':{const c=state.companies.find(item=>item.id===id);if(!c||!canManage()||!isChief()&&c.id!==currentUser().companyId)throw Error('Je kunt dit bedrijf niet bewerken.');if(isChief()&&isNavigationAdmin(currentUser()))await openCompanyInstallation({id,api,refresh:()=>refreshState(ui.companyId,{force:true}),notify:toast});else openModal(a,id);break;}
+   case'disconnect-source-scraper':{if(!canManageSources()||!leadSources().find(s=>s.id===id)?.scraper?.configured)throw Error('Er is geen opgeslagen bronlogin om te verwijderen.');openModal('source-scraper-disconnect',id);break;}
+   case'confirm-disconnect-source-scraper':{if(!canManageSources()||ui.modal?.type!=='source-scraper-disconnect'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.scraper.disconnect',{id});ui.modal={type:'source-scraper',id};render();toast('Bronlogin verwijderd. Automatisch ophalen is gestopt.');break;}
+   case'source-import':{if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan imports instellen.');if(!leadSources().some(s=>s.id===id))throw Error('Deze bron kan geen leads importeren.');openModal('source-import',id);break;}
+   case'rotate-source-import':{if(!canManageSources()||ui.modal?.type!=='source-import'||ui.modal.id!==id)return;target.disabled=true;target.setAttribute('aria-busy','true');const response=await mutate('source.import.rotate',{id}),details=response.result||{};if(!details.importToken)throw Error('Het token is gemaakt, maar kon niet worden getoond. Maak een nieuw token.');ui.modal={type:'source-import',id,importToken:details.importToken,importUrl:details.importUrl};render();toast('Importtoken gemaakt. Kopieer en bewaar het nu bij je connector.');break;}
+   case'toggle-source-import':{if(!canManageSources()||ui.modal?.type!=='source-import'||ui.modal.id!==id)return;const source=leadSources().find(s=>s.id===id);if(!source?.importConfigured)throw Error('Maak eerst een importtoken.');target.disabled=true;const enabled=!source.importEnabled;await mutate('source.import.toggle',{id,enabled});render();toast(enabled?'Import hervat. Je connector kan weer leads aanleveren.':'Import gepauzeerd. Bestaande leads blijven behouden.');break;}
+   case'revoke-source-import':{if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan importtokens intrekken.');if(!leadSources().find(s=>s.id===id)?.importConfigured)throw Error('Er is geen importtoken om in te trekken.');openModal('source-import-revoke',id);break;}
+   case'confirm-revoke-source-import':{if(!canManageSources()||ui.modal?.type!=='source-import-revoke'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.import.revoke',{id});ui.modal={type:'source-import',id};render();toast('Importtoken ingetrokken. De connector kan niet meer importeren.');break;}
+   case'copy-import-url':case'copy-import-token':{if(!canManageSources()||ui.modal?.type!=='source-import')return;const field=$(a==='copy-import-token'?'#source-import-token':'#source-import-url');if(!field?.value)return;field.focus();field.select();try{await navigator.clipboard.writeText(field.value);toast(a==='copy-import-token'?'Importtoken gekopieerd. Bewaar het veilig bij je connector.':'Importadres gekopieerd.');}catch{toast('Het veld is geselecteerd. Kopieer de tekst met Ctrl+C.','amber');}break;}
+   case'new-source-filter':{if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan bronnen toevoegen.');const source=leadSources().find(s=>s.id===id&&sourceProvider(s)==='bouwberichten');if(!source)throw Error('Deze Bouwbron is niet beschikbaar.');openModal('new-source',null,{sourceDraft:{provider:'bouwberichten',name:'',filterUrl:source.filterUrl||'',url:source.url||'https://portal.bouwberichten.nl/projecten'}});break;}
+   case'delete-source':{if(!canManageSources())throw Error('Alleen de hoofdbeheerder kan bronnen verwijderen.');if(!activeSources().some(s=>s.id===id))throw Error('Deze bron is al verwijderd.');openModal('delete-source',id);break;}
+   case'confirm-delete-source':{if(!canManageSources()||ui.modal?.type!=='delete-source'||ui.modal.id!==id)return;target.disabled=true;await mutate('source.delete',{id});if(!state.leads.some(l=>leadMatchesSource(l,id))){if(ui.source===id)ui.source='all';if(ui.reportSource===id)ui.reportSource='all';}ui.modal=null;render();toast('Bron verwijderd. Bestaande leads en opvolging blijven behouden.');break;}
+   case'edit-company':{const c=state.companies.find(item=>item.id===id);if(!c||!canManage()||!isChief()&&c.id!==currentUser().companyId&&!can(currentUser(),'admin.companies',c.id))throw Error('Je kunt dit bedrijf niet bewerken.');if(isChief()&&isNavigationAdmin(currentUser()))await openCompanyInstallation({id,api,refresh:()=>refreshState(ui.companyId,{force:true}),notify:toast});else openModal(a,id);break;}
    case'delete-company':{if(!isChief())throw Error('Alleen de hoofdbeheerder kan bedrijven verwijderen.');if(!state.companies.some(c=>c.id===id))throw Error('Dit bedrijf is al verwijderd.');if(companyUsers(id).length)throw Error('Koppel eerst alle gebruikers aan een ander bedrijf.');openModal(a,id);break;}
    case'confirm-delete-company':{if(!isChief()||ui.modal?.type!=='delete-company'||ui.modal.id!==id)return;const wasActive=ui.companyId===id;target.disabled=true;target.setAttribute('aria-busy','true');await mutate('company.delete',{companyId:id,confirmed:true});ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;if(wasActive)resetFilters();if(ui.adminCompany===id)ui.adminCompany='all';ui.adminReturn=null;render();toast('Bedrijf verwijderd. Eerdere activiteit en rapportages blijven bewaard.');break;}
    case'company-terms':void openCompanyTerms();break;case'remove-company-logo':if(ui.modal?.type==='edit-company'){ui.modal.logoDraft=null;ui.modal.logoDirty=true;ui.modal.logoError='';const fileInput=$('[data-company-logo]');if(fileInput)fileInput.value='';updateCompanyLogoPreview();}break;case'new-lead':openModal(a,null,{status:target.dataset.status});break;
@@ -2649,6 +2815,11 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('change',async e=>{
  if(loggingOut)return;const el=e.target;const activationForm=el.closest('#activation-form,#password-change-form');if(activationForm){updateActivationPasswordFeedback(activationForm,{editedField:el.name});return;}if(!state)return;
+ if(el.name?.startsWith('recipient-')&&el.form?.id==='document-rules-form'){
+  const group=el.closest('details');
+  if(group)group.querySelector('summary').textContent=[...group.querySelectorAll('input:checked')].map(i=>i.parentElement.textContent.trim()).join(', ')||'Geen ontvangers';
+  return;
+ }
  if(el.hasAttribute('data-menu-user')){if(!isNavigationAdmin(currentUser()))return;captureMenuPermissions();if(menuAccessDraft?.dirty&&!confirm('Je hebt niet-opgeslagen toegangsinstellingen. Wil je deze verlaten?')){el.value=menuAccessDraft.userId;return;}ui.menuAccessUser=el.value;menuAccessDraft=null;renderNavigationSettings();return;}
  if(el.hasAttribute('data-menu-permission')){captureMenuPermissions();return;}
  if(el.hasAttribute('data-callback-company')){if(!isChief()||!isAllCallbacks())return;if(el.value==='all'||state.companies.some(c=>c.id===el.value)){ui.callbackCompany=el.value;render();$('[data-callback-company]')?.focus();}return;}
@@ -2718,6 +2889,7 @@ document.addEventListener('paste',e=>{
 });
 document.addEventListener('invalid',e=>{const form=e.target.closest('#activation-form,#password-change-form');if(form)updateActivationPasswordFeedback(form,{submitted:true});},true);
 document.addEventListener('submit',async e=>{
+ if(e.target.closest?.('[data-notification-rules]'))return;
  e.preventDefault();if(loggingOut)return;const form=e.target;
  if(['navigation-order-form','navigation-access-form'].includes(form.id)){await saveNavigationSettings(form);return;}
  if(form.id==='user-document-form'){
@@ -2730,7 +2902,7 @@ document.addEventListener('submit',async e=>{
   }catch(error){if(ui.modal===m)toast(error.message,'amber');}finally{m.busy=false;if(submit.isConnected)submit.disabled=false;}return;
  }
  if(form.id==='document-rules-form'){
-  const data=new FormData(form),rules=Object.fromEntries(dossierRoles.map(role=>[role,{days:Number(data.get('days-'+role)),recipients:data.getAll('recipient-'+role)}]));
+  const data=new FormData(form),rules=Object.fromEntries(Object.keys(state.documentRules).map(role=>[role,{days:Number(data.get('days-'+role)),recipients:data.getAll('recipient-'+role)}]));
   rules.beheerder.companyId=data.get('globalCompanyId')||null;
   const submit=form.querySelector('[type="submit"]');if(submit.disabled)return;submit.disabled=true;
   try{await api('/api/user-dossier-settings',{method:'POST',body:{rules}});await refreshState(ui.companyId,{force:true});toast('Meldingsinstellingen opgeslagen.');}catch(error){toast(error.message,'amber');}finally{if(submit.isConnected)submit.disabled=false;}return;
@@ -2761,7 +2933,7 @@ document.addEventListener('submit',async e=>{
    case'call-outcome-form':response=await mutate('call.record',{leadId:data.leadId,outcome:data.outcome,person:data.person,detail:data.detail,...data.callId&&{callId:data.callId}});break;
    case'columns-form':response=await mutate('columns.update',{columns:company().columns.map(c=>({id:c.id,name:data['col-'+c.id].trim()})),newColumn:data.newColumn.trim()});break;
    case'company-form':response=await mutate('company.create',{name:data.name.trim()});break;case'company-edit-form':{const m=ui.modal;if(m?.logoBusy)throw Error('Wacht tot het logo is voorbereid.');const payload={companyId:data.companyId,name:data.name.trim()};if(m?.logoDirty)payload.logoDataUrl=m.logoDraft;response=await mutate('company.update',payload);break;}
-   case'invite-form':response=await mutate('invitation.create',data);break;
+   case'invite-form':response=await mutate('invitation.create',{...data,central:true});break;
    case'user-access-form':{
     const sections=Object.fromEntries([...form.querySelectorAll('input[name="section"]')].map(input=>[input.value,input.checked]));
     response=await mutate('user.access',{userId:data.userId,sections});break;
@@ -2799,18 +2971,31 @@ document.addEventListener('drop',async e=>{
 });
 document.addEventListener('dragend',()=>{suppressCardClickUntil=Date.now()+250;dragged=null;document.querySelectorAll('[data-drag-over]').forEach(e=>delete e.dataset.dragOver);});
 document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(closeRailPanel(true)){e.preventDefault();return;}if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea'),...document.querySelectorAll('#toast-root .toast-close')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
-window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){closeRailPanel();adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
+window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){if(ui.route==='notifications'&&!notificationRules.mayLeave()){location.hash=ui.route;return;}closeRailPanel();adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
  loggingOut=false;authGeneration++;refreshVersion++;session=null;state=null;ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;transient=[];
  renderAuth();void initialize();
 });
 
-function csv(name,rows){const cell=v=>{let value=String(v??'');if(/^[=+\-@\t\r]/.test(value))value="'"+value;return '"'+value.replace(/"/g,'""')+'"';};const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);toast('Je export is klaargezet als CSV-bestand.');}
+function csv(name,rows){if(!may('leads.export',company().id))throw Error('Je mag deze gegevens niet exporteren.');const cell=v=>{let value=String(v??'');if(/^[=+\-@\t\r]/.test(value))value="'"+value;return '"'+value.replace(/"/g,'""')+'"';};const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);toast('Je export is klaargezet als CSV-bestand.');}
 function exportLeads(){csv(`bouwberichten-${ui.route==='calls'?'bellijst':'leads'}.csv`,[['Project','Organisatie','Plaats','Start bouw','Oplevering','Bron','Contact','Telefoon','E-mail','Status','Prioriteit','Verkoper','Toezegging','Klaar voor calculatie','Nu belbaar'],...filteredLeads().map(l=>{const w=work(l);return[l.title,l.organization,l.city,l.projectDetails?.scheduleStart||'',l.projectDetails?.scheduleEnd||'',leadSourceIds(l).map(sourceName).join(' · '),l.contact,l.phone,l.email,statusName(w.status),priorityNames[w.priority],userName(w.ownerId),w.commitment?'Ja':'Nee',w.calculation?'Ja':'Nee',eligible(l).allowed?'Ja':'Nee'];})]);}
 function exportReport(){const cid=isChief()?(ui.reportCompany==='current'?company().id:ui.reportCompany):company().id;const rows=reportRows(state,{companyId:cid,sellerId:ui.reportSeller,source:ui.reportSource,from:ui.reportFrom,to:ui.reportTo});csv('bouwberichten-conversierapport.csv',[['Bedrijf','Verkoper','Bron','Toegewezen leads','Gebeld','Toezeggingen','Calculaties','Conversie (%)'],...rows.map(r=>[r.companyName,r.sellerName,reportSourceLabel(r),r.total,r.contacted,r.commitments,r.calculations,Math.round(r.conversion)])]);}
 initialize();
 setInterval(tickControlekamer,1000);
+// Herlees de rechten van actieve sessies. Een geopend concept blijft staan
+// zolang de gebruiker toegang heeft en de rechten niet zijn gewijzigd.
+async function updateOpenSession(fast){
+ if(document.hidden||loggingOut||!session?.authenticated||!state||session.passwordChangeRequired||isControlekamer())return;
+ if(fast&&ui.modal?.type!=='source-scraper')return;
+ try{
+  const revision=state.roleAdmin?.revision;
+  await refreshState(ui.companyId,{preserveEditing:true,renderPage:!fast&&ui.route!=='roles'});
+  if(ui.route==='roles'&&revision!==state?.roleAdmin?.revision&&!rolesEditor.isEditing()&&canOpenRoute('roles'))await rolesEditor.load();
+ }catch(error){if(error.status===401)return;}
+}
+setInterval(()=>updateOpenSession(false),30000);
+setInterval(()=>updateOpenSession(true),10000);
 
 
 document.addEventListener('click',async event=>{

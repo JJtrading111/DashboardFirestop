@@ -1,3 +1,4 @@
+import {can} from '../public/permissions.mjs';
 import {hasRouteAccess,isNavigationAdmin} from '../public/model.mjs';
 import {addWorkdays,callDay} from '../public/call-list-rules.mjs';
 
@@ -5,7 +6,7 @@ export function preparationAttention({db,readState,canCalculate,fail,now=()=>Dat
  db.exec(`CREATE TABLE IF NOT EXISTS preparation_calculators(company TEXT PRIMARY KEY,user TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS preparation_attention(preparation TEXT PRIMARY KEY,assigned_user TEXT NOT NULL,assigned_at INTEGER NOT NULL,seen_at INTEGER,reviewed_at INTEGER);`);
  const all=(sql,...p)=>db.prepare(sql).all(...p),one=(sql,...p)=>db.prepare(sql).get(...p),run=(sql,...p)=>db.prepare(sql).run(...p);
- const eligible=(user,company)=>user?.status==='actief'&&hasRouteAccess(user,'nieuw')&&canCalculate(user,company);
+ const eligible=(user,company)=>user?.status==='actief'&&(user.rbac?can(user,'menu.nieuw',company)&&can(user,'calculator.editOwn',company):hasRouteAccess(user,'nieuw'))&&canCalculate(user,company);
  function sync(){
   const state=readState(),configured=new Map(all('SELECT company,user FROM preparation_calculators').map(c=>[c.company,c.user]));
   const rows=all("SELECT id,company,calculatorId,createdAt FROM calculation_preparations WHERE deletedAt IS NULL AND offerId IS NULL AND status='wachten_op_stukken'");

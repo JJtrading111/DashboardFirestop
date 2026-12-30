@@ -107,9 +107,9 @@ function openOfferDirectoryDialog(parent,{fields,name,customer,api,onSelect}){
   return dialog;
 }
 
-export function mountCustomers(root, {api}) {
+export function mountCustomers(root, {api,editable=true}) {
   let data, selected, editingContact, busy = false, loading = false;
-  root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klanten bestand</h1><p>Beheer klantbedrijven en hun contactpersonen.</p></div>
+  root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klantenbestand</h1><p>${editable?'Beheer klantbedrijven en hun contactpersonen.':'Bekijk klantbedrijven en hun contactpersonen.'}</p></div>
     <button class="button primary" type="button" data-customer-new hidden>Nieuwe klant</button></div>
     <section class="panel customer-list">
       <div class="toolbar customer-toolbar"><input type="search" aria-label="Zoek een klant" placeholder="Zoek op naam, adres, KvK of e-mailadres"></div>
@@ -126,7 +126,7 @@ export function mountCustomers(root, {api}) {
     const rows = data.customers.filter(customer => !query ||
       Object.values(customer.values).some(value => String(value ?? '').toLocaleLowerCase('nl-NL').includes(query)));
     rows.sort((a,b) => ordered.compare(a.values.name,b.values.name));
-    newButton.hidden = false;
+    newButton.hidden = !editable;
     message.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? 'klant' : 'klanten'}` :
       (query ? 'Geen klanten gevonden.' : 'Er zijn nog geen klanten toegevoegd.');
     table.innerHTML = rows.length ? `<table><thead><tr>${columns.map(column => `<th scope="col">${escape(column.label)}</th>`).join('')}<th scope="col">Contactpersonen</th></tr></thead><tbody>
@@ -183,6 +183,10 @@ export function mountCustomers(root, {api}) {
       </form><div data-customer-contacts></div><p class="customer-feedback" role="status"></p>
       ${customer ? '<footer class="customer-dialog-footer"><button class="button secondary" type="button" data-customer-close>Klaar</button></footer>' : ''}`;
     drawContacts();
+    if (!editable) {
+      for (const field of dialog.querySelectorAll('input,textarea,select')) field.disabled=true;
+      for (const item of dialog.querySelectorAll('.customer-actions,.customer-field-buttons,[data-contact-new]')) item.remove();
+    }
   }
   function dialogMessage(text, error = false) {
     const feedback = dialog.querySelector('.customer-feedback');
@@ -284,6 +288,7 @@ export function mountCustomers(root, {api}) {
     const control = event.target.closest('button');
     if (!control || busy || !data) return;
     if (control.hasAttribute('data-customer-close')) { dialog.close(); return; }
+    if (!editable && !control.dataset.customerOpen) return;
     if (control.dataset.duplicateOpen) { void openMatchedRecord(control); return; }
     const customerId = control.dataset.customerOpen;
     if (customerId || control.hasAttribute('data-customer-new')) {
@@ -315,7 +320,7 @@ export function mountCustomers(root, {api}) {
   });
   root.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !editable) return;
     const form = event.target, fields = new FormData(form), submit = event.submitter ?? form.querySelector('[data-crm-save]');
     const contact = form.hasAttribute('data-contact-form');
     const item = contact ? editingContact : selected?.customer;

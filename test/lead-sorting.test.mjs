@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {loadFrontend} from './frontend-vm.mjs';
 import vm from 'node:vm';
 import * as model from '../public/model.mjs';
 
-const source=(await readFile(new URL('../public/app.mjs',import.meta.url),'utf8')).replace(/^import .*\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');
 const fields=['title','scheduleStart','scheduleEnd','source','priority','status','owner','followup'];
 function fixture(){
  const date='2026-11-20T12:00:00.000Z';
@@ -18,8 +17,8 @@ function fixture(){
  const values={a:{priority:'low',status:'done',ownerId:'zoe'},b:{priority:'high',status:'new',ownerId:'anna'},c:{priority:'medium',status:'follow',ownerId:null},d:{priority:'medium',status:'new',ownerId:'removed-user'}};
  for(const lead of leads)Object.assign(model.getWorkspace(state,'company',lead.id),values[lead.id]);
  const listeners=new Map(),focus=[];
- const context=vm.createContext({...model,URL,URLSearchParams,initialState:state,scrollX:0,scrollY:0,document:{querySelector:()=>null,addEventListener:(type,listener)=>listeners.set(type,listener),getElementById:id=>({focus:()=>focus.push(id)})},window:{addEventListener(){},scrollTo(){}},location:{hash:'#leads'},localStorage:{getItem:()=>null},setInterval:()=>0});
- vm.runInContext(source,context);
+ const context=vm.createContext({URL,URLSearchParams,initialState:state,scrollX:0,scrollY:0,document:{querySelector:()=>null,addEventListener:(type,listener)=>listeners.set(type,listener),getElementById:id=>id==='toast-root'?null:({focus:()=>focus.push(id)})},window:{addEventListener(){},scrollTo(){}},location:{hash:'#leads'},localStorage:{getItem:()=>null},setInterval:()=>0});
+ loadFrontend(context);
  const run=code=>vm.runInContext(code,context);
  run("state=initialState;ui.companyId='company';ui.userId='seller';ui.route='leads';render=()=>{};");
  const order=(field,direction='asc')=>{context.sortField=field;context.sortDirection=direction;return run('ui.projectDateSort={field:sortField,direction:sortDirection};filteredLeads().map(lead=>lead.id).join(",")');};

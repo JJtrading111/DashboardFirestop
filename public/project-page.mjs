@@ -1,64 +1,36 @@
+import {projectFigures} from './project-forecast.mjs';
+import {controlPage,controlStyles,showForecast,hoursRows} from './project-control-ui.mjs';
+export {projectFigures};
+
 
 const h=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const money=(value,whole=false)=>value==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR',minimumFractionDigits:whole?0:2,maximumFractionDigits:whole?0:2}).format(value/100);
 const num=value=>value==null?'—':new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format(value);
-const sum=values=>values.some(v=>v==null)?null:values.reduce((a,b)=>a+b,0);
-const minus=(a,b)=>a==null||b==null?null:a-b;
-const percent=(actual,budget)=>actual==null||budget==null||budget===0?null:actual/budget*100;
 const date=value=>value?new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'—';
-export function projectFigures(data){
-  const c=data.calculation,j=data.job,hrs=data.hours;
-  const extras=(data.extras||[]).filter(row=>!row.voided),extraCost=extras.reduce((n,r)=>n+r.cost,0),extraSale=extras.reduce((n,r)=>n+r.sale,0);
-  const materialBudget=c?.materialDetails?.totalCents??c?.materialCents??null;
-  const budgetHours=j.minutes==null?null:j.minutes/60,actualHours=hrs?.minutes==null?null:hrs.minutes/60;
-  const components=[
-    {name:'Uren',budget:c?.laborCents??null,actual:hrs?.laborCents??null,forecast:hrs?.laborCents??null,budgetUnits:budgetHours,actualUnits:actualHours},
-    {name:'Materiaal',budget:materialBudget,actual:null,forecast:materialBudget},
-    {name:'Meerwerk',budget:extraCost,actual:extraCost,forecast:extraCost},
-    {name:'Overige kosten',budget:c?.otherCents??null,actual:null,forecast:c?.otherCents??null}
-  ];
-  const totalBudget=sum(components.map(r=>r.budget)),actualCost=sum(components.map(r=>r.actual)),forecastCost=sum([materialBudget,hrs?.laborCents??null,extraCost]);
-  const projectTotal=j.acceptedCents==null?null:j.acceptedCents+extraSale,result=minus(projectTotal,forecastCost);
-  const resultBudget=sum([materialBudget,c?.laborCents??null,extraCost]),resultDelta=minus(resultBudget,forecastCost);
-  const invoiced=data.invoices?data.invoices.filter(row=>!row.voided).reduce((total,row)=>total+row.cents,0):null;
-  const invoiceBase=j.acceptedCents??null,outstanding=minus(invoiceBase,invoiced),invoicePercent=percent(invoiced,invoiceBase);
-  return {resultDelta,extraCost,extraSale,extraCount:extras.length,budgetHours,actualHours,components,totalBudget,actualCost,forecastCost,projectTotal,result,invoiced,invoiceBase,outstanding,invoicePercent,margin:percent(result,projectTotal)};
-}
-function bar(actual,budget){
-  const value=percent(actual,budget),width=value==null?0:Math.max(0,Math.min(100,value));
-  return '<div class="pd-bar'+(value>100?' over':'')+'" aria-hidden="true"><span style="width:'+width+'%"></span></div>';
-}
-function budgetCard(title,budget,actual,forecast,unit){
-  const format=value=>unit==='u'?(value==null?'—':num(value)+' u'):money(value);
-  const pct=percent(actual,budget),delta=minus(forecast,budget);
-  const prognosis=forecast==null||delta==null?'Prognose —':'Prognose '+format(forecast)+', '+(delta===0?'gelijk aan budget':format(Math.abs(delta))+(delta>0?' boven budget':' onder budget'));
-  return '<section class="pd-card"><header><h2>'+title+'</h2><span class="pd-percent">'+(pct==null?'—':Math.round(pct)+'%')+'</span></header><div class="pd-three">'+
-    [['Budget',budget],['Gerealiseerd',actual],['Restant',minus(budget,actual)]].map(([label,v])=>'<div><small>'+label+'</small><strong>'+format(v)+'</strong></div>').join('')+
-    '</div>'+bar(actual,budget)+'<p class="pd-prognosis'+(delta>0?' amber':'')+'">'+prognosis+'</p></section>';
-}
+const detailStatus=({job:j,control})=>control?.closedAt?'Financieel afgesloten':
+  j.projectStatus==='Afgerond'?'Technisch gereed':j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
+
 export function projectPage(data,company,tab='Overzicht'){
   const j=data.job,c=data.calculation,f=projectFigures(data),number=(j.projectNumber??c?.number)||'—';
-  const status=j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
+  const edit=!data.control?.closedAt&&(data.projectRights?.edit??data.canPlan),complete=!data.control?.closedAt&&(data.projectRights?.complete??data.canPlan);
+  const status=detailStatus(data);
   const color={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'}[company.toLowerCase()]||'#56606E';
   const address=[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||'—';
   const planning='/uren/?tab=planning&project='+encodeURIComponent(j.id);
-  const table=f.components.map(r=>{
-    const pct=percent(r.actual,r.budget);
-    return '<tr><th scope="row">'+r.name+'</th><td>'+money(r.budget)+(r.name==='Uren'?'<small>'+num(f.budgetHours)+' u</small>':'')+'</td><td>'+money(r.actual)+(r.name==='Uren'?'<small>'+num(f.actualHours)+' u</small>':'')+'</td><td>'+money(minus(r.budget,r.actual))+(r.name==='Uren'?'<small>'+num(minus(f.budgetHours,f.actualHours))+' u</small>':'')+'</td><td><div class="pd-consumption">'+bar(r.actual,r.budget)+'<span>'+(pct==null?'—':Math.round(pct)+'%')+'</span></div></td></tr>';
-  }).join('');
-  return '<style>'+styles+'</style><section class="offers-page project-detail"><nav class="pd-breadcrumb" aria-label="Kruimelpad"><button type="button" data-project-back>Projecten</button> › Project '+h(number)+'</nav>'+
+  const tabs=['Overzicht',...(showForecast(data)?['Prognose']:[]),'Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Materiaal','Notities','Logboek'].filter(name=>!(
+    data.projectRights&&(!data.projectRights.hours&&['Uren','Afspraken'].includes(name)||!data.projectRights.sale&&name==='Facturatie'||!data.projectRights.purchase&&name==='Materiaal')));
+  if(!tabs.includes(tab))tab='Overzicht';
+  return '<style>'+styles+controlStyles+'</style><section class="offers-page project-detail"><nav class="pd-breadcrumb" aria-label="Kruimelpad"><button type="button" data-project-back>Projecten</button> › Project '+h(number)+'</nav>'+
     '<header class="pd-heading"><div><div class="pd-eyebrow">Project '+h(number)+' <span class="pd-status">'+h(status)+'</span></div><h1>'+h(j.name)+'</h1></div><div class="pd-actions">'+
-    (data.canHours?'<a class="offers-primary" href="'+h(planning)+'">Inplannen</a>':'')+
-    (data.canPlan?'<details class="pd-action-menu"><summary>Acties</summary><div><button type="button" data-project-status-change="Ingepland">Ingepland</button><button type="button" data-project-status-change="In uitvoering">In uitvoering zetten</button><button type="button" data-project-status-change="Afgerond">Afronden</button></div></details>':'')+'</div></header>'+
-    '<div class="pd-meta"><span><i style="background:'+color+'"></i>'+h(company)+'</span><span>♙ '+h(j.customer||j.winner||'—')+'</span><span>⌖ '+h(address)+'</span><span>Uitvoerder —</span><span>Start '+date(data.hours?.start)+'</span></div>'+
-    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+['Overzicht','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Materiaal','Notities','Logboek'].map(name=>'<button type="button" '+(name===tab?'aria-current="page" ':'')+(['Overzicht','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Logboek','Notities','Materiaal'].includes(name)?'aria-label="'+name+'" data-project-tab="'+name+'"':'disabled')+'>'+name+(name==='Meerwerk'&&f.extraCount?'<span class="pd-tab-count">'+f.extraCount+'</span>':'')+(name==='Notities'&&((data.notes?.length||0)+(data.offerNotes?.length||0))?'<span class="pd-tab-count">'+((data.notes?.length||0)+(data.offerNotes?.length||0))+'</span>':'')+'</button>').join('')+'</nav>'+
+    (data.canHours&&!data.control?.closedAt?'<a class="offers-primary" href="'+h(planning)+'">Inplannen</a>':'')+
+    (edit||complete&&j.projectStatus!=='Afgerond'?'<details class="pd-action-menu"><summary>Acties</summary><div>'+(edit?'<button type="button" data-project-status-change="Ingepland">Ingepland</button><button type="button" data-project-status-change="In uitvoering">In uitvoering zetten</button>':'')+(complete&&j.projectStatus!=='Afgerond'?'<button type="button" data-project-status-change="Afgerond">Technisch gereed melden</button>':'')+'</div></details>':'')+'</div></header>'+
+    '<div class="pd-meta"><span><i style="background:'+color+'"></i>'+h(company)+'</span><span>♙ '+h(j.customer||j.winner||'—')+'</span><span>⌖ '+h(address)+'</span><span>Projectleider '+h(f.ownerName||'—')+'</span><span>Start '+date(data.hours?.start)+'</span></div>'+
+    '<nav class="pd-tabs" aria-label="Projecttabbladen">'+tabs.map(name=>{
+      const count=name==='Meerwerk'?f.extraCount:name==='Notities'?(data.notes?.length||0)+(data.offerNotes?.length||0):name==='Prognose'?f.risks?.length:0;
+      return '<button type="button" '+(name===tab?'aria-current="page" ':'')+'aria-label="'+name+'" data-project-tab="'+name+'">'+name+(count?'<span class="pd-tab-count">'+count+'</span>':'')+'</button>';
+    }).join('')+'</nav><p data-control-notice tabindex="-1" role="status"></p>'+
     (data.calculationError?'<div role="status"><p>'+h(data.calculationError)+'</p><button class="offers-primary" type="button" data-project-retry>Opnieuw laden</button></div>':'')+
-    (tab==='Overzicht'?'<section class="pd-card pd-financial"><div class="pd-equation"><div><small>Aanneemsom</small><strong>'+money(j.acceptedCents)+'</strong></div><span>+</span><div><small>Meerwerk</small><strong>'+money(f.extraSale)+'</strong></div><span>=</span><div class="pd-project-total"><small>Projecttotaal</small><strong>'+money(f.projectTotal)+'</strong></div></div>'+
-    '<div class="pd-invoicing"><div><span>Gefactureerd · '+(f.invoicePercent==null?'—':Math.round(f.invoicePercent)+'%')+'<strong>'+money(f.invoiced)+'</strong></span><span>Openstaand<strong>'+money(f.outstanding)+'</strong></span></div>'+bar(f.invoiced,f.invoiceBase)+'</div></section>'+
-    '<div class="pd-grid-three">'+budgetCard('Uren',f.budgetHours,f.actualHours,f.budgetHours,'u')+budgetCard('Materiaal',c?.materialDetails?.totalCents??c?.materialCents??null,null,c?.materialDetails?.totalCents??c?.materialCents??null,'eur')+
-    '<section class="pd-card pd-result"><h2>Projectresultaat (prognose)</h2><div class="pd-result-values"><strong>'+money(f.result)+'</strong><span>'+ (f.margin==null?'—':f.margin.toFixed(1).replace('.',',')+'%')+'</span></div><p>Verwachte kosten <b>'+money(f.forecastCost)+'</b></p><p>Ten opzichte van begroot <b>'+(f.resultDelta==null?'—':f.resultDelta===0?'gelijk':money(Math.abs(f.resultDelta))+(f.resultDelta>0?' hoger':' lager'))+'</b></p><small>Materiaal uit de calculatie + geregistreerde uren × het bijbehorende ZZP-uurtarief uit Uren + ingevoerde meerwerkkosten. Vergelijking met begrote materiaal- en urenkosten. Ontbrekende bedragen of tarieven blijven onbekend.</small></section></div>'+
-    '<div class="pd-grid-two"><section class="pd-card pd-costs"><header><div><h2>Kostenoverzicht</h2><p>realisatie tegenover budget</p></div></header><div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Budget</th><th>Realisatie</th><th>Restant</th><th>Verbruikt</th></tr></thead><tbody>'+table+'</tbody><tfoot><tr><th>Totaal kosten</th><td>'+money(f.totalBudget)+'</td><td>'+money(f.actualCost)+'</td><td>'+money(minus(f.totalBudget,f.actualCost))+'</td><td>—</td></tr></tfoot></table></div></section>'+
-    '<section class="pd-card"><header><div><h2>Voortgang tegenover budget</h2><p>kosten, opgeteld per week</p></div><small>Realisatie · Budget</small></header><div class="pd-chart-empty">—<p>Weekgegevens voor geplande en gerealiseerde kosten zijn nog niet beschikbaar.</p></div></section></div>':projectTab(data,company,tab))+'</section>';
+    (tab==='Overzicht'||tab==='Prognose'?controlPage(data,f,tab==='Overzicht'):projectTab(data,company,tab))+'</section>';
 }
 
 function projectTab(data,company,tab){
@@ -66,13 +38,13 @@ function projectTab(data,company,tab){
   const item=(label,value)=>'<div class="'+(['Omschrijving','Werkadres'].includes(label)?'pd-info-wide':'')+'"><dt>'+label+'</dt><dd>'+h(value??'—')+'</dd></div>';
   if(tab==='Projectinfo'){
     return '<section class="pd-card pd-info-panel"><header><h2>Projectgegevens</h2>'+
-      (data.canPlan?'<button type="button" class="offers-primary" data-project-info-edit>Gegevens wijzigen</button>':'')+'</header><dl class="pd-info pd-info-read">'+
+      (!data.control?.closedAt&&(data.projectRights?.edit??data.canPlan)?'<button type="button" class="offers-primary" data-project-info-edit>Gegevens wijzigen</button>':'')+'</header><dl class="pd-info pd-info-read">'+
       item('Projectnummer',(j.projectNumber??data.calculation?.number)||null)+item('Projectnaam',j.name)+item('Bedrijf',company)+
-      item('Opdrachtgever',j.customer||j.winner)+item('Status',j.projectStatus||(j.planned?'Ingepland':'Aan te maken'))+item('Startdatum werk',date(hours?.start))+
+      item('Opdrachtgever',j.customer||j.winner)+item('Status',detailStatus(data))+item('Startdatum werk',date(hours?.start))+
       item('Werkadres',[j.street,j.number,j.zip,j.city].filter(Boolean).join(' ')||null)+item('Omschrijving',(j.projectDescription??data.calculation?.description)||null)+'</dl>'+
       ((data.purchaseOrders||[]).length?'<section class="pd-note"><h3>Inkooporder</h3><ul>'+data.purchaseOrders.map(file=>'<li><a href="/api/steel/purchase-order?job='+encodeURIComponent(j.id)+'&amp;id='+encodeURIComponent(file.id)+'">'+h(file.name)+'</a> · '+h(file.actor)+'</li>').join('')+'</ul></section>':'')+
       (data.canHours?'<div class="pd-info-footer"><a href="/uren/?tab=planning&amp;project='+encodeURIComponent(j.id)+'">Planning openen in Uren</a></div>':'')+
-      (data.canPlan?projectInfoForm(data):'')+'</section>';
+      (!data.control?.closedAt&&(data.projectRights?.edit??data.canPlan)?projectInfoForm(data):'')+'</section>';
   }
   if(tab==='Afspraken'){
     const rows=hours?.appointments||[];
@@ -84,15 +56,9 @@ function projectTab(data,company,tab){
   }
   if(tab==='Meerwerk')return extraTab(data);
   if(tab==='Facturatie')return invoiceTab(data);
-  if(tab==='Uren'){
-    const rows=(hours?.records||[]).map(row=>'<tr><td>'+date(row.work_day)+'</td><td>'+h(row.worker||'—')+'</td><td>'+num(row.minutes/60)+' u</td><td>'+money(row.rate)+'</td><td>'+money(row.rate==null?null:Math.round(row.minutes*row.rate/60))+'</td></tr>').join('');
-    return '<section class="pd-card pd-costs"><header><div><h2>Uren van dit project</h2><p>'+num(hours?.minutes==null?null:hours.minutes/60)+' u geregistreerd</p></div>'+
-      (data.canHours?'<a class="offers-primary" href="/uren/?tab=planning&amp;project='+encodeURIComponent(j.id)+'">Open project in Uren</a>':'')+'</header>'+
-      '<div class="pd-table-scroll"><table><thead><tr><th>Werkdag</th><th>Medewerker</th><th>Uren</th><th>Uurtarief</th><th>Kosten</th></tr></thead><tbody>'+
-      (rows||'<tr><td colspan="5">Nog geen afgeronde urenregistraties voor dit project.</td></tr>')+'</tbody></table></div></section>';
-  }
+  if(tab==='Uren')return hoursRows(data);
   if(tab==='Logboek'){
-    const events=[...(data.logbook||[]).map(row=>({...row,source:'Project / offertetraject'})),...(hours?.logs||[]).map(row=>({...row,source:'Uren'})),...(data.calculation?.activity||[]).map(row=>({...row,event:row.event+(row.count>1?' ('+row.count+'×)':''),source:'Calculatie'}))].sort((a,b)=>b.at-a.at);
+    const events=[...(data.control?.history||[]).map(row=>({...row,source:'Projectbewaking'})),...(data.logbook||[]).map(row=>({...row,source:'Project / offertetraject'})),...(hours?.logs||[]).map(row=>({...row,source:'Uren'})),...(data.calculation?.activity||[]).map(row=>({...row,event:row.event+(row.count>1?' ('+row.count+'×)':''),source:'Calculatie'}))].sort((a,b)=>b.at-a.at);
     const format=new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Amsterdam'});
     return '<section class="pd-card"><header><h2>Logboek</h2></header><ol class="pd-log">'+events.map(row=>'<li><div><strong>'+h(row.event)+'</strong><p>'+h(row.actor||'—')+' · '+h(row.source)+'</p></div><time>'+h(format.format(row.at))+'</time></li>').join('')+'</ol>'+(events.length?'':'<p>Nog geen vastgelegde wijzigingen voor dit project.</p>')+'</section>';
   }
@@ -100,7 +66,7 @@ function projectTab(data,company,tab){
     const format=new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Amsterdam'});
     return '<div class="pd-grid-two"><section class="pd-card"><header><h2>Notities uit het offertetraject</h2></header>'+
       ((data.offerNotes||[]).map(row=>'<article class="pd-note"><small>'+h(row.label)+'</small><p>'+h(row.body)+'</p></article>').join('')||'<p>Geen notities uit het offertetraject.</p>')+
-      '</section><section class="pd-card"><header><h2>Interne projectnotities</h2></header><form data-project-note-form><label for="project-note">Nieuwe interne notitie</label><textarea id="project-note" name="note" required maxlength="5000" rows="4"></textarea><p data-project-note-error role="alert"></p><button class="offers-primary" type="submit">Notitie opslaan</button></form>'+
+      '</section><section class="pd-card"><header><h2>Interne projectnotities</h2></header>'+(data.projectRights?.edit===false?'':'<form data-project-note-form><label for="project-note">Nieuwe interne notitie</label><textarea id="project-note" name="note" required maxlength="5000" rows="4"></textarea><p data-project-note-error role="alert"></p><button class="offers-primary" type="submit">Notitie opslaan</button></form>')+
       (data.notes||[]).map(row=>'<article class="pd-note"><small>'+h(row.actor)+' · '+h(format.format(row.at))+'</small><p>'+h(row.body)+'</p></article>').join('')+'</section></div>';
   }
   if(tab==='Materiaal'){
@@ -123,13 +89,13 @@ function projectTab(data,company,tab){
 function projectInfoForm(data){
   const j=data.job,status=j.projectStatus||(j.planned?'Ingepland':'Aan te maken');
   const field=(label,key,value='',type='text',extra='')=>'<label>'+label+'<input name="'+key+'" value="'+h(value??'')+'" type="'+type+'" '+extra+'></label>';
-  const statuses=[...new Set([status,'Ingepland','In uitvoering','Afgerond'])];
+  const statuses=[...new Set([status,'Ingepland','In uitvoering',...(data.projectRights?.complete===false?[]:['Afgerond'])])];
   return '<dialog class="offers-dialog pd-info-editor pd-info-dialog" data-project-info-dialog aria-labelledby="pd-info-title"><header><div><h2 id="pd-info-title">Projectgegevens wijzigen</h2><p>'+h(j.name)+'</p></div><button type="button" class="offers-dismiss" data-project-info-cancel aria-label="Sluiten">×</button></header><form data-project-info-form>'+
     '<input type="hidden" name="version" value="'+h(data.infoVersion)+'"><div class="pd-info-form-grid">'+
     field('Projectnummer','number',j.projectNumber??data.calculation?.number,'text','maxlength="80"')+
     field('Projectnaam','name',j.name,'text','required maxlength="180"')+
     field('Opdrachtgever','customer',j.customer||j.winner||'','text','maxlength="180"')+
-    '<label>Status<select aria-label="Status" name="status">'+statuses.map(value=>'<option '+(value===status?'selected':'')+'>'+h(value)+'</option>').join('')+'</select></label></div>'+
+    '<label>Status<select aria-label="Status" name="status">'+statuses.map(value=>'<option value="'+h(value)+'" '+(value===status?'selected':'')+'>'+h(value==='Afgerond'?'Technisch gereed':value)+'</option>').join('')+'</select></label></div>'+
     '<label>Omschrijving<textarea aria-label="Omschrijving" name="description" rows="4" maxlength="5000">'+h(j.projectDescription??data.calculation?.description??'')+'</textarea></label>'+
     '<fieldset><legend>Werkadres</legend><div class="pd-info-form-grid">'+field('Straat','street',j.street,'text','maxlength="180"')+field('Huisnummer','houseNumber',j.number,'text','maxlength="180"')+
     field('Postcode','zip',j.zip,'text','maxlength="180"')+field('Plaats','city',j.city,'text','maxlength="180"')+'</div>'+
@@ -138,49 +104,86 @@ function projectInfoForm(data){
 }
 
 
+const financialStats=items=>'<div class="pd-invoice-stats">'+items.filter(Boolean).map(([label,value])=>'<div><small>'+h(label)+'</small><strong>'+money(value)+'</strong></div>').join('')+'</div>';
+const choices=(rows,id,label)=>rows.map(r=>'<option value="'+h(r.id)+'"'+(r.id===id?' selected':'')+'>'+h(label(r))+'</option>').join('');
+const inputPrice=n=>n==null?'':String(n/100).replace('.',',');
 function extraTab(data){
-  const f=projectFigures(data),rows=data.extras||[],files=data.projectFiles||[];
-  return '<section class="pd-card pd-invoices"><header><div><h2>Meerwerk</h2><p>Kosten en klantbedragen per regel · excl. btw</p></div>'+
-    (data.canPlan?'<button type="button" class="offers-primary" data-extra-new>Regel toevoegen</button>':'')+'</header>'+
-    '<div class="pd-invoice-stats">'+[['Kosten',f.extraCost],['Klantbedrag',f.extraSale],['Resultaat meerwerk',f.extraSale-f.extraCost]].map(([label,value])=>'<div><small>'+label+'</small><strong>'+money(value)+'</strong></div>').join('')+'</div>'+
-    '<div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Omschrijving</th><th>Kosten</th><th>Klantbedrag</th><th>Status</th><th>Acties</th></tr></thead><tbody>'+
-    (rows.map(row=>'<tr><td>'+h(row.kind)+'</td><td class="pd-invoice-note">'+h(row.description)+'<small>'+h(row.actor)+'</small></td><td>'+money(row.cost)+'</td><td>'+money(row.sale)+'</td><td>'+(row.voided?'Vervallen':'Actief')+'</td><td>'+
-      (data.canPlan?(row.voided?'<button type="button" data-extra-restore="'+h(row.id)+'">Herstellen</button>':'<button type="button" data-extra-edit="'+h(row.id)+'">Wijzigen</button><button type="button" data-extra-void="'+h(row.id)+'">Vervallen verklaren</button>'):'')+'</td></tr>').join('')||'<tr><td colspan="6">Nog geen meerwerkregels toegevoegd.</td></tr>')+
-    '</tbody></table></div><p data-extra-error role="alert"></p>'+
-    '<dialog class="offers-dialog pd-invoice-dialog" data-extra-dialog aria-labelledby="pd-extra-title"></dialog></section>'+
-    '<section class="pd-card pd-extra-files"><header><h2>Meerwerk-PDF’s</h2></header>'+
-    (data.canPlan?'<form data-project-file-form><label>PDF toevoegen<input aria-label="PDF toevoegen" type="file" name="pdf" accept="application/pdf,.pdf" required></label><p>Maximaal 2,6 MB per PDF</p><p data-project-file-error role="alert"></p><button class="offers-primary" type="submit">PDF opslaan</button></form>':'')+
-    '<ul>'+files.map(row=>'<li><a href="/api/steel/project-file?job='+encodeURIComponent(data.job.id)+'&amp;id='+encodeURIComponent(row.id)+'">'+h(row.name)+'</a><small> · '+h(row.actor)+'</small></li>').join('')+'</ul></section>';
+  const f=projectFigures(data),rows=data.extras||[],files=data.projectFiles||[],r=data.projectRights;
+  const purchase=!r||r.purchase,sale=!r||r.sale;
+  const edit=!data.control?.closedAt&&(r?r.budgetEdit&&r.sale&&r.purchase:data.canPlan);
+  const items=rows.map(item=>{
+    const bill=data.invoices?.find(i=>i.id===item.invoiceId&&!i.voided);
+    const owner=data.control?.owners?.find(o=>o.id===item.ownerId);
+    const attachment=files.find(file=>file.id===item.fileId);
+    return `<tr><td>${h(item.kind)}</td>
+      <td class="pd-invoice-note">${h(item.description)}<small>${h(owner?.name||item.actor)}</small>${attachment?'<small>'+h(attachment.name)+'</small>':''}</td>
+      ${purchase?'<td>'+money(item.cost)+(item.costIncluded?'<small>Al geboekt</small>':'')+'</td>':''}${sale?'<td>'+money(item.sale)+'</td>':''}
+      <td>${item.voided?'Vervallen':item.approved?'Klantakkoord':'Wacht op akkoord'}${sale?'<small>'+h(item.approval)+'</small>':''}</td>
+      ${sale?'<td>'+h(bill?.number||item.term||'—')+'</td>':''}<td>
+      ${edit?(item.voided?`<button type="button" data-extra-restore="${h(item.id)}">Herstellen</button>`:`<button type="button" data-extra-edit="${h(item.id)}">Wijzigen</button><button type="button" data-extra-void="${h(item.id)}">Vervallen verklaren</button>`):''}
+      </td></tr>`;
+  }).join('');
+  return `<section class="pd-card pd-invoices"><header><div><h2>Meer- en minderwerk</h2><p>Alleen bevestigd werk telt mee in de omzet. Kosten tellen direct mee.</p></div>
+    ${edit?'<button type="button" class="offers-primary" data-extra-new>Regel toevoegen</button>':''}</header>
+    ${financialStats([purchase&&['Afzonderlijke kosten',f.extraCost],sale&&['Klantbedrag akkoord',f.extraSale],sale&&['Nog niet bevestigd',f.pendingSale]])}
+    <div class="pd-table-scroll"><table><thead><tr><th>Onderdeel</th><th>Omschrijving</th>${purchase?'<th>Kosten</th>':''}${sale?'<th>Klantbedrag</th>':''}<th>Status</th>${sale?'<th>Factuur of termijn</th>':''}<th>Acties</th></tr></thead><tbody>
+    ${items||'<tr><td colspan="7">Nog geen meerwerkregels toegevoegd.</td></tr>'}</tbody></table></div><p data-extra-error role="alert"></p>
+    <dialog class="offers-dialog pd-invoice-dialog" data-extra-dialog aria-labelledby="pd-extra-title"></dialog></section>
+    <section class="pd-card pd-extra-files"><header><h2>Foto’s en bijlagen</h2></header>
+    ${!data.control?.closedAt&&(data.projectRights?.edit??data.canPlan)?'<form data-project-file-form><label>Bijlage toevoegen<input aria-label="Bijlage toevoegen" type="file" name="pdf" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf" required></label><p>JPG, PNG of PDF tot 2,6 MB. Koppel het bestand daarna bij de meerwerkregel.</p><p data-project-file-error role="alert"></p><button class="offers-primary" type="submit">Bijlage opslaan</button></form>':''}
+    <ul>${files.map(file=>'<li><a href="/api/steel/project-file?job='+encodeURIComponent(data.job.id)+'&amp;id='+encodeURIComponent(file.id)+'">'+h(file.name)+'</a><small> · '+h(file.actor)+'</small></li>').join('')}</ul></section>`;
 }
-export function extraForm(row,id){
-  const field=(label,key,value)=>'<label>'+label+'<input aria-label="'+label+'" name="'+key+'" value="'+h(value)+'" type="text" required inputmode="decimal"></label>';
-  return '<header><h2 id="pd-extra-title">'+(row?'Meerwerkregel wijzigen':'Meerwerkregel toevoegen')+'</h2><button class="offers-dismiss" type="button" data-extra-close aria-label="Sluiten">×</button></header>'+
-    '<form data-extra-form><input type="hidden" name="extraId" value="'+h(row?.id||id)+'"><input type="hidden" name="revision" value="'+(row?.revision||0)+'">'+
-    '<label>Onderdeel<select name="kind" aria-label="Onderdeel">'+['Materiaal','Uren','Parkeerkosten','Overige kosten'].map(kind=>'<option '+(row?.kind===kind?'selected':'')+'>'+kind+'</option>').join('')+'</select></label>'+
-    '<label>Omschrijving<textarea name="description" aria-label="Omschrijving" required maxlength="1000" rows="3">'+h(row?.description||'')+'</textarea></label><div class="pd-info-form-grid">'+
-    field('Kosten excl. btw','cost',row?String(row.cost/100).replace('.',','):'')+field('Klantbedrag excl. btw','sale',row?String(row.sale/100).replace('.',','):'')+'</div><p data-extra-form-error role="alert"></p>'+
-    '<div class="pd-info-actions"><button type="button" data-extra-close>Annuleren</button><button type="submit" class="offers-primary">Meerwerk opslaan</button></div></form>';
+export function extraForm(row,id,data={}){
+  const invoices=(data.invoices||[]).filter(i=>!i.voided),files=data.projectFiles||[],owners=data.control?.owners||[];
+  return `<header><h2 id="pd-extra-title">${row?'Regel wijzigen':'Meer- of minderwerk toevoegen'}</h2><button class="offers-dismiss" type="button" data-extra-close aria-label="Sluiten">×</button></header>
+    <form data-extra-form><input type="hidden" name="extraId" value="${h(row?.id||id)}"><input type="hidden" name="revision" value="${h(row?.revision||0)}">
+    <div class="pd-info-form-grid"><label>Onderdeel<select name="kind">${['Materiaal','Uren','Parkeerkosten','Overige kosten'].map(kind=>'<option '+(row?.kind===kind?'selected':'')+'>'+kind+'</option>').join('')}</select></label>
+    <label>Verantwoordelijke<select name="ownerId"><option value="">Kies een medewerker</option>${choices(owners,row?.ownerId??data.control?.baseline?.ownerId,o=>o.name)}</select></label></div>
+    <label>Omschrijving<textarea name="description" required maxlength="1000" rows="2">${h(row?.description)}</textarea></label>
+    <div class="pd-info-form-grid"><label>Kosten excl. btw<input name="cost" inputmode="decimal" required value="${inputPrice(row?.cost)}"></label>
+    <label>Klantbedrag excl. btw<input name="sale" inputmode="decimal" required value="${inputPrice(row?.sale)}"></label></div>
+    <p class="pc-help">Gebruik een negatief klantbedrag voor minderwerk.</p>
+    <label class="pc-check"><input type="checkbox" name="costIncluded"${row?.costIncluded?' checked':''}>De kosten staan al in de geboekte uren of inkopen.</label>
+    <label>Foto of bijlage<select name="fileId"><option value="">Geen bijlage</option>${choices(files,row?.fileId,f=>f.name)}</select></label>
+    <label class="pc-check"><input type="checkbox" name="approved"${row?.approved?' checked':''}>De klant heeft akkoord gegeven.</label>
+    <label>Bewijs van klantakkoord<input name="approval" value="${h(row?.approval)}" maxlength="500" placeholder="Datum en verwijzing naar het akkoord"></label>
+    <div class="pd-info-form-grid"><label>Factuur<select name="invoiceId"><option value="">Nog geen factuur</option>${choices(invoices,row?.invoiceId,i=>i.number)}</select></label>
+    <label>Of facturatietermijn<input name="term" value="${h(row?.term)}" maxlength="180"></label></div>
+    <p class="pc-help">Koppel goedgekeurd werk aan een termijn of factuur. Vóór de financiële afsluiting is de definitieve factuur nodig.</p>
+    <p data-extra-form-error role="alert"></p>
+    <div class="pd-info-actions"><button type="button" data-extra-close>Annuleren</button><button type="submit" class="offers-primary">Regel opslaan</button></div></form>`;
 }
 
 function invoiceTab(data){
-  const f=projectFigures(data),rows=data.invoices||[];
-  return '<section class="pd-card pd-invoices"><header><div><h2>Facturatie</h2><p>Facturen bij dit project · bedragen excl. btw</p></div>'+
-    (data.canPlan?'<button type="button" class="offers-primary" data-invoice-new>Factuur registreren</button>':'')+'</header>'+
-    '<div class="pd-invoice-stats">'+[['Offertebedrag',f.invoiceBase],['Gefactureerd',f.invoiced],['Openstaand',f.outstanding]].map(([label,value])=>'<div><small>'+label+'</small><strong>'+money(value)+'</strong></div>').join('')+'</div>'+
-    '<div class="pd-table-scroll"><table><thead><tr><th>Factuurnummer</th><th>Factuurdatum</th><th>Omschrijving</th><th>Bedrag excl. btw</th><th>Status</th><th>Acties</th></tr></thead><tbody>'+
-    (rows.map(row=>'<tr><td><strong>'+h(row.number)+'</strong><small>'+h(row.actor)+'</small></td><td>'+date(row.day)+'</td><td class="pd-invoice-note">'+h(row.note||'—')+'</td><td>'+money(row.cents)+'</td><td><span class="pd-status">'+(row.voided?'Vervallen':'Geregistreerd')+'</span></td><td>'+
-      (data.canPlan?(row.voided?'<button type="button" data-invoice-restore="'+h(row.id)+'">Herstellen</button>':'<button type="button" data-invoice-edit="'+h(row.id)+'">Wijzigen</button><button type="button" data-invoice-void="'+h(row.id)+'">Vervallen verklaren</button>'):'')+'</td></tr>').join('')||'<tr><td colspan="6">Nog geen facturen geregistreerd bij dit project.</td></tr>')+
-    '</tbody></table></div><p data-invoice-error role="alert"></p>'+
-    '<dialog class="offers-dialog pd-invoice-dialog" data-invoice-dialog aria-labelledby="pd-invoice-title"></dialog></section>';
+  const f=projectFigures(data),rows=data.invoices||[],closed=!!data.control?.closedAt;
+  const edit=data.projectRights?data.projectRights.budgetEdit&&data.projectRights.sale:data.canPlan;
+  const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).format(new Date());
+  const items=rows.map(item=>{
+    const status=item.voided?'Vervallen':item.cents===item.paidCents?'Betaald':item.due&&item.due<now?'Verlopen':item.paidCents?'Deels betaald':'Open';
+    const action=(key,label)=>'<button type="button" data-invoice-'+key+'="'+h(item.id)+'">'+label+'</button>';
+    return `<tr><td><strong>${h(item.number)}</strong><small>${date(item.day)}</small></td><td>${date(item.due)}</td><td class="pd-invoice-note">${h(item.note||'—')}</td><td>${money(item.cents)}</td><td>${money(item.paidCents??0)}</td>
+      <td><span class="pd-status">${status}</span></td><td>${!edit?'':item.voided?(closed?'':action('restore','Herstellen')):action('edit',closed?'Betaling wijzigen':'Wijzigen')+(closed?'':action('void','Vervallen verklaren'))}</td></tr>`;
+  }).join('');
+  return `<section class="pd-card pd-invoices"><header><div><h2>Facturatie</h2><p>Verkoopfacturen en creditnota’s · bedragen excl. btw</p></div>
+    ${edit&&!closed?'<button type="button" class="offers-primary" data-invoice-new>Factuur registreren</button>':''}</header>
+    ${financialStats([['Opdracht inclusief akkoord meerwerk',f.invoiceBase],['Gefactureerd',f.invoiced],['Nog te factureren',f.outstanding],['Betaald',f.paidCents],['Nog te ontvangen',f.unpaid],['Waarvan verlopen',f.overdue]])}
+    <div class="pd-table-scroll"><table><thead><tr><th>Factuurnummer</th><th>Vervaldatum</th><th>Omschrijving</th><th>Bedrag</th><th>Betaald</th><th>Status</th><th>Acties</th></tr></thead><tbody>
+    ${items||'<tr><td colspan="7">Nog geen facturen geregistreerd bij dit project.</td></tr>'}</tbody></table></div><p data-invoice-error role="alert"></p>
+    <dialog class="offers-dialog pd-invoice-dialog" data-invoice-dialog aria-labelledby="pd-invoice-title"></dialog></section>`;
 }
-export function invoiceForm(row,id){
-  const field=(label,key,value='',type='text',extra='')=>'<label>'+label+'<input aria-label="'+label+'" name="'+key+'" value="'+h(value)+'" type="'+type+'" '+extra+'></label>';
-  return '<header><h2 id="pd-invoice-title">'+(row?'Factuur wijzigen':'Factuur registreren')+'</h2><button class="offers-dismiss" type="button" data-invoice-close aria-label="Sluiten">×</button></header>'+
-    '<form data-invoice-form><input type="hidden" name="invoiceId" value="'+h(row?.id||id)+'"><input type="hidden" name="revision" value="'+(row?.revision||0)+'"><div class="pd-info-form-grid">'+
-    field('Factuurnummer','number',row?.number||'','text','required maxlength="80"')+field('Factuurdatum','day',row?.day||'','date','required')+
-    field('Bedrag excl. btw','amount',row?String(row.cents/100).replace('.',','):'','text','required inputmode="decimal"')+'</div>'+
-    '<label>Omschrijving<textarea name="note" aria-label="Omschrijving" rows="3" maxlength="1000">'+h(row?.note||'')+'</textarea></label><p data-invoice-form-error role="alert"></p>'+
-    '<div class="pd-info-actions"><button type="button" data-invoice-close>Annuleren</button><button type="submit" class="offers-primary">Factuur opslaan</button></div></form>';
+export function invoiceForm(row,id,data={}){
+  const closed=!!data.control?.closedAt,lock=closed?' readonly':'';
+  return `<header><h2 id="pd-invoice-title">${closed?'Betaling wijzigen':row?'Factuur wijzigen':'Factuur registreren'}</h2><button class="offers-dismiss" type="button" data-invoice-close aria-label="Sluiten">×</button></header>
+    <form data-invoice-form><input type="hidden" name="invoiceId" value="${h(row?.id||id)}"><input type="hidden" name="revision" value="${h(row?.revision||0)}">
+    <div class="pd-info-form-grid">
+    <label>Factuurnummer<input name="number" value="${h(row?.number)}" required maxlength="80"${lock}></label>
+    <label>Factuurdatum<input type="date" name="day" value="${h(row?.day)}" required${lock}></label>
+    <label>Vervaldatum<input type="date" name="due" value="${h(row?.due)}"${lock}></label>
+    <label>Bedrag excl. btw<input name="amount" value="${inputPrice(row?.cents)}" required inputmode="decimal"${lock}></label>
+    <label>Totaal betaald excl. btw<input name="paid" value="${inputPrice(row?.paidCents??0)}" required inputmode="decimal"></label></div>
+    <p class="pc-help">Voer het totaal aan ontvangen betalingen in. Gebruik bij een creditnota negatieve bedragen.</p>
+    <label>Omschrijving<textarea name="note" rows="3" maxlength="1000"${lock}>${h(row?.note)}</textarea></label><p data-invoice-form-error role="alert"></p>
+    <div class="pd-info-actions"><button type="button" data-invoice-close>Annuleren</button><button type="submit" class="offers-primary">${closed?'Betaling opslaan':'Factuur opslaan'}</button></div></form>`;
 }
 const styles=`
 .pd-extra-files{margin-top:18px}.pd-extra-files input{display:block;min-height:44px;margin-top:12px}.pd-extra-files p,.pd-extra-files small{color:#56606E}.pd-extra-files li{padding:10px 0;overflow-wrap:anywhere}.pd-extra-files a{color:#1F4FD8}.pd-invoice-dialog select{width:100%;height:44px;border:1px solid #CDD4DF;border-radius:8px;margin-top:8px;background:white;padding:10px 12px;font:inherit}
@@ -206,31 +209,11 @@ const styles=`
 .pd-tabs button:disabled{opacity:.7}
 .pd-card{background:white;border:1px solid #E1E5EB;border-radius:12px;padding:22px;min-width:0}
 .pd-card h2{font-size:17px;margin:0}
-.pd-card header{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:22px}
-.pd-card header p,.pd-prognosis{color:#56606E;font-size:12px;margin:6px 0 0}
-.pd-financial{display:grid;grid-template-columns:1.5fr 1fr;gap:32px;margin-bottom:18px}
-.pd-equation{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
-.pd-equation small{display:block;color:#56606E;margin-bottom:10px}
-.pd-equation strong{font-size:22px}
-.pd-equation>span{color:#929BA9}
-.pd-equation .pd-project-total strong{font-size:36px}
-.pd-invoicing>div:first-child{display:flex;justify-content:space-between;gap:12px;color:#56606E}
-.pd-invoicing strong{display:block;color:#14181F;margin-top:8px;font-size:20px}
-.pd-grid-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:18px}
-.pd-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.pd-three small{display:block;font-size:12px;color:#56606E;margin-bottom:8px}
-.pd-three strong{font-size:21px}
-.pd-percent{background:#EEF1F5;border-radius:6px;padding:4px 8px;color:#56606E}
+.pd-card header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:center;margin-bottom:22px}
+.pd-card header p{color:#56606E;font-size:12px;margin:6px 0 0}
 .pd-bar{height:7px;background:#EEF1F5;border-radius:4px;overflow:hidden;margin:18px 0 12px}
 .pd-bar span{height:100%;display:block;background:#14181F}
 .pd-bar.over span{background:#B42318}
-.pd-prognosis.amber{color:#6B4400;font-weight:700}
-.pd-result{background:#14181F;color:white;border-color:#14181F}
-.pd-result-values{display:flex;justify-content:space-between;align-items:center;margin:26px 0}
-.pd-result-values strong{font-size:36px}
-.pd-result-values span{font-size:24px}
-.pd-result p{display:flex;justify-content:space-between;color:#C5CBD4;border-top:1px solid #343C47;padding-top:12px}
-.pd-result small{color:#C5CBD4;font-size:12px}
 .pd-grid-two{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
 .pd-table-scroll{overflow:auto}
 .pd-costs table{min-width:580px;width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
@@ -239,17 +222,13 @@ const styles=`
 .pd-costs th:last-child,.pd-costs td:last-child{text-align:left}
 .pd-costs thead th{font-size:12px;color:#56606E}
 .pd-costs td small{display:block;color:#56606E;font-size:11px;margin-top:4px}
-.pd-consumption{display:flex;gap:8px;align-items:center}
-.pd-consumption .pd-bar{width:65px;margin:0}
-.pd-chart-empty{min-height:250px;display:flex;flex-direction:column;justify-content:center;text-align:center;color:#56606E}
-.pd-chart-empty p{max-width:320px;margin:16px auto;font-size:13px}
 .pd-action-menu{position:relative}
 .pd-action-menu summary{border:1px solid #E1E5EB;border-radius:8px;padding:12px;min-height:44px;cursor:pointer;background:white}
 .pd-action-menu>div{position:absolute;right:0;top:100%;z-index:5;min-width:200px;background:white;border:1px solid #E1E5EB;border-radius:8px;padding:8px;box-shadow:0 12px 24px #14181f20}
 .pd-action-menu button{display:block;min-height:44px;width:100%;border:0;background:white;text-align:left;padding:8px;font:inherit}
 .pd-action-menu button:hover{background:#F2F4F7}
-@media(max-width:1100px){.pd-financial,.pd-grid-two{grid-template-columns:1fr}.pd-grid-three{grid-template-columns:1fr}}
-@media(max-width:600px){.pd-card{padding:16px}.pd-heading h1{font-size:28px}.pd-equation{gap:12px}.pd-equation strong{font-size:18px}.pd-equation .pd-project-total strong{font-size:28px}.pd-three strong{font-size:18px}}
+@media(max-width:1100px){.pd-grid-two{grid-template-columns:1fr}}
+@media(max-width:600px){.pd-card{padding:16px}.pd-heading h1{font-size:28px}}
 
 .pd-info-read{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .pd-info-read>div{padding:16px 18px;border:1px solid #E1E5EB;border-radius:8px;background:#F7F8FA}
@@ -264,7 +243,7 @@ const styles=`
 .pd-info-dialog::backdrop,.pd-invoice-dialog::backdrop{background:rgb(20 24 31 / 55%)}
 .pd-info-dialog header,.pd-invoice-dialog header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;border-bottom:1px solid #E1E5EB;padding-bottom:16px;margin-bottom:20px}
 .pd-info-dialog header p{color:#56606E;margin:8px 0 0;font-size:13px}
-.pd-info-dialog input,.pd-info-dialog select,.pd-invoice-dialog input{box-sizing:border-box;display:block;width:100%;height:44px;margin:8px 0 0;padding:10px 12px;border:1px solid #CDD4DF;border-radius:8px;background:white;color:#14181F;font:inherit}
+.pd-info-dialog input,.pd-info-dialog select,.pd-invoice-dialog input,.pd-invoice-dialog select{box-sizing:border-box;display:block;width:100%;height:44px;margin:8px 0 0;padding:10px 12px;border:1px solid #CDD4DF;border-radius:8px;background:white;color:#14181F;font:inherit}
 .pd-info-dialog label,.pd-invoice-dialog label{display:block;color:#56606E;font-size:13px;font-weight:600;min-width:0}
 .pd-info-dialog form>label,.pd-invoice-dialog form>label{margin-top:18px}
 .pd-info-dialog fieldset{margin-top:20px;background:#F7F8FA;border:1px solid #E1E5EB}
@@ -272,7 +251,9 @@ const styles=`
 .pd-invoice-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px}
 .pd-invoice-stats>div{padding:16px;background:#F7F8FA;border:1px solid #E1E5EB;border-radius:8px}
 .pd-invoice-stats small{display:block;color:#56606E;font-size:12px;margin-bottom:8px}
-.pd-invoice-stats strong{font-size:24px}
+.pd-invoice-stats strong{font-size:clamp(17px,1.8vw,24px);overflow-wrap:anywhere}
+.pd-invoice-dialog form>.pd-info-form-grid:not(:first-of-type){margin-top:14px}
+.pd-invoice-dialog [readonly]{background:#f4f6fa;color:#56606e}
 .pd-invoices table{width:100%;min-width:850px;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .pd-invoices th,.pd-invoices td{padding:14px 12px;text-align:left;border-bottom:1px solid #E1E5EB}
 .pd-invoices th{font-size:12px;background:#F7F8FA;color:#56606E}

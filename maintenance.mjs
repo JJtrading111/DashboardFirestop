@@ -1,4 +1,6 @@
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {can,scopeFor} from './public/permissions.mjs';
+import {hasRouteAccess,hasCompanyScope,withinCompanyScope} from './public/model.mjs';
 
 // Onderhoud & hercertificering: objecten met een brandwerend certificaat,
 // inspecties met foto's per onderdeel, persoonlijke klantlinks en akkoord.
@@ -100,7 +102,12 @@ export function createMaintenance({db,transaction,fail,text}) {
     CREATE INDEX IF NOT EXISTS maint_visits_link ON maint_visits(link_id);
   `);
 
-  const columns = `id,company_id AS companyId,object_name AS objectName,address,city,kind,cert_valid_until AS certValidUntil,stage,
+  // Bestaande vrije namen blijven staan. Alleen een stabiel gebruikers-ID geeft dossierinzage.
+  const fields = db.prepare('PRAGMA table_info(maint_dossiers)').all();
+  for (const column of ['created_by','inspector_id']) {
+    if (!fields.some(f => f.name === column)) db.exec('ALTER TABLE maint_dossiers ADD COLUMN '+column+' TEXT');
+  }
+  const columns = `id,company_id AS companyId,created_by AS createdBy,inspector_id AS inspectorId,object_name AS objectName,address,city,kind,cert_valid_until AS certValidUntil,stage,
     contact_name AS contactName,contact_email AS contactEmail,inspector_name AS inspectorName,invited_at AS invitedAt,planned_at AS plannedAt,
     inspected_at AS inspectedAt,report_sent_at AS reportSentAt,offer_sent_at AS offerSentAt,offer_number AS offerNumber,
     offer_amount_cents AS offerAmountCents,offer_valid_until AS offerValidUntil,remark,created_at AS createdAt,updated_at AS updatedAt,version`;
@@ -171,28 +178,88 @@ export function createMaintenance({db,transaction,fail,text}) {
     const rejected = parts.filter(p => p.verdict === 'afkeur').length;
     return {...dossier, partCount:parts.length, rejectedCount:rejected, next:nextStep(dossier,timeline(dossier.companyId)), ...extra};
   }
+  function rights(actor,cid,dossier) {
+    const managed=!!actor?.rbac;
+    const enabled=!managed||scopeFor(actor,'maintenance',cid)!=='none';
+    const menu=key=>enabled&&(managed?can(actor,'menu.'+key,cid):!actor||hasRouteAccess(actor,key));
+    const overview=menu('maintenance'), inspection=menu('maintenance-inspect');
+    const grant=key=>!managed||can(actor,'maintenance.'+key,cid);
+    return {
+      overview,inspection,
+      create:overview&&grant('create'),contracts:overview&&grant('contracts'),
+      inspect:inspection&&grant('inspect'),review:overview&&grant('review'),
+      report:overview&&grant('report'),send:overview&&grant('send'),
+      sale:overview&&(!managed||can(actor,'finance.sale',cid)&&
+        (scopeFor(actor,'finance',cid)==='own' ? !dossier || dossier.createdBy===actor.id || dossier.inspectorId===actor.id
+          : scopeFor(actor,'finance',cid)!=='none'))
+    };
+  }
+  function inspectors(actor,cid,users=[]) {
+    if (!rights(actor,cid).contracts) return [];
+    return users.filter(u=>u.status==='actief' && (u.rbac || u.role==='hoofdbeheerder' ||
+      (hasCompanyScope(u)?withinCompanyScope(u,cid):u.companyId===cid)) && rights(u,cid).inspect)
+      .map(({id,name})=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+  }
+  function readable(d,allowed) {
+    if (!d || !allowed(d.companyId)) return false;
+    const actor=allowed.actor;
+    if (!actor?.rbac) return true;
+    const access=rights(actor,d.companyId);
+    if (!access.overview && !(access.inspection&&['ingepland','inspectie','rapportage'].includes(d.stage))) return false;
+    return scopeFor(actor,'maintenance',d.companyId)!=='own'||d.createdBy===actor.id||d.inspectorId===actor.id;
+  }
+  function canRead(id,allowed) {
+    return readable(dossierById.get(id),allowed);
+  }
+  function requireRight(allowed,cid,key,dossier) {
+    if (allowed.actor?.rbac&&!rights(allowed.actor,cid,dossier)[key]) fail(403,'Je mag deze handeling niet uitvoeren voor dit onderhoudsdossier.');
+  }
+  function safeView(d,allowed) {
+    const access=rights(allowed.actor,d.companyId,d);
+    delete d.createdBy;
+    if (!allowed.actor?.rbac) return d;
+    d.access=access;
+    if (!access.sale) {
+      delete d.offerAmountCents;
+      if (d.acceptance) delete d.acceptance.offerAmountCents;
+    }
+    if (!access.overview) {
+      for (const key of ['acceptance','links','visits','activity','offerNumber','offerValidUntil','contactName','contactEmail','remark']) delete d[key];
+    }
+    return d;
+  }
+  function validateFields(input,allowed,cid,current) {
+    if (input.offerAmountCents !== undefined) requireRight(allowed,cid,'sale',current);
+    if (input.inspectorId && input.inspectorId!==current?.inspectorId) {
+      requireRight(allowed,cid,'contracts');
+      const inspector=inspectors(allowed.actor,cid,allowed.users).find(u=>u.id===input.inspectorId);
+      if (!inspector) fail(400,'Kies een inspecteur met toegang tot dit bedrijf.');
+      return {...input,inspectorName:inspector.name};
+    }
+    return input;
+  }
   function requireDossier(id, allowed) {
     if (typeof id !== 'string' || !/^[\da-f-]{36}$/.test(id)) fail(400,'Kies een geldig dossier.');
     const dossier = dossierById.get(id);
-    if (!dossier || !allowed(dossier.companyId)) fail(404,'Dit dossier is niet gevonden.');
+    if (!readable(dossier,allowed)) fail(404,'Dit dossier is niet gevonden.');
     return dossier;
   }
   function list(allowed) {
     const views = db.prepare(`SELECT l.dossier_id AS dossierId,l.kind,count(v.id) AS opens,coalesce(sum(v.seconds),0) AS seconds,max(v.last_at) AS lastAt
       FROM maint_links l LEFT JOIN maint_visits v ON v.link_id=l.id GROUP BY l.dossier_id,l.kind`).all();
-    return allDossiers.all().filter(d => allowed(d.companyId)).map(d => decorate(d,{
+    return allDossiers.all().filter(d => readable(d,allowed)).map(d => safeView(decorate(d,{
       activity:views.filter(v => v.dossierId === d.id).map(({kind,opens,seconds,lastAt}) => ({kind,opens,seconds,lastAt})),
-    }));
+    }),allowed));
   }
   function details(id, allowed) {
     const dossier = requireDossier(id, allowed);
     const photos = photosOf.all(id);
-    return decorate(dossier, {
+    return safeView(decorate(dossier, {
       parts: partsOf.all(id).map(p => ({...p, reasons:JSON.parse(p.reasons), photos:photos.filter(f => f.partId === p.id).map(f => f.id)})),
       links: linksOf.all(id),
       visits: visitsOf.all(id).map(v => ({...v, sections:JSON.parse(v.sections)})),
       acceptance: acceptanceOf.get(id) ?? null,
-    });
+    }),allowed);
   }
 
   const dossierFields = {
@@ -202,6 +269,7 @@ export function createMaintenance({db,transaction,fail,text}) {
     contactName:['contact_name',v => optional(v,'Contactpersoon',120)],
     contactEmail:['contact_email',v => { const e = optional(v,'E-mailadres',254).toLowerCase(); if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400,'Vul een geldig e-mailadres in.'); return e; }],
     inspectorName:['inspector_name',v => optional(v,'Inspecteur',120)],
+    inspectorId:['inspector_id',v=>v?text(v,'Inspecteur',120):null],
     plannedAt:['planned_at',v => v == null || v === '' ? null : (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v) ? v : fail(400,'Vul een geldig afspraakmoment in.'))],
     offerNumber:['offer_number',v => optional(v,'Offertenummer',40)],
     offerAmountCents:['offer_amount_cents',v => v == null || v === '' ? null : Number.isSafeInteger(v) && v >= 0 ? v : fail(400,'Vul een geldig offertebedrag in.')],
@@ -210,10 +278,12 @@ export function createMaintenance({db,transaction,fail,text}) {
   };
   function create(input, companyId, allowed) {
     if (typeof companyId !== 'string' || !allowed(companyId)) fail(403,'Je mag voor dit bedrijf geen dossier aanmaken.');
+    requireRight(allowed,companyId,'create');
+    input=validateFields(input,allowed,companyId);
     return transaction(() => {
       const id = randomUUID(), at = now();
-      db.prepare(`INSERT INTO maint_dossiers(id,company_id,object_name,kind,stage,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`)
-        .run(id,companyId,dossierFields.objectName[1](input.objectName),dossierFields.kind[1](input.kind),'plannen',at,at);
+      db.prepare(`INSERT INTO maint_dossiers(id,company_id,object_name,kind,stage,created_at,updated_at,created_by) VALUES(?,?,?,?,?,?,?,?)`)
+        .run(id,companyId,dossierFields.objectName[1](input.objectName),dossierFields.kind[1](input.kind),'plannen',at,at,allowed.actor?.id??null);
       applyFields(id, input, true);
       return details(id, allowed);
     });
@@ -227,8 +297,9 @@ export function createMaintenance({db,transaction,fail,text}) {
   function update(id, input, allowed) {
     return transaction(() => {
       const current = requireDossier(id, allowed);
+      requireRight(allowed,current.companyId,'contracts');
       if (current.version !== input.version) fail(409,'Dit dossier is inmiddels gewijzigd. Open het opnieuw.');
-      applyFields(id, input.values ?? {});
+      applyFields(id,validateFields(input.values??{},allowed,current.companyId,current));
       db.prepare('UPDATE maint_dossiers SET updated_at=?,version=version+1 WHERE id=?').run(now(),id);
       return details(id, allowed);
     });
@@ -240,6 +311,16 @@ export function createMaintenance({db,transaction,fail,text}) {
       if (current.version !== input.version) fail(409,'Dit dossier is inmiddels gewijzigd. Open het opnieuw.');
       const stage = input.stage;
       if (!stageKeys.includes(stage)) fail(400,'Kies een geldige fase.');
+      if (allowed.actor?.rbac) {
+        const transitions={plannen:['uitgenodigd'],uitgenodigd:['ingepland'],ingepland:['rapportage'],
+          inspectie:['rapportage'],rapportage:['calculatie','gecertificeerd'],calculatie:['offerte'],
+          offerte:['akkoord'],akkoord:['gecertificeerd']};
+        const key=stage==='rapportage'?'review':current.stage==='rapportage'||stage==='offerte'?'send':'contracts';
+        requireRight(allowed,current.companyId,key);
+        if (input.plannedAt!==undefined) requireRight(allowed,current.companyId,'contracts');
+        if (stage==='offerte') requireRight(allowed,current.companyId,'sale',current);
+        if (!transitions[current.stage]?.includes(stage)) fail(409,'Deze fase volgt niet op de huidige fase.');
+      }
       const at = now(), stamps = {uitgenodigd:'invited_at',rapportage:'inspected_at',calculatie:'report_sent_at',offerte:'offer_sent_at'};
       if (stage === 'ingepland' && !current.plannedAt && !input.plannedAt) fail(400,'Vul eerst de datum van de afspraak in.');
       if (input.plannedAt !== undefined) applyFields(id,{plannedAt:input.plannedAt});
@@ -258,6 +339,7 @@ export function createMaintenance({db,transaction,fail,text}) {
   function remove(id, version, allowed) {
     return transaction(() => {
       const current = requireDossier(id, allowed);
+      requireRight(allowed,current.companyId,'contracts');
       if (current.version !== version) fail(409,'Dit dossier is inmiddels gewijzigd. Open het opnieuw.');
       db.prepare('UPDATE maint_dossiers SET deleted_at=?,version=version+1 WHERE id=?').run(now(),id);
       db.prepare('UPDATE maint_links SET revoked_at=? WHERE dossier_id=? AND revoked_at IS NULL').run(now(),id);
@@ -278,6 +360,7 @@ export function createMaintenance({db,transaction,fail,text}) {
   }
   /** Legt één onderdeel vast, met oordeel, redenen en foto's. */
   function savePart(id, input, actor, allowed) {
+    requireRight(allowed,requireDossier(id,allowed).companyId,'inspect');
     const photos = Array.isArray(input.photos) ? input.photos : [];
     if (photos.length > 8) fail(400,'Voeg maximaal acht foto’s per onderdeel toe.');
     const images = photos.map(checkImage);
@@ -321,6 +404,8 @@ export function createMaintenance({db,transaction,fail,text}) {
   function createLink(id, input, actor, allowed) {
     return transaction(() => {
       const dossier = requireDossier(id, allowed);
+      requireRight(allowed,dossier.companyId,'report');
+      if (input.kind==='offerte') requireRight(allowed,dossier.companyId,'sale',dossier);
       if (!['rapport','offerte'].includes(input.kind)) fail(400,'Kies rapport of offerte.');
       if (input.kind === 'rapport' && !partsOf.all(id).length) fail(409,'Er is nog geen inspectie vastgelegd.');
       if (input.kind === 'offerte' && (!dossier.offerNumber || dossier.offerAmountCents == null)) fail(409,'Vul eerst offertenummer en bedrag in.');
@@ -333,7 +418,7 @@ export function createMaintenance({db,transaction,fail,text}) {
   }
   function revokeLink(id, linkId, allowed) {
     return transaction(() => {
-      requireDossier(id, allowed);
+      requireRight(allowed,requireDossier(id,allowed).companyId,'report');
       const changed = db.prepare('UPDATE maint_links SET revoked_at=? WHERE id=? AND dossier_id=? AND revoked_at IS NULL').run(now(),linkId,id);
       if (!changed.changes) fail(404,'Deze link is niet gevonden of al ingetrokken.');
       return details(id, allowed);
@@ -351,7 +436,9 @@ export function createMaintenance({db,transaction,fail,text}) {
   }
   async function sendLink(id,input,allowed,{from,send,origin,companyName}){
     const dossier=requireDossier(id,allowed);
+    requireRight(allowed,dossier.companyId,'send');
     const {link}=linkFor(input.token);
+    if (link.kind==='offerte') requireRight(allowed,dossier.companyId,'sale',dossier);
     if(link.dossierId!==id)fail(404,'Deze link hoort niet bij dit dossier.');
     if(!dossier.contactEmail)fail(409,'Vul eerst het e-mailadres van de contactpersoon in.');
     if(input.to!==dossier.contactEmail)fail(409,'De ontvanger is gewijzigd. Open de mail opnieuw.');
@@ -360,9 +447,14 @@ export function createMaintenance({db,transaction,fail,text}) {
       fail(409,'Deze link is al verstuurd of de verzending moet eerst worden gecontroleerd.');
     const report=link.kind==='rapport',title=report?'Inspectierapport':'Herstelofferte';
     const url=origin+'/klant/'+input.token;
-    const intro=report?'Via deze persoonlijke link bekijkt u het inspectierapport voor '+dossier.objectName+'.':
-      'Via deze persoonlijke link bekijkt u de herstelofferte voor '+dossier.objectName+'. U kunt via de pagina akkoord geven.';
-    const message='Beste '+(dossier.contactName||'heer, mevrouw')+',\n\n'+intro+'\n\n'+url+'\n\nMet vriendelijke groet,\n'+companyName;
+    const message=`Beste ${dossier.contactName||'heer, mevrouw'},
+
+Via deze persoonlijke link bekijkt u ${report?"het inspectierapport":"de herstelofferte"} voor ${dossier.objectName}. ${report?"":"Op de pagina kunt u akkoord geven."}
+
+${url}
+
+Met vriendelijke groet,
+${companyName}`;
     try{
       await send({from,to:dossier.contactEmail,subject:title+' '+dossier.objectName.replace(/[\r\n]+/g,' '),text:message});
     }catch(error){
@@ -388,7 +480,7 @@ export function createMaintenance({db,transaction,fail,text}) {
       kind:link.kind, recipient:link.recipient, company:companyName(dossier.companyId),
       object:{name:dossier.objectName,address:dossier.address,city:dossier.city,kind:dossier.kind,inspectedAt:dossier.inspectedAt,inspector:dossier.inspectorName},
       parts,
-      offer: dossier.offerNumber && dossier.offerAmountCents != null ? {number:dossier.offerNumber,amountCents:dossier.offerAmountCents,validUntil:dossier.offerValidUntil} : null,
+      offer: link.kind==='offerte' && dossier.offerNumber && dossier.offerAmountCents != null ? {number:dossier.offerNumber,amountCents:dossier.offerAmountCents,validUntil:dossier.offerValidUntil} : null,
       canAccept: link.kind === 'offerte' && dossier.stage === 'offerte' && !acceptance,
       acceptance: acceptance ? {name:acceptance.name,acceptedAt:acceptance.acceptedAt,signature:acceptance.signature} : null,
     };
@@ -450,7 +542,7 @@ export function createMaintenance({db,transaction,fail,text}) {
     });
   }
 
-  return {list,details,create,update,advance,remove,savePart,photo,createLink,revokeLink,sendLink,
+  return {list,details,create,update,advance,remove,savePart,photo,createLink,revokeLink,sendLink,canRead,rights,inspectors,
     timeline,timelineSettings,saveTimeline,customerView,customerPhoto,recordVisit,accept,
     dossierCompany:id => dossierById.get(id)?.companyId ?? null};
 }

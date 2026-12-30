@@ -68,7 +68,7 @@ export function bindOfferHistory(dialog, {job, canEdit, esc, noteLinks, onChange
 
   function draft() {return {id,kind,day:day?.value||'',note:note.value.trim(),...(edit?{token:edit.token}:{})};}
   function dirty() {
-    if(!canEdit||!loaded)return false;
+    if(!canEdit||!loaded||job.offerRights?.note===false)return false;
     const value=draft();
     return original ? value.kind!==original.kind||value.day!==original.day||value.note!==original.note : !!(value.kind||value.note);
   }
@@ -134,7 +134,11 @@ export function bindOfferHistory(dialog, {job, canEdit, esc, noteLinks, onChange
   return {
     load(data){
       entries=data.entries;today=data.today;loaded=true;
-      if(canEdit)fill(data.edit);
+      if(canEdit&&job.offerRights?.note!==false)fill(data.edit);
+      if(job.offerRights){
+        if(next)next.disabled=!job.offerRights.callback;
+        for(const field of [day,note,...kindButtons])if(field)field.disabled=!job.offerRights.note;
+      }
       q('[data-contact-editor]').disabled=!canEdit;
       q('[data-history-loading]').hidden=true;
       paint();paintList();

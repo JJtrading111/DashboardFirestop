@@ -4,7 +4,7 @@ const euros = new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
 const price = cents => cents == null ? '–' : euros.format(cents / 100);
 const formPrice = cents => cents == null ? '' : (cents / 100).toFixed(2).replace('.',',');
 
-export function mountDvProducts(root, {api}) {
+export function mountDvProducts(root, {api,editRate=true,editProducts=true}) {
   let products = [], selected = null, loading = false, busy = false;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Producten DV</h1><p>Artikelbestand voor doorvoeringen.</p></div>
     <button class="button primary" type="button" data-product-new hidden>Nieuw artikel</button></div>
@@ -50,7 +50,9 @@ export function mountDvProducts(root, {api}) {
         rateForm.elements.hourlyRate.value = formPrice(answer.settings?.hourlyRateCents ?? null);
       }
       rateForm.hidden = false;
-      newButton.hidden = false;
+      newButton.hidden = !editProducts;
+      rateForm.elements.hourlyRate.readOnly = !editRate;
+      rateForm.querySelector('button').hidden = !editRate;
       drawTable();
     } catch (error) {
       if (root.isConnected) {
@@ -73,7 +75,7 @@ export function mountDvProducts(root, {api}) {
   }
   function open(product) {
     selected = product;
-    dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?'Bewerk artikel':'Nieuw artikel'}</h2>
+    dialog.innerHTML = `<div class="customer-dialog-head"><h2 id="product-dialog-title">${product?(editProducts?'Bewerk artikel':'Artikel bekijken'):'Nieuw artikel'}</h2>
       <button class="button secondary" type="button" data-product-close aria-label="Sluiten">×</button></div>
       <form><div class="form-grid customer-field-grid">
         <label class="field"><span>Artikelnummer</span><input name="articleNumber" placeholder="Automatisch" maxlength="80" value="${escape(product?.articleNumber)}"></label>
@@ -101,6 +103,10 @@ export function mountDvProducts(root, {api}) {
     priceType.addEventListener('change',updatePriceField);
     updatePriceField();
     dialog.querySelector('form').addEventListener('invalid',e=>{if(e.target.dataset.rule)dialog.querySelector('details').open=true;},true);
+    if(!editProducts){
+      for(const field of dialog.querySelectorAll('input,select,textarea'))field.disabled=true;
+      for(const action of dialog.querySelectorAll('.customer-actions,[data-add-rule],[data-remove-rule]'))action.remove();
+    }
     dialog.showModal();
   }
   async function mutate(control, body) {
@@ -126,7 +132,7 @@ export function mountDvProducts(root, {api}) {
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   root.addEventListener('click',event=>{
     const control=event.target.closest('button');
-    if(!control||busy)return;
+    if(!control||busy||(!editProducts&&!control.dataset.productOpen&&!control.hasAttribute('data-product-close')))return;
     if(control.hasAttribute('data-add-rule'))dialog.querySelector('[data-rules]').insertAdjacentHTML('beforeend',ruleFields());
     if(control.hasAttribute('data-remove-rule'))control.closest('fieldset').remove();
     if(control.hasAttribute('data-product-new'))open(null);
@@ -151,7 +157,7 @@ export function mountDvProducts(root, {api}) {
   }
   root.addEventListener('submit',event=>{
     event.preventDefault();
-    if(busy)return;
+    if(busy||(event.target===rateForm?!editRate:!editProducts))return;
     const form=event.target,values=Object.fromEntries(new FormData(form));
     if(form===rateForm){void saveRate(form.querySelector('[type=submit]'),values.hourlyRate);return;}
     values.ifcRules=Array.from(form.querySelectorAll('[data-ifc-rule]'),row=>Object.fromEntries(Array.from(row.querySelectorAll('[data-rule]'),el=>[el.dataset.rule,el.value])));

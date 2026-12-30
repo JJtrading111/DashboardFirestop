@@ -1,16 +1,19 @@
+import {can} from '../public/permissions.mjs';
 import {hasCompanyScope,withinCompanyScope,hasRouteAccess} from '../public/model.mjs';
 const waiting='Wachten op order';
-export function createPurchaseOrders({db,transaction,fail,state,allowed,context,event}){
+export function createPurchaseOrders({db,transaction,fail,state,allowed,context,event,visible=()=>true,financial=u=>u}){
   db.exec('CREATE TABLE IF NOT EXISTS steel_purchase_orders(id TEXT PRIMARY KEY,job TEXT NOT NULL,name TEXT NOT NULL,bytes BLOB NOT NULL,actor TEXT NOT NULL,created INTEGER NOT NULL)');
   db.exec('CREATE INDEX IF NOT EXISTS steel_purchase_order_job ON steel_purchase_orders(job)');
   const one=(sql,...args)=>db.prepare(sql).get(...args);
   const files=job=>db.prepare('SELECT id,name,length(bytes) AS size,actor,created FROM steel_purchase_orders WHERE job=? ORDER BY created,id').all(job);
-  const canManage=(u,cid)=>hasRouteAccess(u,'waiting-orders')&&(allowed(u,cid,'gunnen')||allowed(u,cid,'plannen'));
+  const canManage=(u,cid)=>u.rbac?can(u,'menu.waiting-orders',cid)&&can(u,'projects.purchase',cid):hasRouteAccess(u,'waiting-orders')&&(allowed(u,cid,'gunnen')||allowed(u,cid,'plannen'));
   function authorize(u,j,edit=false){
-    if(!j?.won)fail(404,'Offerte niet gevonden.');
+    if(!j?.won||!visible(u,j))fail(404,'Offerte niet gevonden.');
     if(!withinCompanyScope(u,j.company))fail(403,'Dit bedrijf is niet toegewezen.');
     const route=one('SELECT status FROM steel_project_status WHERE job=?',j.id)?.status===waiting?'waiting-orders':'projects';
-    if(hasCompanyScope(u)){
+    if(u.rbac){
+      if(!can(u,'menu.'+route,j.company))fail(403,'Geen toegang tot deze inkooporder.');
+    }else if(hasCompanyScope(u)){
       if(!hasRouteAccess(u,route))fail(403,'Geen toegang tot deze inkooporder.');
     }else context(u,j.company,route);
     if(edit&&!canManage(u,j.company))fail(403,'Je mag deze inkooporder niet verwerken.');
@@ -19,7 +22,7 @@ export function createPurchaseOrders({db,transaction,fail,state,allowed,context,
     authorize(u,j);
     const job=state(u).jobs.find(row=>row.id===j.id);
     if(!job)fail(404,'Offerte niet gevonden.');
-    return {job,files:files(j.id),canManage:canManage(u,j.company)};
+    return {job,files:files(j.id).map(file=>u.rbac&&!can(financial(u,j),'finance.sale',j.company)?{...file,locked:true}:file),canManage:canManage(u,j.company)};
   }
   function action(u,j,p){
     authorize(u,j,p.action!=='purchaseOrderDetail');
@@ -55,6 +58,7 @@ export function createPurchaseOrders({db,transaction,fail,state,allowed,context,
   function attachment(u,job,id){
     const j=one('SELECT * FROM steel_jobs WHERE id=?',job);
     authorize(u,j);
+    if(u.rbac&&!can(financial(u,j),'finance.sale',j.company))fail(403,'Je mag het orderbedrag niet bekijken.');
     const file=one('SELECT name,bytes FROM steel_purchase_orders WHERE job=? AND id=?',job,id);
     if(!file)fail(404,'Inkooporder niet gevonden.');
     return {name:file.name,bytes:Buffer.from(file.bytes)};

@@ -1,0 +1,124 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {createApp} from '../server.mjs';
+import {createRolesPage} from '../public/roles-page.mjs';
+
+let JSDOM;
+try { ({JSDOM}=await import(process.env.MSGROUP_JSDOM || 'jsdom')); } catch(e) {
+  if(process.env.MSGROUP_JSDOM)throw e;
+}
+
+test('rolpagina in de DOM met de echte dashboard-API', {skip:!JSDOM&&'jsdom niet geïnstalleerd'}, async t=>{
+  const original=globalThis.CSS;
+  const {window}=new JSDOM('<main></main>');
+  const main=window.document.querySelector('main');
+  globalThis.CSS={escape:String};
+  t.after(()=>{window.close();globalThis.CSS=original;});
+  const origin='https://rollen.example.test';
+  const email='admin@example.test', password='Test-rollen-dashboard-2026!';
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,
+    adminEmail:email,adminName:'Beheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false});
+  t.after(()=>app.close());
+  let cookie='',csrf='';
+  async function post(url,payload){
+    const req=Object.assign(Readable.from([Buffer.from(JSON.stringify(payload))]),{url,method:'POST',socket:{remoteAddress:'127.0.0.1'},
+      headers:{host:new URL(origin).host,origin,'content-type':'application/json',cookie,'x-csrf-token':csrf}});
+    const res={headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=String(v);},writeHead(s,h={}){this.status=s;this.headersSent=true;for(const [k,v] of Object.entries(h))this.setHeader(k,v);},end(text){this.bytes=Buffer.from(text||'');}};
+    await app.handler(req,res);
+    const data=JSON.parse(res.bytes.toString());
+    assert.equal(res.status,200,JSON.stringify(data).slice(0,200));
+    if(url.endsWith('/login')){cookie=res.headers['set-cookie'].split(';')[0];csrf=data.csrfToken;}
+    return data;
+  }
+  await post('/api/auth/login',{email,password});
+  const call=(type,payload)=>post('/api/action',{type,payload,companyId:'c-noord'});
+  const extra=(await call('company.create',{name:'Hestia'})).result.company.id;
+  const invite=(await call('invitation.create',{name:'Lies',email:'lies@example.test',role:'verkoper',companyId:'c-noord'})).result;
+  await post('/api/auth/activate',{token:invite.token,name:'Lies',password});
+  const request=payload=>post('/api/roles',payload);
+  const refresh=()=>{main.innerHTML=page.render();page.bind(main);};
+  const page=createRolesPage({request,refresh});
+  const find=selector=>{
+    const el=main.querySelector(selector);
+    assert.ok(el,'Niet gevonden '+selector+' '+main.querySelector('.rp-error:not(:empty)')?.textContent);
+    return el;
+  };
+  const button=(act,id)=>find('[data-rp-act="'+act+'"]'+(id?'[data-rp-id="'+id+'"]':'')).click();
+  const enter=(selector,value,event='change')=>{
+    const el=find(selector);
+    el.value=value;
+    el.dispatchEvent(new window.Event(event,{bubbles:true}));
+  };
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const save=async (action='save')=>{
+    button(action);await tick();find('[role="alertdialog"]');
+    button('confirm');await tick();
+    assert.equal(main.querySelector('.rp-modal'),null,main.querySelector('.rp-modal .rp-error')?.textContent);
+  };
+  await page.load();
+  assert.equal(main.querySelectorAll('.rp-row').length,17);
+  button('create');enter('[data-rp-field="name"]','Test rol','input');
+  button('tab','menu');find('[data-rp-permission="menu.leads"]').click();
+  button('tab','actions');enter('[data-rp-query="actions"]','Notities','input');
+  find('[data-rp-permission="leads.note"]').click();
+  button('tab','scopes');enter('[data-rp-scope="leads"]','selected');
+  await save();
+  const roles=await request({action:'list'}),role=roles.roles.find(r=>r.name==='Test rol');
+  assert.deepEqual(role.permissions,['leads.note','menu.leads']);
+  button('view','matrix');enter('[data-rp-filter="matrix"]','leads');
+  find('[data-rp-matrix="'+role.id+'"][data-rp-key="leads.callback"]').click();
+  await save('save-matrix');
+  button('view','users');
+  const user=roles.users.find(u=>u.name==='Lies');
+  button('user',user.id);
+  enter('[data-rp-add="'+extra+'"]',role.id);
+  button('tab','exceptions');
+  enter('[data-rp-enterprise]',extra);
+  enter('[data-rp-override="leads.note"]','false');
+  await save();
+  const fresh=(await request({action:'list'})).users.find(u=>u.id===user.id);
+  assert.deepEqual(fresh.assignments[extra],[role.id]);
+  assert.deepEqual(fresh.effective[extra].permissions,['leads.callback','menu.leads']);
+  button('view','history');assert.match(find('.rp-history').textContent,/Test rol/);
+  button('view','list');button('edit',role.id);
+  assert.equal(find('[data-rp-act="delete"]').disabled,true);
+});
+
+test('alleen inzage laat een klant en contactpersoon lezen zonder bewerkknoppen', {skip:!JSDOM&&'jsdom niet geïnstalleerd'}, async t=>{
+  const {mountCustomers}=await import('../public/customers-ui.mjs');
+  const {window}=new JSDOM('<main></main>');
+  t.after(()=>window.close());
+  const main=window.document.querySelector('main');
+  const definitions={customer:[{key:'name',label:'Naam',type:'text'}],contact:[]};
+  const customer={id:'123',values:{name:'Voorbeeld'},contactCount:1};
+  const contacts=[{id:'p1',values:{firstName:'Marit',lastName:'Visser'}}],requests=[];
+  mountCustomers(main,{editable:false,api:async path=>{
+    requests.push(path);
+    return path==='/api/customers'?{customers:[customer],definitions}:{customer,contacts,definitions};
+  }});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(main.querySelector('[data-customer-new]').hidden,true);
+  const dialog=main.querySelector('dialog');
+  dialog.showModal=()=>dialog.setAttribute('open','');
+  main.querySelector('[data-customer-open]').click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(dialog.open,true);
+  assert.match(dialog.textContent,/Marit Visser/);
+  assert.equal(dialog.querySelector('input').disabled,true);
+  assert.equal(dialog.querySelector('[data-customer-delete],[data-crm-save],[data-contact-edit],[data-contact-new],[data-contact-delete]'),null);
+  dialog.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  assert.deepEqual(requests,['/api/customers','/api/customers/123']);
+});
+
+test('uitnodigen selecteert uitsluitend een toegestane rol bij wisseling van bedrijf', {skip:!JSDOM&&'jsdom niet geïnstalleerd'},async t=>{
+  const {invitationAccessFields,handleInvitationChoice}=await import('../public/users-page.mjs');
+  const {window}=new JSDOM(invitationAccessFields(['lezer','planner'],[{id:'a',name:'A'},{id:'b',name:'B'}],'lezer','a',{lezer:'Lezer',planner:'Planner'},{lezer:['a'],planner:['b']}));
+  t.after(()=>window.close());
+  const el=sel=>window.document.querySelector(sel);
+  assert.equal(el('[data-value=planner]').disabled,true);
+  assert.equal(handleInvitationChoice(el('[data-value=b]')),true);
+  assert.equal(el('[name=role]').value,'planner');
+  assert.equal(el('[data-value=lezer]').disabled,true);
+  assert.equal(el('[data-value=planner]').disabled,false);
+});

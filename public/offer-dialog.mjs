@@ -34,24 +34,27 @@ function status(job){
   return job.won?'Opdracht gegund':job.closed?'Offerte afgewezen':job.upsellProject?'DV-upsell · doorvoeringen aanbieden':'Offerte verzonden · opvolgen';
 }
 export function offerFooter(job,company,canEdit,view){
+  const rights=job.offerRights;
   const active=!job.closed&&!job.won;
   const canChangePrice=canEdit&&active&&job.canEditAmount;
   return `<footer class="offer-wide-footer"><div class="offer-footer-actions">
-      <button type="button" data-loss ${canEdit&&active?'':'hidden'}>Offerte niet gekregen</button>
-      ${canEdit&&job.lossReason&&!job.won&&view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}
-      ${canEdit&&(job.sentCalc||job.canAcceptManual)&&active?'<button type="button" data-accept>Offerte akkoord</button>':''}
-      ${canEdit&&job.calc&&active&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}
+      <button type="button" data-loss ${(rights?.status??canEdit)&&active?'':'hidden'}>Offerte niet gekregen</button>
+      ${(rights?.archive??canEdit)&&job.lossReason&&!job.won&&view==='archive'?'<button type="button" class="offers-primary" data-restore>Terugzetten naar Offertes</button>':''}
+      ${(rights?.convert??canEdit)&&(job.sentCalc||job.canAcceptManual)&&active?'<button type="button" data-accept>Offerte akkoord</button>':''}
+      ${(rights?.edit??canEdit)&&job.calc&&active&&company.allowed.includes('calculeren')?'<button type="button" data-edit-offer>Offerte wijzigen</button>':''}
       ${canChangePrice?'<button type="button" data-change-price>Prijs wijzigen</button>':''}
-      ${canEdit&&job.issued&&job.version&&active?'<button type="button" data-manual-reminder>Herinnering versturen</button>':''}
+      ${(rights?.send??canEdit)&&job.issued&&job.version&&active?'<button type="button" data-manual-reminder>Herinnering versturen</button>':''}
     </div><div class="offer-footer-save"><span data-offers-message role="status"></span><button type="button" data-offer-close>Sluiten</button>
       ${canEdit?'<button class="offers-primary" name="action" value="updateOffer">Opslaan</button>':''}</div></footer>`;
 }
 export function showOfferDetail(host,dialog,job,canEdit){
   const row=offerRow(job), company=host.data.companies.find(c=>c.id===job.company);
-  const pdf=job.uploadedOffer?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&uploaded=1':job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
+  const general=job.offerRights?.edit??canEdit;
+  const pdf=job.offerRights?.download===false?null:job.uploadedOffer?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&uploaded=1':job.version?'/api/steel/pdf?job='+encodeURIComponent(job.id)+'&open=1&version='+job.version:null;
+  const rights=job.offerRights;
   const active=!job.closed&&!job.won;
   const canChangePrice=canEdit&&active&&job.canEditAmount;
-  const pdfButton=url=>documentLink('Offerte openen',job.uploadedOffer?'Geüploade PDF':url?'PDF · versie '+job.version:'Nog geen PDF toegevoegd',url);
+  const pdfButton=url=>rights?.download===false?'':documentLink('Offerte openen',job.uploadedOffer?'Geüploade PDF':url?'PDF · versie '+job.version:'Nog geen PDF toegevoegd',url);
   const amountValue=cents=>cents==null?'':(cents/100).toFixed(2).replace('.',',');
   const money=cents=>cents==null?'—':currency.format(cents/100);
   dialog.innerHTML=`<header class="offer-wide-header">
@@ -103,7 +106,11 @@ export function showOfferDetail(host,dialog,job,canEdit){
       </form>
     </dialog>`:''}`;
   const q=s=>dialog.querySelector(s),form=q('[data-detail]'),el=form.elements;
-  if(job.calc){
+  if(rights){
+    for(const input of form.querySelectorAll('[name="priority"]'))input.disabled=!rights.chance;
+    for(const input of form.querySelectorAll('[name="executionWeek"],[name="requestType"]'))input.disabled=!general;
+  }
+  if(job.calc&&rights?.drawing!==false){
     const slot=q('[data-drawing-slot]');
     host.api('steel/action',{action:'checkDrawing',company:job.company,job:job.id}).then(result=>{
       if(slot.isConnected&&result.available)slot.outerHTML=documentLink('Tekening openen',result.current?'Huidige Calculator-PDF':'Verzonden PDF',
@@ -124,6 +131,9 @@ export function showOfferDetail(host,dialog,job,canEdit){
   }
   function updateMessage(){
     const data=new FormData(form);
+    if(rights?.callback===false)data.set('contactDate',job.contactDate||'');
+    if(rights?.chance===false)data.set('priority',job.offerPriority||'');
+    if(!general){data.set('executionWeek',job.executionWeek||'');data.set('requestType',job.requestType||'');}
     const changed=history.dirty()||changedValues(data)||Boolean(el.offerFile?.files.length)||
       Boolean(el.targetCompany&&el.targetCompany.value!==job.company)||
       Boolean(el.manualAmount&&el.manualAmount.value.trim()!==el.manualAmount.defaultValue);
@@ -166,10 +176,10 @@ export function showOfferDetail(host,dialog,job,canEdit){
   const save=q('[value="updateOffer"]');
   function renderPerson(){
     editing=false;if(save)save.disabled=!history.ready();
-    q('[data-person]').innerHTML=`<div class="offer-person"><div><small>Contactpersoon</small><strong>${esc(contact.contactName)||'—'}</strong>${contact.contactRole?'<small>'+esc(roleOptions.find(([value])=>value===contact.contactRole)?.[1]||contact.contactRole)+'</small>':''}</div>${canEdit?'<button type="button" data-edit>Wijzigen</button>':''}</div>`+
+    q('[data-person]').innerHTML=`<div class="offer-person"><div><small>Contactpersoon</small><strong>${esc(contact.contactName)||'—'}</strong>${contact.contactRole?'<small>'+esc(roleOptions.find(([value])=>value===contact.contactRole)?.[1]||contact.contactRole)+'</small>':''}</div>${general?'<button type="button" data-edit>Wijzigen</button>':''}</div>`+
       '<div class="offer-contact-pair">'+[['phone','Telefoon','tel:'],['email','E-mail','mailto:']].map(([key,label,scheme])=>`<p><small>${label}</small>${contact[key]?`<a href="${scheme}${esc(contact[key])}">${esc(contact[key])}</a>`:'—'}</p>`).join('')+'</div>'+
       Object.entries(contact).map(([key,value])=>`<input type="hidden" name="${key}" value="${esc(value)}">`).join('');
-    if(canEdit)q('[data-edit]').onclick=editPerson;
+    if(general)q('[data-edit]').onclick=editPerson;
   }
   function editPerson(){
     editing=true;save.disabled=true;
@@ -204,21 +214,22 @@ export function showOfferDetail(host,dialog,job,canEdit){
         const selected=(imported&&people.find(p=>p.id===job.sourceContactRef))||(matches.length===1?matches[0]:null)||
           (people.length===1&&!(imported&&(job.sourceContactRef||job.sourceContactName))?people[0]:null);
         if(selected){const v=selected.values;contact={contactName:personName(v),contactRole:v.role||'',email:v.email||'',phone:v.phone||''};renderPerson();}
-        else if(people.length>1&&canEdit)host.msg('Kies via Wijzigen de contactpersoon voor deze offerte.');
+        else if(people.length>1&&general)host.msg('Kies via Wijzigen de contactpersoon voor deze offerte.');
       }
     }catch{if(token===request&&form.isConnected)host.msg('Contactpersonen konden niet worden geladen.');}
   }
   async function directory(){
+    if(rights?.customers===false)return;
     try{const data=await host.api('customers');if(!form.isConnected)return;
       roleOptions=data.definitions?.contact?.find(field=>field.key==='role')?.options||roleOptions;
       const customers=data.customers.slice().sort((a,b)=>a.values.name.localeCompare(b.values.name,'nl'));
-      q('[data-directory]').innerHTML='<input type="hidden" name="customerId">'+(canEdit?'<button type="button" data-book aria-haspopup="dialog">Boek om</button>':'');
-      const select=el.customerId;select.disabled=!canEdit;
+      q('[data-directory]').innerHTML='<input type="hidden" name="customerId">'+(general?'<button type="button" data-book aria-haspopup="dialog">Boek om</button>':'');
+      const select=el.customerId;select.disabled=!general;
       const matches=job.sentCalc?customers.filter(c=>normalizedName(c.values.name)===normalizedName(job.customer)):[];
       const source=customers.find(c=>c.id===job.sourceCustomerRef);
       select.value=job.customerRef||source?.id||(matches.length===1?matches[0].id:'');
       if(select.value){el.customer.value=customers.find(c=>c.id===select.value)?.values.name||el.customer.value;title();}
-      el.customer.readOnly=!canEdit||!!select.value;
+      el.customer.readOnly=!general||!!select.value;
       function showCompanyContact(){
         const values=customers.find(c=>c.id===select.value)?.values;
         const target=q('[data-company-contact]');
@@ -230,7 +241,7 @@ export function showOfferDetail(host,dialog,job,canEdit){
       }
       showCompanyContact();
       select.onchange=()=>{showCompanyContact();el.customer.value=customers.find(c=>c.id===select.value)?.values.name||'';el.customer.readOnly=!!select.value;title();contact={contactName:'',contactRole:'',phone:'',email:''};renderPerson();updateMessage();void loadPeople(select.value,true);};
-      if(canEdit){
+      if(general){
         const picker=q('.offer-customer-picker'),search=q('[data-customer-search]'),results=q('[data-customer-results]');
         function renderList(){
           const query=normalizedName(search.value);
@@ -389,6 +400,8 @@ export function showOfferDetail(host,dialog,job,canEdit){
     e.preventDefault();e.stopPropagation();
     if(host.busy||!canEdit||editing||!history.ready())return;
     const data=new FormData(form),payload=Object.fromEntries(data);
+    if(rights?.callback===false)payload.contactDate=job.contactDate;
+    if(rights?.chance===false)payload.priority=job.offerPriority;
     const file=data.get('offerFile');
     delete payload.offerFile;
     delete payload.manualAmount;

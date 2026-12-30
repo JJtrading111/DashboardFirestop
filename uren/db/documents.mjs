@@ -98,6 +98,9 @@ export async function uploadProjectDocument(db,bucket,user,request,params) {
 export async function projectPdf(db,bucket,user,id) {
   signedIn(user);
   if(user.role!=='admin'&&(user.role!=='worker'||!user.consent))fail(403,'Je hebt geen toegang tot dit document.');
+  if(user.rights&&user.role==='worker'&&!await db.first(`SELECT 1 FROM project_documenten d
+      JOIN planning_diensten p ON p.project_id=d.project_id WHERE d.id=? AND p.user_id=?`,id,user.id))
+    fail(404,'Dit document is niet beschikbaar.');
   const doc=await db.first(`SELECT d.filename FROM project_documenten d JOIN projecten p ON p.id=d.project_id
     WHERE d.id=? AND (? OR (d.active=1 AND p.active=1))`,id,+(user.role==='admin'));
   if(!doc)fail(404,'Dit document is niet beschikbaar.');

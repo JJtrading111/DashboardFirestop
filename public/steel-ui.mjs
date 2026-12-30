@@ -1,4 +1,5 @@
 import {isWaitingOrder,waitingOrdersShell,waitingOrdersRows,purchaseOrderDialog} from './purchase-orders.mjs';
+import {asCents,changeControl,handleControlClick,saveControl} from './project-control-ui.mjs';
 import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
 import {reminderKinds,offerMailHtml,mailText,mailFields} from './offer-mail.mjs';
 import {openNewCustomerDialog,openNewContactDialog} from './customers-ui.mjs';
@@ -344,8 +345,8 @@ class SteelWorkspace extends HTMLElement{
     this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
     this.orderFilters={company:'',query:''};
     this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
-    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-order-upload]')){void this.savePurchaseOrder(e.target);return;}if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
-    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.name==='orderCompany'){this.orderFilters.company=e.target.value;this.filterWaitingOrders();return;}if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
+    this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-control-form]')){void saveControl(this,e.target);return;}if(e.target.matches('[data-order-upload]')){void this.savePurchaseOrder(e.target);return;}if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
+    this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.closest('[data-control-form]')){changeControl(e.target,this.projectDetail);return;}if(e.target.name==='orderCompany'){this.orderFilters.company=e.target.value;this.filterWaitingOrders();return;}if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
       const next=this.shadowRoot.querySelector('.sender-form');if(next)for(const input of next.elements){
         if(input.type==='checkbox')input.checked=values.getAll(input.name).includes(input.value);
@@ -363,6 +364,7 @@ class SteelWorkspace extends HTMLElement{
       else this.editing=true;
     });
     this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();
+    const control=e.target.closest('[data-control-action]');if(control){handleControlClick(this,control);return;}
     const orderOpen=e.target.closest('[data-order-open]');if(orderOpen){void this.openPurchaseOrder(orderOpen.dataset.orderOpen);return;}
     if(e.target.closest('[data-order-close]')){if(!this.orderBusy)this.shadowRoot.querySelector('[data-order-dialog]').close();return;}
     if(e.target.closest('[data-order-ready]')){void this.readyPurchaseOrder();return;}
@@ -378,7 +380,11 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const invoiceState=e.target.closest('[data-invoice-void],[data-invoice-restore]');if(invoiceState){void this.changeInvoiceState(invoiceState.dataset.invoiceVoid||invoiceState.dataset.invoiceRestore,invoiceState.hasAttribute('data-invoice-void'));return;}
     if(e.target.closest('[data-project-retry]')){void this.showProject(this.openProjectId,this.projectTab);return;}if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
       this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;
-      this.renderProjectDetail();return;
+      this.renderProjectDetail();
+      const tab=this.shadowRoot.querySelector('.pd-tabs [aria-current]');
+      tab?.focus?.({preventScroll:true});
+      if(tab?.getBoundingClientRect().top<0)tab.scrollIntoView?.({block:'start'});
+      return;
     }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
     void this.load();
   }
@@ -409,6 +415,13 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const d=!this.hasAttribute('popup-only')&&draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
       if(d){this.cid=d.cid;this.pickedUser=d.user;this.reminderCompany=d.reminderCompany;if(d.projectFilters)this.projectFilters=d.projectFilters;}
       this.draw();if(!this.isConnected)return;
+      if(this.view==='projects'&&this.hasAttribute('open-project')){
+        const project=this.getAttribute('open-project');
+        this.removeAttribute('open-project');
+        if(!this.projectRows?.some(row=>String(row.id)===project))throw Error('Dit project is voor jou niet beschikbaar.');
+        await this.showProject(project,'Prognose');
+        return;
+      }
       if(this.hasAttribute('popup-only')&&!this.shadowRoot.querySelector('dialog[open]'))throw Error('Deze offerte is niet meer beschikbaar voor dit bedrijf.');
       if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;}
     }catch(e){if(this.isConnected){this.msg(e.message);if(this.hasAttribute('popup-only'))this.dispatchEvent(new CustomEvent('offer-popup-error',{detail:e}));}}
@@ -482,11 +495,11 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const root=this.shadowRoot, active=root.activeElement, scroll=root.querySelector('.offers-scroll')?.scrollLeft??0;
     const permitted=new Set(companies.map(company=>company.id));
     if(this.offerView.companyId&&!permitted.has(this.offerView.companyId))this.offerView.companyId='';
-    this.offerJobs=this.data.jobs.filter(job=>job.canFollowOffer&&permitted.has(job.company));
+    this.offerJobs=this.data.jobs.filter(job=>job.canWorkOffer&&permitted.has(job.company));
     if(this.hasAttribute('popup-only')){
       this.offerJobs=this.offerJobs.filter(job=>job.company===this.getAttribute('company'));
       this.offerRows=this.offerJobs.filter(job=>!job.won&&!job.closed).map(offerRow);
-      this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
+      this.offerCompanies=companies.filter(company=>company.canCreateOffer??company.allowed.includes('aanvragen'));
       root.querySelector('#body').replaceChildren();
       let dialog=root.querySelector('dialog.offers-dialog');
       if(!dialog){dialog=document.createElement('dialog');dialog.className='offers-dialog';dialog.setAttribute('aria-labelledby','offer-dialog-title');root.append(dialog);
@@ -502,7 +515,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     }
     const archive=this.offerView.archive;
     this.offerRows=this.offerJobs.filter(job=>archive?!!job.lossReason:!job.won&&!job.closed).map(offerRow);
-    this.offerCompanies=companies.filter(company=>company.allowed.includes('aanvragen'));
+    this.offerCompanies=companies.filter(company=>company.canCreateOffer??company.allowed.includes('aanvragen'));
     const pending=(this.offerView.companyId?[]:this.data.pendingOffers||[]).map(x=>'<article><h3>'+escape(x.name)+'</h3><p>'+escape(x.companyName||'Onbekend calculatorbedrijf')+' · Offerte verzonden</p><p>Koppel dit Calculator-bedrijf onder <a href="#settings">Beheer → Instellingen → Staaltraject</a> om de opvolging toe te wijzen.</p></article>').join('');
     root.querySelector('#body').innerHTML=offersShell(this.offerView,!archive&&this.offerCompanies.length>0,this.offerRows,companies)
       +(this.data.offerSyncDelayed?'<p class="offers-status" role="status">Ophalen uit de Calculator is vertraagd. De opgeslagen offertes staan in het overzicht.</p>':'')
@@ -530,10 +543,10 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       dialog.setAttribute('aria-labelledby','acceptance-title');
       parentDialog.after(dialog);
     }
-    const canAward=job?.canFollowOffer;
+    const canAward=job?.offerRights?.convert??job?.canWorkOffer;
     const issue=!job?'Het offertedossier is nog niet gekoppeld of je hebt geen toegang.':job.won?'Deze offerte is al geaccepteerd.':job.closed?'Deze offerte is afgesloten.':!canAward?'Je hebt geen rechten om deze offerte te accepteren.':!manual&&(!job.sentVersion||price==null)?'De verzonden offerte wordt nog opgehaald. Open het venster straks opnieuw.':'';
     const pdfQuery=job?.uploadedOffer&&manual?'uploaded=1':job?.sentVersion?'version='+job.sentVersion:'';
-    const pdfLink=pdfQuery?'<a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;'+pdfQuery+'&amp;open=1">Offerte openen</a>':'';
+    const pdfLink=pdfQuery&&job?.offerRights?.download!==false?'<a class="button secondary" target="_blank" rel="noopener" href="/api/steel/pdf?job='+encodeURIComponent(job.id)+'&amp;'+pdfQuery+'&amp;open=1">Offerte openen</a>':'';
     dialog.innerHTML='<h2 id="'+(parentDialog?'acceptance-title':'offer-dialog-title')+'">Offerte akkoord</h2>'+(job?'<p>'+escape(job.name)+'</p>':'')+
       (issue?'<p>'+escape(issue)+'</p>':'<form>'+pdfLink+'<label>Opdrachtbedrag excl. btw (€)<input required type="number" min="0.01" step="0.01" name="price" value="'+(price==null?'':(price/100).toFixed(2))+'"></label><button class="offers-primary">Offerte accepteren</button></form>')+
       '<p>Na akkoord staat deze offerte bij Projecten → Wachten op order. Voeg daar de inkooporder toe om door te zetten naar de planning.</p><p aria-live="polite" data-status></p><button type="button" data-finish>Sluiten</button>';
@@ -740,7 +753,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       this.offerDialogId=null;this.preparation=null;this.msg('Je hebt geen toegang meer tot het bedrijf van deze aanvraag.');return;
     }
     this.offerDialogId=id;
-    const canEdit=!!job?.canFollowOffer;
+    const canEdit=job?.offerRights?['edit','note','callback','chance'].some(key=>job.offerRights[key]):!!job?.canWorkOffer;
     dialog.classList.toggle('offer-detail',!!job);
     dialog.classList.toggle('new-offer-dialog',!job);
     if(job){showOfferDetail(this,dialog,job,canEdit);return;}
@@ -750,6 +763,16 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(!dialog.open){
       dialog.addEventListener('close',()=>{if(this.shadowRoot.querySelector('.offers-dialog')===dialog){this.offerDialogId=null;this.preparation=null;}},{once:true});
       dialog.showModal();
+    }
+    const form=dialog.querySelector('.new-offer-form');
+    if(form){
+      const updateRights=()=>{
+        const c=this.offerCompanies.find(row=>row.id===form.elements.company.value);
+        for(const [field,key] of [['manualAmount','canPrice'],['contactDate','canCallback'],['priority','canChance']]){
+          form.elements[field].disabled=c?.[key]===false;
+        }
+      };
+      form.elements.company.addEventListener('change',updateRights);updateRights();
     }
     const placeholder=dialog.querySelector('[data-offer-crm]');
     if(placeholder)void this.loadOfferCustomers(dialog,placeholder);
@@ -777,53 +800,67 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
 
   renderProjectDetail(){
     const data=this.projectDetail;
+    const previous=this.shadowRoot.querySelector('.pd-tabs')?.scrollLeft||0;
     this.shadowRoot.querySelector('#body').innerHTML=projectPage(data,this.data.companies.find(c=>c.id===data.job.company)?.name||'',this.projectTab||'Overzicht');
+    const tabs=this.shadowRoot.querySelector('.pd-tabs');
+    if(tabs){
+      tabs.scrollLeft=previous;
+      const active=tabs.querySelector('[aria-current]');
+      if(active){
+        const edge=tabs.getBoundingClientRect(),tab=active.getBoundingClientRect();
+        if(tab.left<edge.left||tab.right>edge.right)tabs.scrollLeft+=tab.left-edge.left-8;
+      }
+    }
   }
 
   openExtra(id){
-    if(!this.projectDetail?.canPlan)return;
+    if(!(this.projectDetail?.projectRights?.budgetEdit??this.projectDetail?.canPlan))return;
     const row=(this.projectDetail.extras||[]).find(row=>row.id===id),dialog=this.shadowRoot.querySelector('[data-extra-dialog]');
-    dialog.innerHTML=extraForm(row,crypto.randomUUID());dialog.showModal();
+    dialog.innerHTML=extraForm(row,crypto.randomUUID(),this.projectDetail);dialog.showModal();
   }
   async saveProjectExtra(form){
-    if(this.busy||!this.projectDetail?.canPlan)return;
+    if(this.busy||!(this.projectDetail?.projectRights?.budgetEdit??this.projectDetail?.canPlan))return;
     const job=this.projectDetail.job,button=form.querySelector('button[type=submit]'),fields=Object.fromEntries(new FormData(form));
-    fields.revision=Number(fields.revision);this.busy=true;button.disabled=true;
+    fields.revision=Number(fields.revision);
+    fields.approved=form.elements.approved.checked;
+    fields.costIncluded=form.elements.costIncluded.checked;
+    this.busy=true;button.disabled=true;
     try{
-      const data=await this.api('steel/action',{...fields,action:'projectExtraSave',company:job.company,job:job.id});
+      if(fields.approved&&(!fields.approval.trim()||(!fields.invoiceId&&!fields.term.trim())))throw Error('Vul het klantakkoord en de factuur of facturatietermijn in.');
+      const data=await this.api('steel/action',{...fields,controlRevision:this.projectDetail.control?.revision,action:'projectExtraSave',company:job.company,job:job.id});
       form.closest('dialog')?.close();
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-extra-form-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
   async changeExtraState(id,voided){
-    if(this.busy||!this.projectDetail?.canPlan)return;
+    if(this.busy||!(this.projectDetail?.projectRights?.budgetEdit??this.projectDetail?.canPlan))return;
     const row=this.projectDetail.extras.find(row=>row.id===id);if(!row)return;
     const job=this.projectDetail.job;this.busy=true;
     try{
-      const data=await this.api('steel/action',{action:'projectExtraState',company:job.company,job:job.id,extraId:id,revision:row.revision,voided});
+      const data=await this.api('steel/action',{action:'projectExtraState',controlRevision:this.projectDetail.control?.revision,company:job.company,job:job.id,extraId:id,revision:row.revision,voided});
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){this.shadowRoot.querySelector('[data-extra-error]').textContent=error.message;}finally{this.busy=false;}
   }
   async saveProjectFile(form){
-    if(this.busy||!this.projectDetail?.canPlan)return;
-    const job=this.projectDetail.job,file=form.elements.pdf.files[0],button=form.querySelector('button[type=submit]'),errorBox=form.querySelector('[data-project-file-error]');
+    if(this.busy||!(this.projectDetail?.projectRights?.edit??this.projectDetail?.canPlan))return;
+    const job=this.projectDetail.job,controlRevision=this.projectDetail.control?.revision,file=form.elements.pdf.files[0],button=form.querySelector('button[type=submit]'),errorBox=form.querySelector('[data-project-file-error]');
     if(!file)return;
-    if(file.size>2600000){errorBox.textContent='Kies een PDF van maximaal 2,6 MB.';return;}
+    if(file.size>2600000){errorBox.textContent='Kies een JPG, PNG of PDF van maximaal 2,6 MB.';return;}
     this.busy=true;button.disabled=true;
     try{
-      const pdf=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('De PDF kon niet worden gelezen.'));reader.readAsDataURL(file);});
+      const pdf=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('De bijlage kon niet worden gelezen.'));reader.readAsDataURL(file);});
       const key=file.name+'|'+file.size+'|'+file.lastModified;
       if(form.dataset.uploadKey!==key){form.dataset.uploadKey=key;form.dataset.fileId=crypto.randomUUID();}
-      const data=await this.api('steel/action',{action:'projectFileSave',company:job.company,job:job.id,fileId:form.dataset.fileId,name:file.name,pdf});
+      const data=await this.api('steel/action',{action:'projectFileSave',controlRevision,company:job.company,job:job.id,fileId:form.dataset.fileId,name:file.name,pdf});
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){errorBox.textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
 
   openInvoice(id){
-    if(!this.projectDetail?.canPlan)return;
+    if(!(this.projectDetail?.projectRights?.budgetEdit??this.projectDetail?.canPlan))return;
     const row=(this.projectDetail.invoices||[]).find(row=>row.id===id);
     const dialog=this.shadowRoot.querySelector('[data-invoice-dialog]');
-    dialog.innerHTML=invoiceForm(row,crypto.randomUUID());
+    dialog.innerHTML=invoiceForm(row,crypto.randomUUID(),this.projectDetail);
     dialog.showModal();
   }
   async saveProjectInvoice(form){
@@ -832,17 +869,19 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const fields=Object.fromEntries(new FormData(form));fields.revision=Number(fields.revision);
     this.busy=true;button.disabled=true;
     try{
-      const data=await this.api('steel/action',{...fields,action:'projectInvoiceSave',company:job.company,job:job.id});
+      fields.paidCents=asCents(fields.paid,true);
+      delete fields.paid;
+      const data=await this.api('steel/action',{...fields,controlRevision:this.projectDetail.control?.revision,action:'projectInvoiceSave',company:job.company,job:job.id});
       form.closest('dialog')?.close();
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-invoice-form-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
   }
   async changeInvoiceState(id,voided){
-    if(this.busy||!this.projectDetail?.canPlan)return;
+    if(this.busy||!(this.projectDetail?.projectRights?.budgetEdit??this.projectDetail?.canPlan))return;
     const row=this.projectDetail.invoices.find(row=>row.id===id);if(!row)return;
     const job=this.projectDetail.job;this.busy=true;
     try{
-      const data=await this.api('steel/action',{action:'projectInvoiceState',company:job.company,job:job.id,invoiceId:id,revision:row.revision,voided});
+      const data=await this.api('steel/action',{action:'projectInvoiceState',controlRevision:this.projectDetail.control?.revision,company:job.company,job:job.id,invoiceId:id,revision:row.revision,voided});
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){this.shadowRoot.querySelector('[data-invoice-error]').textContent=error.message;}finally{this.busy=false;}
   }
@@ -853,7 +892,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     fields.lat=fields.lat===''?null:Number(fields.lat);fields.lng=fields.lng===''?null:Number(fields.lng);
     this.busy=true;button.disabled=true;
     try{
-      const data=await this.api('steel/action',{...fields,action:'projectInfoSave',company:job.company,job:job.id});
+      const data=await this.api('steel/action',{...fields,action:'projectInfoSave',controlRevision:this.projectDetail.control?.revision,company:job.company,job:job.id});
       const row=this.projectRows.find(row=>row.id===job.id);if(row)Object.assign(row,data.job);
       if(this.openProjectId===String(job.id)){this.projectDetail=data;this.renderProjectDetail();}
     }catch(error){form.querySelector('[data-project-info-error]').textContent=error.message;}finally{this.busy=false;button.disabled=false;}
@@ -881,14 +920,18 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     }catch(error){body.innerHTML='<section class="offers-page"><button type="button" class="project-back" data-project-back>Terug naar Projecten</button><p role="alert">'+escape(error.message)+'</p></section>';}
   }
   async changeProjectStatus(status){
-    const data=this.projectDetail;if(this.busy||!data?.canPlan)return;
+    const data=this.projectDetail;if(this.busy||!(data?.projectRights?.[status==='Afgerond'?'complete':'edit']??data?.canPlan))return;
     this.busy=true;
     try{
-      const updated=await this.api('steel/action',{action:'projectStatus',job:data.job.id,company:data.job.company,status});
+      const updated=await this.api('steel/action',{action:'projectStatus',controlRevision:data.control?.revision,job:data.job.id,company:data.job.company,status});
+      if(this.openProjectId!==String(data.job.id))return;
       this.projectDetail=updated;
       const row=this.projectRows.find(j=>j.id===data.job.id);if(row)row.projectStatus=status;
       this.renderProjectDetail();
-    }catch(error){this.msg(error.message);}finally{this.busy=false;}
+    }catch(error){
+      const notice=this.shadowRoot.querySelector('[data-control-notice]');
+      if(notice){notice.setAttribute('role','alert');notice.textContent=error.message;}else this.msg(error.message);
+    }finally{this.busy=false;}
   }
 
   drawWaitingOrders(companies){
@@ -960,8 +1003,8 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     this.projectCompanies=new Map(companies.map(c=>[c.id,c]));
     const f=this.projectFilters;
     if(!this.projectCompanies.has(f.company))f.company='';
-    this.projectRows=this.data.jobs.filter(j=>j.won&&!isWaitingOrder(j)&&this.projectCompanies.has(j.company));
-    const tabs=[['all','Alle'],['pending','Aan te maken'],['planned','Ingepland'],['running','In uitvoering'],['finished','Afgerond']];
+    this.projectRows=this.data.jobs.filter(j=>j.won&&j.canViewProject!==false&&!isWaitingOrder(j)&&this.projectCompanies.has(j.company));
+    const tabs=[['all','Alle'],['pending','Aan te maken'],['planned','Ingepland'],['running','In uitvoering'],['finished','Technisch gereed']];
     this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page projects-page"><header class="offers-header"><div><h1>Projecten</h1><p>Alle projecten met opdrachtgever, uren, opdrachtbedrag en planning.</p></div></header>'+
       '<div class="offers-stats" data-project-stats></div><div class="offers-toolbar"><div class="offers-tabs" role="group" aria-label="Projectstatus">'+
       tabs.map(([key,label])=>'<button type="button" data-project-status="'+key+'">'+label+' <span></span></button>').join('')+
@@ -1012,7 +1055,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const colors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
     return '<tr><td><button type="button" class="project-open offers-truncate" data-project-open="'+escape(j.id)+'" title="'+escape(j.name)+'">'+escape(j.name)+'</button></td><td><span class="company-dot" style="background:'+(colors[co.name.toLowerCase()]||'#56606E')+'"></span>'+escape(co.name)+
       '</td><td><span class="offers-truncate" title="'+escape(j.customer||j.winner||'')+'">'+escape(j.customer||j.winner||'—')+'</span></td><td>'+this.projectHours(j.used,j.minutes)+'</td><td>'+ (j.acceptedCents!=null?money(j.acceptedCents):'—')+
-      '</td><td><span class="project-state '+(j.planned?'planned':'pending')+'">'+(j.projectStatus||(j.planned?'Ingepland':'Aan te maken'))+'</span></td><td>'+
+      '</td><td><span class="project-state '+(j.planned?'planned':'pending')+'">'+(j.projectStatus==='Afgerond'?'Technisch gereed':escape(j.projectStatus)||(j.planned?'Ingepland':'Aan te maken'))+'</span></td><td>'+
       (co.allowed.includes('plannen')?'<button type="button" class="project-plan-button" data-project-plan="'+escape(j.id)+'"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg> Werkadres</button>':'')+'</td></tr>';
   }
   openProjectPlan(id){

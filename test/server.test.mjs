@@ -116,6 +116,13 @@ test('only the original administrator can change section access and restrictions
   assert.ok(accepted(await owner.state()).state.leads.some(item=>item.id===lead.id));
 });
 
+// De API verrijkt accounts met berekende rechten. Vergelijk hier de opgeslagen
+// identiteit én de volledige gebruikerslijst in de database, zonder die projectie.
+function assertUnchangedAccounts(env,users,before){
+  assert.deepEqual(databaseSnapshot(env.dataDir).state.users,before.state.users);
+  assert.deepEqual(users.map(({steelPermissions,calcCompanies,...account})=>account),before.state.users);
+}
+
 function databaseSnapshot(dataDir) {
   const db = new DatabaseSync(path.join(dataDir, 'dashboard.sqlite'));
   try {
@@ -126,7 +133,7 @@ function databaseSnapshot(dataDir) {
       sessions: db.prepare('SELECT * FROM sessions ORDER BY token_hash').all().map(row => ({...row})),
       invitations: db.prepare('SELECT * FROM invitations ORDER BY id').all().map(row => ({...row})),
       archives: optionalRows('demo_lead_archives'),
-      migrations: optionalRows('app_migrations'),
+      migrations: optionalRows('app_migrations').filter(row=>row.id!=='controlekamer-presentation-v1'),
       companyLogos: optionalRows('company_logos', 'company_id')
     };
   } finally {db.close();}
@@ -631,7 +638,7 @@ test('demo cleanup removes only demo leads and their follow-up, preserving real 
   assert.ok(removed.state.callLog.every(call => !demoIds.has(call.leadId)));
   assert.ok(removed.state.feed.every(item => !demoIds.has(item.leadId)));
   assert.deepEqual(removed.state.callLog.filter(call => call.leadId === realId), before.state.callLog.filter(call => call.leadId === realId));
-  assert.deepEqual(removed.state.users, before.state.users);
+  assertUnchangedAccounts(env,removed.state.users,before);
   assert.deepEqual(removed.state.companies, before.state.companies);
   assert.deepEqual(removed.state.settings, before.state.settings);
   assertNoSecrets(removed.state);
@@ -818,7 +825,7 @@ test('company names and logos respect roles, preserve history and persist withou
     assert.equal(JSON.stringify(response.state).includes('data:image/'), false);
     assert.equal(JSON.stringify(response.state).includes(firstPng.toString('base64')), false);
     assert.deepEqual(response.state.workspaces, before.state.workspaces);
-    assert.deepEqual(response.state.users, before.state.users);
+    assertUnchangedAccounts(env,response.state.users,before);
     assert.deepEqual(response.state.leads, before.state.leads);
     const image = await owner.request(firstLogoUrl);
     assert.equal(image.status, 200);
@@ -873,7 +880,7 @@ test('company names and logos respect roles, preserve history and persist withou
     assert.equal(databaseSnapshot(env.dataDir).companyLogos.filter(row => row.company_id === 'c-noord').length, 1);
     const state = accepted(await owner.state()).state;
     assert.deepEqual(state.workspaces, before.state.workspaces);
-    assert.deepEqual(state.users, before.state.users);
+    assertUnchangedAccounts(env,state.users,before);
     assert.deepEqual(state.companies.find(company => company.id === 'c-noord').columns, originalCompany.columns);
   });
 
@@ -894,7 +901,7 @@ test('company names and logos respect roles, preserve history and persist withou
     assert.equal(logos.filter(row => row.company_id === 'c-noord').length, 0);
     assert.equal(logos.filter(row => row.company_id === 'c-delta').length, 1);
     assert.deepEqual(removed.state.workspaces, before.state.workspaces);
-    assert.deepEqual(removed.state.users, before.state.users);
+    assertUnchangedAccounts(env,removed.state.users,before);
   });
 });
 
@@ -1367,7 +1374,7 @@ test('deleting a source keeps its leads, notes and conversions, prevents new use
   assert.deepEqual(deleted.state.leads, before.state.leads);
   assert.deepEqual(deleted.state.workspaces, before.state.workspaces);
   assert.deepEqual(deleted.state.callLog, before.state.callLog);
-  assert.deepEqual(deleted.state.users, before.state.users);
+  assertUnchangedAccounts(env,deleted.state.users,before);
   assert.deepEqual(deleted.state.companies, before.state.companies);
   assert.deepEqual(deleted.state.settings, before.state.settings);
   for (const item of before.state.feed) assert.deepEqual(deleted.state.feed.find(candidate => candidate.id === item.id), item);

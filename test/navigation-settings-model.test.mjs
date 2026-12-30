@@ -44,7 +44,7 @@ test('legacy account defaults and coarse access blocks remain compatible',()=>{
 test('menu grants preserve the chief-only routes without changing role or company',()=>{
  for(const role of ['verkoper','bedrijfsbeheerder','hoofdbeheerder']){
   const person=user(role,{urenRole:'worker',sectionAccess:{leads:false,sources:false,people:false,settings:false,calculator:false,customers:false,'dv-products':false,uren:false,onderhoud:false},menuAccess:Object.fromEntries(routes.map(route=>[route,true]))});
-  for(const route of routes)assert.equal(hasRouteAccess(person,route),!['bug-reports','dv-offer-texts'].includes(route)||role==='hoofdbeheerder',role+' '+route);
+  for(const route of routes)assert.equal(hasRouteAccess(person,route),route==='notifications'?role!=='verkoper':!['bug-reports','dv-offer-texts'].includes(route)||role==='hoofdbeheerder',role+' '+route);
   for(const area of ['leads','sources','people','settings','calculator'])assert.equal(hasSectionAccess(person,area),true,role+' '+area);
   assert.equal(person.role,role);assert.equal(person.companyId,'c-noord');
  }

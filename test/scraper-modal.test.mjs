@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {loadFrontend} from './frontend-vm.mjs';
 import vm from 'node:vm';
-import * as model from '../public/model.mjs';
 
-const appSource=await readFile(new URL('../public/app.mjs',import.meta.url),'utf8');
 const filterUrl='https://portal.bouwberichten.nl/projecten#projects%5Bfilters%5D%5BconstructionPhase%5D%5B%5D=Gegund';
 const selectorKey=value=>value.replace(/["']/g,'');
 
@@ -46,18 +44,19 @@ function modalFixture(){
  modal.children.set('[data-scraper-time]',time);modal.children.set('#scraper-daily-time',time);modal.children.set('[data-action=save-source-scraper-time]',saveTime);
  for(const action of ['test-source-scraper','run-source-scraper','disconnect-source-scraper'])modal.children.set('[data-action='+action+']',node(action));
  root.children.set('.modal',modal);root.children.set('.detail-body',null);root.children.set('#source-scraper-form',form);
- const document={hidden:false,activeElement:password,body:node('document-body'),addEventListener(type,listener){listeners[type]=listener;},querySelector(selector){if(selector==='#app')return app;if(selector==='#overlay-root')return root;if(selector==='.modal')return root.children.get('.modal');if(selector==='#source-scraper-form')return form;if(['.nav-panel:popover-open','[data-calculator-slot]'].includes(selector))return null;return modal.querySelector(selector);}};
- const context=vm.createContext({...model,URL,URLSearchParams,Date,Intl,document,window:{addEventListener(){}},location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},localStorage:{getItem:()=>null,setItem(){}},setInterval:(fn,ms)=>{intervals.set(ms,fn);return ms;},requestAnimationFrame:fn=>fn(),fetch:async()=>new Promise(resolve=>requests.push(resolve)),recordToast:(text,tone)=>messages.push({text,tone})});
- assert.equal([...appSource.matchAll(/^initialize\(\);\r?$/gm)].length,1);
- const source=appSource.replace(/^import .* from '\.\/model\.mjs';\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');
- new vm.Script(source,{filename:'public/app.mjs'}).runInContext(context);
+ const document={hidden:false,activeElement:password,body:node('document-body'),addEventListener(type,listener){listeners[type]=listener;},querySelector(selector){if(selector==='#app')return app;if(selector==='#overlay-root')return root;if(selector==='.modal')return root.children.get('.modal');if(selector==='#source-scraper-form')return form;if(['.nav-panel:popover-open','[data-calculator-slot]','meta[name="dashboard-version"]','#dashboard-update','[data-document-notifications]'].includes(selector))return null;return modal.querySelector(selector);}};
+ const context=vm.createContext({URL,URLSearchParams,Date,Intl,document,window:{addEventListener(){}},location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},localStorage:{getItem:()=>null,setItem(){}},setInterval:(fn,ms)=>{intervals.set(ms,fn);return ms;},requestAnimationFrame:fn=>fn(),fetch:async()=>new Promise(resolve=>requests.push(resolve)),recordToast:(text,tone)=>messages.push({text,tone})});
+ loadFrontend(context);
  const state={users:[{id:'chief',name:'Eigenaar',role:'hoofdbeheerder',companyId:'company-1'}],companies:[{id:'company-1',name:'Bedrijf',columns:[]}],leads:[],sources:[{id:'source-a',name:'Selectie A',provider:'bouwberichten',filterUrl,scraper:{available:true,configured:true,status:'ready',workerOnline:true,lastTestPassed:false,lastProcessed:0,lastTotal:24}},{id:'source-b',name:'Selectie B',provider:'bouwberichten',filterUrl,scraper:{available:true,configured:true,status:'ready',workerOnline:true,lastProcessed:0,lastTotal:24}}]};
  context.initialState=state;
  new vm.Script(`state=initialState;session={authenticated:true};ui.userId='chief';ui.companyId='company-1';ui.modal={type:'source-scraper',id:'source-a'};renderPage=()=>'';renderToasts=()=>{};toast=(text,tone)=>recordToast(text,tone);globalThis.inspectState=()=>state;globalThis.inspectModal=()=>ui.modal;`).runInContext(context);
  function snapshot(overrides={},sourceOverrides={}){const next=structuredClone(state);Object.assign(next.sources[0].scraper,overrides);Object.assign(next.sources[0],sourceOverrides);return{state:next,userId:'chief',companyId:'company-1'};}
  return{context,root,modal,body,form,username,password,submit,fields,document,writes,structureWrites,requests,messages,snapshot,listeners,
   async respond(index,value){requests[index]({ok:true,json:async()=>value});},
-  poll:ms=>intervals.get(ms)(),
+  poll:ms=>{
+   assert.equal(typeof intervals.get(ms),'function','Ontbrekende automatische verversing na '+ms+' ms');
+   return intervals.get(ms)();
+  },
   run:code=>vm.runInContext(code,context),
   assertPreserved(){assert.equal(root.children.get('.modal'),modal);assert.equal(modal.querySelector('#source-scraper-form'),form);assert.equal(form.querySelector('[name=password]'),password);assert.equal(username.value,'edited-user@example.test');assert.equal(password.value,'unsubmitted-secret');assert.equal(password.type,'text');assert.equal(password.selectionStart,4);assert.equal(password.selectionEnd,12);assert.equal(password.selectionDirection,'forward');assert.equal(document.activeElement,password);assert.equal(body.scrollTop,233);assert.deepEqual(structureWrites,[]);},
  };
@@ -72,7 +71,7 @@ test('the source card starts the full filter import manually while daily fetchin
   scraperAction=async(type,id)=>{recordManual('queue',type,id);};`);
  const card=f.run('sourceManualRunButton(state.sources[0])');
  assert.match(card,/data-action="run-source-scraper"/);assert.doesNotMatch(card,/disabled/);
- const target={dataset:{action:'run-source-scraper',id:'source-a'},closest(){return this;},matches(){return false;}};
+ const target={dataset:{action:'run-source-scraper',id:'source-a'},closest(selector){return ['button','[data-action],[data-route]'].includes(selector)?this:null;},matches(){return false;}};
  await f.listeners.click({target,preventDefault(){}});
  assert.deepEqual(calls,[['open','source-scraper','source-a'],['queue','source.scraper.run','source-a']]);
  f.run("state.sources[0].scraper.status='running';");

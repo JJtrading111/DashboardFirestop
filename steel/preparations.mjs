@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {deadlineAt} from './notification-time.mjs';
 
 export function preparationQueue(db, customerStore, fail, numbers) {
   db.exec(`CREATE TABLE IF NOT EXISTS calculation_preparations (
@@ -19,6 +20,8 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       db.exec('ALTER TABLE calculation_preparations ADD COLUMN '+name+' '+type);
   }
   const columns=db.prepare('PRAGMA table_info(calculation_preparations)').all();
+  if(!columns.some(c=>c.name==='deadlineTime'))
+    db.exec("ALTER TABLE calculation_preparations ADD COLUMN deadlineTime TEXT NOT NULL DEFAULT ''");
   if(!columns.some(c=>c.name==='contactId'))
     db.exec('ALTER TABLE calculation_preparations ADD COLUMN contactId TEXT');
   if(!columns.some(c=>c.name==='calculatorId'))
@@ -47,6 +50,18 @@ export function preparationQueue(db, customerStore, fail, numbers) {
     const date=new Date(value+'T00:00:00Z');
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===value;
   };
+  function deadlineDetails(p,deadline,row){
+    const time=p.deadlineTime===undefined?row?.deadlineTime||'':p.deadlineTime;
+    if((!deadline&&time!=='')||(deadline&&!Number.isFinite(deadlineAt(deadline,time))))
+      fail(400,'Kies een geldig indieningstijdstip in Nederland.');
+    if(!row?.deadline)return {time,reason:''};
+    const previous=deadlineAt(row.deadline,row.deadlineTime);
+    if(!deadline)fail(400,'Een vastgelegde indieningstermijn kan niet worden gewist.');
+    if(deadlineAt(deadline,time)<=previous)return {time,reason:''};
+    const reason=p.deadlineReason??p.note;
+    if(typeof reason!=='string'||!reason.trim()||reason.length>2000)fail(400,'Geef de reden voor het uitstel.');
+    return {time,reason:'Uitstel'+(previous<=Date.now()?' na overschrijding':'')+' · '+reason.trim()};
+  }
   function contacts(customerId){
     if(typeof customerId!=='string'||!customerStore.linkedName(customerId))fail(400,'Kies een actieve aanvrager.');
     return customerStore.details(customerId).contacts.map(({id,values})=>({
@@ -107,6 +122,7 @@ export function preparationQueue(db, customerStore, fail, numbers) {
         fail(400,'Controleer de soort, projectnaam en datums.');
       if(projectType!==row.projectType&&!['aanbesteding','opdracht'].includes(projectType))
         fail(400,'Kies Aanbesteding of Opdracht.');
+      const {time:deadlineTime,reason}=deadlineDetails(p,deadline,row);
       const serverUrl=validateServerUrl(p.serverUrl===undefined?row.serverUrl:p.serverUrl);
       const manual=validateNumber(p.offerNumber===undefined?row.offerNumber||'':p.offerNumber);
       const contactId=p.contactId===undefined?row.contactId:p.contactId||null;
@@ -131,13 +147,13 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       if(moving)changes.company=[companyName(row.company),companyName(company)];
       const offerNumber=(manual!==(row.offerNumber||'')||(moving&&row.offerNumber))
         ?numbers.revise('prep:'+row.id,company,kind,manual):row.offerNumber;
-      const values={company,kind,name,customerId,contactId,applicant,received,deadline,projectType,serverUrl,offerNumber,status,followUp,calculatorId};
-      for(const key of ['kind','name','received','deadline','projectType','serverUrl','offerNumber'])
+      const values={company,kind,name,customerId,contactId,applicant,received,deadline,deadlineTime,projectType,serverUrl,offerNumber,status,followUp,calculatorId};
+      for(const key of ['kind','name','received','deadline','deadlineTime','projectType','serverUrl','offerNumber'])
         if(row[key]!==values[key])changes[key]=[row[key],values[key]];
       if(previous!==status)changes.status=[previous,status];
       if(row.followUp!==followUp)changes.followUp=[row.followUp,followUp];
       if(row.calculatorId!==calculatorId)changes.calculator=[oldMembers.find(c=>c.id===row.calculatorId)?.name||'',assignee?.name||''];
-      const note=p.note.trim();
+      const note=[reason,reason&&!p.deadlineReason?'':p.note.trim()].filter(Boolean).join('\n');
       if(!note&&!Object.keys(changes).length)return {id:row.id};
       db.prepare(`UPDATE calculation_preparations SET ${Object.keys(values).map(k=>k+'=?').join(',')},revision=revision+1 WHERE id=?`)
         .run(...Object.values(values),row.id);
@@ -186,17 +202,20 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       const deadline=p.deadline===undefined?row.deadline:p.deadline;
       if(typeof deadline!=='string')fail(400,'Controleer de indieningsdatum.');
       if(deadline&&(!validDay(deadline)||deadline<row.received))fail(400,'Controleer de indieningsdatum.');
+      const {time:deadlineTime,reason}=deadlineDetails(p,deadline,row);
       const ready=p.ready===true;
       if(ready&&(!serverUrl||!applicant||!deadline))fail(400,'Vul de serverlink, aanvrager en indieningsdatum in voordat je het traject klaarzet.');
       const missing=(!serverUrl&&(row.leadId||row.serverUrl))||!applicant||!deadline;
       const needsDocuments=['klaar_voor_calculatie','in_behandeling'].includes(row.status)&&missing;
       const status=ready?'klaar_voor_calculatie':needsDocuments?'wachten_op_stukken':row.status;
-      db.prepare('UPDATE calculation_preparations SET serverUrl=?,customerId=?,applicant=?,deadline=?,status=?,followUp=?,revision=revision+1 WHERE id=? AND revision=?')
-        .run(serverUrl,customerId,applicant||row.applicant,deadline,status,ready?'':row.followUp,row.id,p.revision);
+      db.prepare('UPDATE calculation_preparations SET serverUrl=?,customerId=?,applicant=?,deadline=?,deadlineTime=?,status=?,followUp=?,revision=revision+1 WHERE id=? AND revision=?')
+        .run(serverUrl,customerId,applicant||row.applicant,deadline,deadlineTime,status,ready?'':row.followUp,row.id,p.revision);
       const changes={};
+      if(deadline!==row.deadline)changes.deadline=[row.deadline,deadline];
+      if(deadlineTime!==row.deadlineTime)changes.deadlineTime=[row.deadlineTime,deadlineTime];
       if(status!==row.status)changes.status=[row.status,status];
       if(ready&&row.followUp)changes.followUp=[row.followUp,''];
-      if(Object.keys(changes).length)record(row.id,user,changes);
+      if(Object.keys(changes).length)record(row.id,user,changes,reason);
       return {id:row.id,status};
     },
     forCalculator(company, name, customerId, intake){
@@ -234,8 +253,9 @@ export function preparationQueue(db, customerStore, fail, numbers) {
       validateStatus(status,followUp);
       const serverUrl=validateServerUrl(p.serverUrl);
       const requestedNumber=validateNumber(p.offerNumber);
-      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,projectType,status,followUp,serverUrl};
-      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,projectType,status,followUp,serverUrl,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
+      const {time:deadlineTime}=deadlineDetails(p,p.deadline);
+      const row={id:p.id,company:p.company,kind:p.kind,name,customerId:p.customerId,contactId:p.contactId,received:p.received,deadline:p.deadline,deadlineTime,projectType,status,followUp,serverUrl};
+      const inserted=db.prepare('INSERT INTO calculation_preparations(id,company,kind,name,customerId,contactId,received,deadline,deadlineTime,projectType,status,followUp,serverUrl,applicant,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING').run(...Object.values(row),applicant,Date.now());
       if(inserted.changes){
         const changes={status:['',status]};
         if(followUp)changes.followUp=['',followUp];

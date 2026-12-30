@@ -1,5 +1,6 @@
 import { activateBuiltInAgreement, agreementDashboard, agreementPreviewPdf, agreementTemplatePdf, saveAgreementProfile, signedAgreementPdf, uploadAgreement } from './agreements.mjs';
 import { database, fail, initialize, MINUTE } from './core.mjs';
+import {requireHoursAction,hoursOverview} from './permissions.mjs';
 import { authContext, demoLogin, limit, ownerFor, passwordLogin, profile, redeemLink, requestLink, setPin, signedIn, signOut } from './auth.mjs';
 import { anonymize, dashboard, hourlyRateSchedule, invite, markRead, retention, saveAgency, saveHourlyRate, saveProject, saveWorker, updatePassword } from './admin.mjs';
 import { clock, consent, geocode, workerData } from './clock.mjs';
@@ -39,6 +40,7 @@ export async function handleApi(request,env,context) {
     if(env.DEMO_MODE==='1'&&!owner)fail(403,'Open de besloten site met je ChatGPT-account.');
     if(!env.DASHBOARD_USER)await initialize(db,env);
     const user=env.DASHBOARD_USER||await authContext(db,request,env);
+    requireHoursAction(user,path,read);
     if(env.DASHBOARD_USER&&((path.startsWith('auth/')&&!['auth/pin','auth/lock'].includes(path))||['admin/invite','admin/worker','admin/anonymize'].includes(path)))fail(403,'Beheer gebruikers vanuit het dashboard.');
     if(pdfUpload){
       const upload=path==='admin/agreement'?uploadAgreement:uploadProjectDocument;
@@ -60,7 +62,7 @@ export async function handleApi(request,env,context) {
       const accounts=owner?await db.all("SELECT id,name,role FROM gebruikers WHERE active=1 AND email LIKE '%@voorbeeld.invalid' ORDER BY CASE role WHEN 'admin' THEN 1 WHEN 'agency' THEN 2 ELSE 3 END, name"):[];
       return json({user:profile(user),integrated:!!env.DASHBOARD_USER,demo:!!owner,accounts,mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),pushKey:pushReady(env)?env.VAPID_PUBLIC_KEY:null});
     }
-    if(read&&path==='dashboard')return json(await dashboard(db,user,url.searchParams.get('week')));
+    if(read&&path==='dashboard')return json(hoursOverview(user,await dashboard(db,user,url.searchParams.get('week'))));
     function markDrawings(shifts){
       if(!env.DRAWINGS||user.role!=='worker')return;
       const availability=new Map();
@@ -89,7 +91,8 @@ export async function handleApi(request,env,context) {
     if(read&&path==='admin/operations'){
       signedIn(user,'admin');
       const [travel,report,rules,deliveries]=await Promise.all([getTravelRules(db),reportSettings(db),listRules(db),db.all('SELECT kind,subject,claimed,sent,status FROM bezorgingen ORDER BY claimed DESC LIMIT 25')]);
-      return json({travel,report,rules,deliveries,mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),route:!!env.ORS_API_KEY,push:pushReady(env)});
+      const reports=!user.rights||user.rights.export;
+      return json({travel,report:reports?report:{config:{},recipients:[]},rules,deliveries:reports?deliveries:[],mail:!!(env.MAIL_FROM&&env.RESEND_API_KEY),route:!!env.ORS_API_KEY,push:pushReady(env)});
     }
     if(read)fail(404,'Pagina niet gevonden.');
     const actions={

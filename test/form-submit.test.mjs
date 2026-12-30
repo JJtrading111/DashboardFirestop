@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {loadFrontend} from './frontend-vm.mjs';
 import vm from 'node:vm';
-import * as model from '../public/model.mjs';
 
-const appSource=await readFile(new URL('../public/app.mjs',import.meta.url),'utf8');
 const sourceId='source-bouw-form-regression';
 const filterUrl='https://portal.bouwberichten.nl/projecten#projects%5Bfilters%5D%5BconstructionPhase%5D%5B%5D=Gegund';
 
@@ -26,7 +24,7 @@ function clobberedForm(id,values){
 function frontendFixture({modalType='source-scraper',mutationError=null,beforeMutation=()=>{}}={}){
  const listeners=new Map(),mutations=[],messages=[],renderCalls=[];
  const context=vm.createContext({
-  ...model,
+  
   URLSearchParams,
   location:{hash:'#sources',pathname:'/',search:'',origin:'https://dashboard.example.test'},
   localStorage:{getItem:()=>null},
@@ -44,12 +42,7 @@ function frontendFixture({modalType='source-scraper',mutationError=null,beforeMu
   recordRender:name=>renderCalls.push(name),
   recordToast:(text,tone)=>messages.push({text,tone}),
  });
- // Keep all production event listeners and routing functions. Suppress only
- // automatic boot; provide the real shared navigation and access helpers.
- assert.match(appSource,/^import .* from '\.\/model\.mjs';\r?$/m);
- assert.equal([...appSource.matchAll(/^initialize\(\);\r?$/gm)].length,1);
- const script=appSource.replace(/^import .* from '\.\/model\.mjs';\r?\n/,'').replace(/^initialize\(\);\r?$/m,'');
- new vm.Script(script,{filename:'public/app.mjs'}).runInContext(context);
+ loadFrontend(context);
  new vm.Script(`
   state={users:[{id:'chief',role:'hoofdbeheerder',companyId:'company-1'}],companies:[{id:'company-1',name:'Bedrijf'}],sources:[{id:${JSON.stringify(sourceId)},provider:'bouwberichten',name:'Bouwfilter',filterUrl:${JSON.stringify(filterUrl)}}]};
   session={authenticated:true};ui.userId='chief';ui.companyId='company-1';ui.modal={type:${JSON.stringify(modalType)},id:${JSON.stringify(sourceId)}};

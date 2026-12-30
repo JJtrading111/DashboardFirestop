@@ -30,11 +30,13 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   let data = null, company = remembered(), stage = 'alle', kind = 'alle', query = '';
   let openId = null, detail = null, loading = false, busy = false, message = '', newLink = null;
   let draft = null; // concept van een onderdeel tijdens het inspecteren
-  let destroyed = false, mailNotice = '';
+  let destroyed = false;
 
   const companyName = id => data?.companies.find(c => c.id === id)?.name ?? '';
   const stageName = key => data?.stages.find(([k]) => k === key)?.[1] ?? key;
-  const visible = () => (data?.dossiers ?? []).filter(d => company === 'alle' || d.companyId === company);
+  const permitted = (d,key) => (d?.access ?? data?.companies.find(c=>c.id===d?.companyId)?.access)?.[key]!==false;
+  const section = view==='inspect'?'inspection':'overview';
+  const visible = () => (data?.dossiers ?? []).filter(d => permitted(d,section) && (company === 'alle' || d.companyId === company));
 
   function setCompany(next) {
     company = next;
@@ -42,7 +44,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     stage = 'alle'; draw();
   }
   async function call(path, options = {}) {
-    busy = true; message = ''; mailNotice = ''; draw();
+    busy = true; message = ''; draw();
     try { return await api(path, options); }
     catch (error) { message = error.message; return null; }
     finally { busy = false; }
@@ -52,7 +54,12 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     loading = true;
     try {
       data = await api('/api/maintenance');
+      data.companies=data.companies.filter(c=>permitted(c,section));
+      data.dossiers=data.dossiers.filter(d=>data.companies.some(c=>c.id===d.companyId));
       if (company !== 'alle' && !data.companies.some(c => c.id === company)) company = 'alle';
+      if (openId && !data.dossiers.some(d=>d.id===openId)) {
+        detail=null; openId=null; draft=null; newLink=null;
+      }
       if (openId) detail = await api('/api/maintenance/' + openId);
     } catch (error) { message = error.message; }
     finally { loading = false; if (root.isConnected) draw(); }
@@ -63,7 +70,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     if (!detail) openId = null;
     draw(); root.scrollIntoView?.({block:'start'});
   }
-  function close() { mailNotice = ''; openId = null; detail = null; newLink = null; draft = null; message = ''; draw(); void refresh(); }
+  function close() { openId = null; detail = null; newLink = null; draft = null; message = ''; draw(); void refresh(); }
 
   function companyChips() {
     if (!data || data.companies.length < 2) return '';
@@ -77,6 +84,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   // ── Overzicht ─────────────────────────────────────────────────────────────
   function overview() {
     const list = visible();
+    const available=data.companies.filter(c=>permitted(c,'create'));
     const byKind = list.filter(d => kind === 'alle' || d.kind === kind);
     const q = query.trim().toLocaleLowerCase('nl-NL');
     const rows = byKind.filter(d => (stage === 'alle' || d.stage === stage) && (!q || [d.objectName,d.city,d.address,companyName(d.companyId)].some(v => v.toLocaleLowerCase('nl-NL').includes(q))))
@@ -92,7 +100,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
       return `${a.kind === 'offerte' ? 'Offerte' : 'Rapport'} ${a.opens}× geopend · ${duration(a.seconds)}`;
     };
     return `<div class="page-heading"><div><h1>Onderhoud</h1><p>Inspecties en hercertificering per object, met de eerstvolgende stap.</p></div>
-      <div class="heading-actions"><button type="button" class="button primary" data-new>Nieuw object</button></div></div>
+      <div class="heading-actions">${available.length?'<button type="button" class="button primary" data-new>Nieuw object</button>':''}</div></div>
       ${companyChips()}
       <div class="mt-tiles" role="group" aria-label="Filter op fase">${tiles}</div>
       <div class="toolbar mt-toolbar"><div class="mt-seg" role="group" aria-label="Soort">${['alle','ST','DV'].map(k => `<button type="button" aria-pressed="${kind === k}" class="${kind === k ? 'is-on' : ''}" data-kind="${k}">${k === 'alle' ? 'Alle' : k} <span>${list.filter(d => k === 'alle' || d.kind === k).length}</span></button>`).join('')}</div>
@@ -108,11 +116,11 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
           <td><span class="mt-pill tone-${stageTone[d.stage]}">${esc(stageName(d.stage))}</span>${d.rejectedCount ? `<div class="muted">${d.rejectedCount} afkeur</div>` : ''}</td>
           <td>${esc(d.next.label)}<div class="${d.next.late ? 'mt-late' : 'muted'}">${d.next.due ? day(d.next.due) + ' · ' + relative(due) : ''}</div></td>
           <td>${activity(d)}</td></tr>`;
-        }).join('')}</tbody></table>` : `<div class="empty-state"><h2>${list.length ? 'Geen dossiers met deze filters' : 'Nog geen objecten'}</h2><p>${list.length ? 'Pas de filters aan.' : 'Voeg een object toe met Nieuw object.'}</p></div>`}</div>
+        }).join('')}</tbody></table>` : `<div class="empty-state"><h2>${list.length ? 'Geen dossiers met deze filters' : 'Nog geen objecten'}</h2><p>${list.length ? 'Pas de filters aan.' : available.length?'Voeg een object toe met Nieuw object.':'Er zijn nog geen objecten om te bekijken.'}</p></div>`}</div>
         <div class="table-footer">${rows.length} ${rows.length === 1 ? 'dossier' : 'dossiers'} · gesorteerd op eerstvolgende stap</div></section>
       <dialog class="mt-dialog" data-new-dialog aria-labelledby="mt-new-title"><form method="dialog" data-new-form>
         <h2 id="mt-new-title">Nieuw object</h2>
-        <label class="field"><span>Bedrijf</span><select name="companyId" required>${data.companies.map(c => `<option value="${esc(c.id)}" ${c.id === company ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Bedrijf</span><select name="companyId" required>${available.map(c => `<option value="${esc(c.id)}" ${c.id === company ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Objectnaam</span><input name="objectName" required maxlength="160"></label>
         <div class="mt-grid2"><label class="field"><span>Adres</span><input name="address" maxlength="200"></label><label class="field"><span>Plaats</span><input name="city" maxlength="100"></label></div>
         <div class="mt-grid2"><label class="field"><span>Soort</span><select name="kind"><option value="DV">DV · doorvoeringen</option><option value="ST">ST · staalconstructie</option></select></label>
@@ -125,11 +133,11 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
 
   // ── Dossier ───────────────────────────────────────────────────────────────
   const stageActions = d => {
-    const button = (stage, label, primary = true) => `<button type="button" class="button ${primary ? 'primary' : 'secondary'}" data-advance="${stage}" ${busy ? 'disabled' : ''}>${label}</button>`;
+    const button = (stage, label, primary = true) => !permitted(d,stage==='rapportage'?'review':d.stage==='rapportage'||stage==='offerte'?'send':'contracts') || stage==='offerte'&&!permitted(d,'sale')?'':`<button type="button" class="button ${primary ? 'primary' : 'secondary'}" data-advance="${stage}" ${busy ? 'disabled' : ''}>${label}</button>`;
     switch (d.stage) {
       case 'plannen': return button('uitgenodigd','Uitnodiging is verstuurd');
-      case 'uitgenodigd': return `<label class="field mt-inline"><span>Afspraak</span><input type="datetime-local" data-planned value="${esc(d.plannedAt ?? '')}"></label>${button('ingepland','Ingepland')}`;
-      case 'ingepland': case 'inspectie': return `<button type="button" class="button primary" data-inspect>Inspecteren</button>${button('rapportage','Inspectie afgerond',false)}`;
+      case 'uitgenodigd': return !permitted(d,'contracts')?'':`<label class="field mt-inline"><span>Afspraak</span><input type="datetime-local" data-planned value="${esc(d.plannedAt ?? '')}"></label>${button('ingepland','Ingepland')}`;
+      case 'ingepland': case 'inspectie': return `${permitted(d,'inspect')?'<button type="button" class="button primary" data-inspect>Inspecteren</button>':''}${button('rapportage','Inspectie afgerond',false)}`;
       case 'rapportage': return d.rejectedCount ? button('calculatie','Rapport en factuur verzonden') : button('gecertificeerd','Rapport verzonden, gecertificeerd');
       case 'calculatie': return button('offerte','Herstelofferte verzonden');
       case 'offerte': return '<span class="muted">Wacht op akkoord van de klant via de offertepagina.</span>' + button('akkoord','Akkoord buiten de pagina ontvangen',false);
@@ -145,6 +153,8 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   }
   function dossier() {
     const d = detail, stages = data.stages, at = stages.findIndex(([k]) => k === d.stage);
+    const inspectors=data.companies.find(c=>c.id===d.companyId)?.inspectors??[];
+    const assigned=inspectors.some(u=>u.id===d.inspectorId);
     const visitsByLink = id => d.visits.filter(v => v.linkId === id);
     const photo = id => `<a href="/api/maintenance/foto/${esc(id)}" target="_blank" rel="noopener"><img src="/api/maintenance/foto/${esc(id)}" alt="Foto onderdeel" loading="lazy"></a>`;
     return `<div class="mt-back"><button type="button" class="text-link" data-close>← Terug naar overzicht</button></div>
@@ -152,7 +162,6 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
         <h1>${esc(d.objectName)}</h1><p>${esc([d.address,d.city].filter(Boolean).join(', ')) || 'Nog geen adres'}${d.contactName ? ' · ' + esc(d.contactName) : ''}</p></div></div>
       <ol class="mt-steps" aria-label="Voortgang">${stages.map(([key,label],i) => `<li class="${i < at ? 'done' : i === at ? 'current' : ''}"><span>${i < at ? '✓' : i + 1}</span>${esc(label)}</li>`).join('')}</ol>
       ${message ? `<p class="mt-error" role="alert">${esc(message)}</p>` : ''}
-      ${mailNotice?`<p class="muted" role="status">${esc(mailNotice)}</p>`:''}
       <section class="panel mt-next"><div><strong>Volgende stap: ${esc(d.next.label)}</strong><span class="${d.next.late ? 'mt-late' : 'muted'}">${d.next.due ? day(d.next.due) + ' · ' + relative(daysUntil(d.next.due)) : ''}</span></div><div class="mt-actions">${stageActions(d)}</div></section>
       <div class="mt-columns"><div class="mt-col">
       <section class="panel"><div class="panel-head"><h2>Gegevens</h2></div><form class="panel-body" data-edit>
@@ -160,7 +169,11 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
         <label class="field"><span>Soort</span><select name="kind"><option value="DV" ${d.kind === 'DV' ? 'selected' : ''}>DV</option><option value="ST" ${d.kind === 'ST' ? 'selected' : ''}>ST</option></select></label></div>
         <div class="mt-grid2"><label class="field"><span>Adres</span><input name="address" value="${esc(d.address)}" maxlength="200"></label><label class="field"><span>Plaats</span><input name="city" value="${esc(d.city)}" maxlength="100"></label></div>
         <div class="mt-grid2"><label class="field"><span>Contactpersoon</span><input name="contactName" value="${esc(d.contactName)}" maxlength="120"></label><label class="field"><span>E-mailadres</span><input type="email" name="contactEmail" value="${esc(d.contactEmail)}" maxlength="254"></label></div>
-        <div class="mt-grid2"><label class="field"><span>Certificaat geldig tot</span><input type="date" name="certValidUntil" value="${esc(d.certValidUntil ?? '')}"></label><label class="field"><span>Inspecteur</span><input name="inspectorName" value="${esc(d.inspectorName)}" maxlength="120"></label></div>
+        <div class="mt-grid2"><label class="field"><span>Certificaat geldig tot</span><input type="date" name="certValidUntil" value="${esc(d.certValidUntil ?? '')}"></label><label class="field"><span>Inspecteur</span>
+        ${inspectors.length?`<select name="inspectorId"><option value="">Geen gekoppeld account</option>
+          ${!assigned && d.inspectorId?`<option selected value="${esc(d.inspectorId)}">${esc(d.inspectorName)} (niet meer beschikbaar)</option>`:''}
+          ${inspectors.map(u=>`<option value="${esc(u.id)}" ${u.id===d.inspectorId?'selected':''}>${esc(u.name)}</option>`).join('')}</select>`:''}
+        <input name="inspectorName" aria-label="Naam externe inspecteur" placeholder="Naam externe inspecteur" value="${esc(d.inspectorName)}" maxlength="120" ${d.inspectorId?'hidden disabled':''}></label></div>
         <div class="mt-grid3"><label class="field"><span>Offertenummer</span><input name="offerNumber" value="${esc(d.offerNumber)}" maxlength="40"></label><label class="field"><span>Bedrag excl. btw</span><input name="offerAmount" inputmode="decimal" value="${d.offerAmountCents == null ? '' : (d.offerAmountCents / 100).toFixed(2).replace('.',',')}"></label>
         <label class="field"><span>Offerte geldig tot</span><input type="date" name="offerValidUntil" value="${esc(d.offerValidUntil ?? '')}"></label></div>
         <label class="field"><span>Opmerking</span><textarea name="remark" rows="2" maxlength="2000">${esc(d.remark)}</textarea></label>
@@ -180,7 +193,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
         ${newLink ? `<div class="mt-newlink" role="status"><strong>Nieuwe link, alleen nu zichtbaar</strong><input readonly value="${esc(newLink.url)}" aria-label="Nieuwe link">
           <p class="muted">${d.mailFrom&&d.contactEmail?`Van ${esc(d.mailFrom)} naar ${esc(d.contactEmail)}.`:esc(d.mailBlocked||'Vul bij de contactpersoon een e-mailadres in.')}</p>
           <div class="mt-actions"><button type="button" class="button small secondary" data-copy="link">Link kopiëren</button><button type="button" class="button small secondary" data-copy="mail">Mailtekst kopiëren</button>
-          ${d.mailFrom&&d.contactEmail?`<button type="button" class="button small primary" data-send-link ${busy?'disabled':''}>E-mail versturen</button>`:''}</div></div>` : ''}
+          ${permitted(d,'send')&&d.mailFrom&&d.contactEmail?`<button type="button" class="button small primary" data-send ${busy?'disabled':''}>Versturen naar ${esc(d.contactEmail)}</button>`:''}</div></div>` : ''}
         ${d.links.length ? `<ul class="mt-links">${d.links.map(l => {
           const v = visitsByLink(l.id), seconds = v.reduce((n,x) => n + x.seconds, 0);
           return `<li><div><strong>${l.kind === 'offerte' ? 'Offerte' : 'Inspectierapport'} · ${esc(l.recipient)}</strong><div class="muted">gemaakt ${moment(l.createdAt)}${l.revokedAt ? ' · ingetrokken' : ''}</div>
@@ -237,6 +250,20 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     const focus = active && root.contains(active) ? (active.matches('[data-search]') ? '[data-search]' : active.name ? `[name="${active.name}"]` : null) : null;
     if (!data) { root.innerHTML = `<div class="page-heading"><div><h1>${view === 'inspect' ? 'Inspecteren' : 'Onderhoud'}</h1><p>${message ? esc(message) : 'Gegevens laden.'}</p></div></div>`; return; }
     root.innerHTML = `<div class="mt-root">${view === 'inspect' ? inspect() : openId && detail ? dossier() : overview()}</div>`;
+    if (detail) {
+      const remove=selector=>root.querySelectorAll(selector).forEach(node=>node.remove());
+      if (!permitted(detail,'contracts')) {
+        root.querySelectorAll('[data-edit] input,[data-edit] select,[data-edit] textarea').forEach(node=>{node.disabled=true;});
+        remove('[data-edit] button,[data-remove]');
+      }
+      if (!permitted(detail,'sale')) {
+        root.querySelector('[name=offerAmount]')?.closest('label')?.remove();
+        remove('[data-link] option[value=offerte]');
+      }
+      if (!permitted(detail,'report')) remove('[data-link],[data-revoke]');
+      if (!permitted(detail,'inspect')) remove('[data-part]');
+      if (!permitted(detail,'review')) remove('[data-advance=rapportage]');
+    }
     const again = focus && root.querySelector(focus);
     if (again) { again.focus(); if (/^(text|search)$/.test(again.type)) again.setSelectionRange(again.value.length, again.value.length); }
   }
@@ -261,18 +288,16 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     if (target.dataset.verdict) { draft.verdict = target.dataset.verdict; if (draft.verdict === 'goed') draft.reasons = []; return draw(); }
     if (target.dataset.reason) { const r = target.dataset.reason; draft.reasons = draft.reasons.includes(r) ? draft.reasons.filter(x => x !== r) : [...draft.reasons, r]; return draw(); }
     if (target.dataset.unshot !== undefined) { draft.photos.splice(Number(target.dataset.unshot), 1); return draw(); }
-    if (target.hasAttribute('data-send-link')&&newLink) {
-      if (!confirm(`E-mail versturen van ${detail.mailFrom} naar ${detail.contactEmail}?`)) return;
-      const next = await call('/api/maintenance/' + detail.id, {method:'POST', body:{
-        action:'sendLink',token:newLink.token,from:detail.mailFrom,to:detail.contactEmail
-      }});
-      if(next){detail=next;newLink=null;mailNotice='De mail is aangeboden bij de mailprovider.';void refresh();}
-      return draw();
-    }
     if (target.dataset.copy && newLink) {
       try { await navigator.clipboard.writeText(target.dataset.copy === 'mail' ? mailText(newLink) : newLink.url); message = ''; target.textContent = 'Gekopieerd'; }
       catch { message = 'Kopiëren lukte niet. Selecteer de link en kopieer hem zelf.'; draw(); }
       return;
+    }
+    if (target.hasAttribute('data-send') && newLink && !busy) {
+      if (!confirm('Klantlink versturen van '+detail.mailFrom+' naar '+detail.contactEmail+'?')) return;
+      const next=await call('/api/maintenance/'+detail.id,{method:'POST',body:{action:'sendLink',from:detail.mailFrom,to:detail.contactEmail,token:newLink.token}});
+      if (next) { detail=next; newLink=null; message='Klantlink verstuurd.'; }
+      return draw();
     }
     if (target.dataset.revoke) {
       if (!confirm('Deze link intrekken? De ontvanger kan de pagina daarna niet meer openen.')) return;
@@ -294,6 +319,11 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     if (event.target.matches('[data-search]')) { query = event.target.value; draw(); }
   });
   root.addEventListener('change', async event => {
+    if (event.target.matches('[name=inspectorId]')) {
+      const field=event.target.form.elements.inspectorName;
+      field.disabled=field.hidden=!!event.target.value;
+      if (!event.target.value) field.value='';
+    }
     if (!event.target.matches('[data-shot]')) return;
     const form = event.target.closest('[data-part]');
     readDraftFields(form);
@@ -316,13 +346,13 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     }
     if (form.matches('[data-edit]')) {
       const values = Object.fromEntries(new FormData(form));
-      const amount = values.offerAmount.trim();
+      const amount = values.offerAmount?.trim();
       delete values.offerAmount;
       if (amount) {
         const match = /^(\d{1,9})(?:[,.](\d{1,2}))?$/.exec(amount.replace(/\./g, m => amount.includes(',') ? '' : m));
         if (!match) { message = 'Vul een geldig offertebedrag in, bijvoorbeeld 2880,00.'; return draw(); }
         values.offerAmountCents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
-      } else values.offerAmountCents = null;
+      } else if (amount!==undefined) values.offerAmountCents = null;
       const next = await call('/api/maintenance/' + detail.id, {method:'POST', body:{action:'update', version:detail.version, values}});
       if (next) { detail = next; message = ''; void refresh(); }
       return draw();

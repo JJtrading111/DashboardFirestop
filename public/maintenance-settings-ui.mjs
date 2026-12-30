@@ -8,7 +8,8 @@ export function mountMaintenanceSettings(root, {api}) {
   function draw() {
     if (destroyed || !root.isConnected) return;
     if (!settings) { root.innerHTML = `<section class="panel"><div class="panel-head"><h2>Onderhoud · automatische tijdlijn</h2></div><div class="panel-body"><p class="muted">${esc(error || 'Instellingen laden.')}</p></div></section>`; return; }
-    const timeline = current(), company = settings.companies.find(c => c.id === scope), off = settings.editable ? '' : 'disabled';
+    const timeline = current(), company = settings.companies.find(c => c.id === scope);
+    const editable=company?.editable??settings.editable, off = editable ? '' : 'disabled';
     root.innerHTML = `<section class="panel mt-settings"><div class="panel-head"><h2>Onderhoud · automatische tijdlijn</h2></div>
       <form class="panel-body" data-timeline>
         <p>Bepaal wanneer het systeem een object in Te plannen zet, herinneringen klaarzet en een beltaak maakt. Stel per bedrijf een eigen tijdlijn in, of gebruik de standaard.</p>
@@ -24,14 +25,14 @@ export function mountMaintenanceSettings(root, {api}) {
           <td><input type="checkbox" name="active-${step.key}" ${timeline[step.key].active ? 'checked' : ''} aria-label="${esc(step.label)} aan" ${off}></td></tr>`).join('')}
         </tbody></table></div>
         ${error ? `<p class="mt-error" role="alert">${esc(error)}</p>` : ''}<p class="muted" role="status">${esc(status)}</p>
-        ${settings.editable ? `<div class="mt-actions">${company?.own ? `<button type="button" class="button secondary" data-reset ${busy ? 'disabled' : ''}>Terug naar standaard</button>` : ''}
+        ${editable ? `<div class="mt-actions">${company?.own ? `<button type="button" class="button secondary" data-reset ${busy ? 'disabled' : ''}>Terug naar standaard</button>` : ''}
           ${dirty ? `<button type="button" class="button secondary" data-discard ${busy ? 'disabled' : ''}>Wijzigingen annuleren</button>` : ''}
-          <button type="submit" class="button primary" ${busy ? 'disabled' : ''}>Tijdlijn opslaan</button></div>` : '<p class="muted">Alleen hoofdbeheer kan de tijdlijn aanpassen.</p>'}
+          <button type="submit" class="button primary" ${busy ? 'disabled' : ''}>Tijdlijn opslaan</button></div>` : '<p class="muted">Je kunt deze tijdlijn alleen bekijken.</p>'}
       </form></section>`;
   }
   async function refresh() {
     if (destroyed || dirty || busy) return;
-    try { settings = await api('/api/maintenance-settings'); error = ''; }
+    try { settings = await api('/api/maintenance-settings'); error = ''; if (!settings.companies.some(c=>c.id===scope)) scope=''; }
     catch (e) { error = e.message; }
     draw();
   }

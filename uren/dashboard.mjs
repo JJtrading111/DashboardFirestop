@@ -2,7 +2,7 @@ import {projectMetrics} from './project-metrics.mjs';
 import {readFile, mkdir, rename, writeFile, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
-import {syncAccounts,hoursSession} from './accounts.mjs';
+import {syncAccounts,hoursSession,hoursRights} from './accounts.mjs';
 import {guardPlanningWrite,plannedMinutes} from './db/planning-budget.mjs';
 import {handleApi} from './db/api.mjs';
 import {sqliteDB} from './scripts/sqlite.mjs';
@@ -36,11 +36,18 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings,plan
   async function serve(req,res,url,origin,session,users) {
     const route=url.pathname.slice('/uren/'.length);
     if(route.startsWith('api/')) {
+      const rights=hoursRights(session.user,session.hoursCompany);
+      if(session.user.rbac&&!rights){res.writeHead(403);res.end();return;}
       syncAccounts(sqlite,users);
       const actor=hoursSession(sqlite,session);
       if(!actor){res.writeHead(403);res.end();return;}
+      if(rights) {
+        actor.rights=rights;
+        const own=rights.worker&&url.searchParams.get('myHours')==='1';
+        actor.role=rights.admin&&!own?'admin':'worker';
+      }
       if(steel)actor.steel=true;
-      if(scheduledProjects && actor.role==='admin' && (route==='api/planning'||route.startsWith('api/planning/'))){
+      if(scheduledProjects && actor.role==='admin' && (!rights||rights.plan) && (route==='api/planning'||route.startsWith('api/planning/'))){
         const rows=scheduledProjects();
         sqlite.prepare(`INSERT INTO projecten(id,name,street,number,zip,city,lat,lng,from_day,to_day)
           SELECT value->>'$.id',value->>'$.name',coalesce(value->>'$.street',''),coalesce(value->>'$.number',''),coalesce(value->>'$.zip',''),coalesce(value->>'$.city',''),coalesce(value->>'$.lat',''),coalesce(value->>'$.lng',''),value->>'$.start_date',value->>'$.end_date'
@@ -76,5 +83,5 @@ export function urenHandler(dataDir,{steel=false,scheduledProjects,drawings,plan
     res.setHeader('Content-Type',types[file.split('.').pop()]);
     res.end(req.method==='HEAD'?undefined:await readFile(new URL('./public/'+file,import.meta.url)));
   };
-  return {metrics:job=>projectMetrics(sqlite,job),serve,plannedMinutes:(project,kind,dayMinutes)=>plannedMinutes(sqlite,project,kind,dayMinutes),steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
+  return {metrics:(job,options)=>projectMetrics(sqlite,job,options),serve,plannedMinutes:(project,kind,dayMinutes)=>plannedMinutes(sqlite,project,kind,dayMinutes),steelDb:steel?sqlite:undefined,hasAgency:id=>!!sqlite.prepare('SELECT 1 FROM bemiddelaars WHERE id=?').get(id),close:()=>sqlite.close()};
 }

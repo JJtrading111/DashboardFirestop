@@ -1,3 +1,4 @@
+import {can} from './permissions.mjs';
 import {callbackForUser} from './call-list-rules.mjs';
 export {buildAdminOverview,buildControlekamer,renderControlekamer,enhanceControlekamer,updateControlekamerClock} from './admin-overview.mjs';
 export {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './selected-contact.mjs';
@@ -13,7 +14,7 @@ export const navigationSections=[
  {key:'projects',title:'Projecten',shape:'building',items:[['projects','Projecten','building'],['waiting-orders','Wachten op order','clock']]},
  {key:'onderhoud',title:'Onderhoud',shape:'shield',items:[['maintenance','Overzicht','grid'],['maintenance-inspect','Inspecteren','check']]},
  {key:'uren',title:'Uren',shape:'clock',directRoute:'uren',items:[['uren','Uren','clock']]},
- {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['dv-offer-texts','Offerteteksten DV','mail'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]}
+ {key:'management',access:'',title:'Beheer',shape:'settings',items:[['seller-overview','Verkopersoverzicht','grid'],['sources','Bronnen & koppelingen','link'],['logbook','Logboek','activity'],['deleted-leads','Verwijderde leads','layers'],['all-companies','Alle bedrijven','building'],['team','Bedrijven','building'],['users','Gebruikers','users'],['roles','Gebruikersrollen','users'],['notifications','Meldingen','bell'],['settings','Instellingen','settings'],['customers','Klantenbestand','users'],['customer-fields','Klantvelden','settings'],['dv-products','Producten DV','layers'],['dv-offer-texts','Offerteteksten DV','mail'],['archive','Archief','layers'],['offer-settings','Offertes','mail'],['bug-reports','Bugmeldingen','activity']]}
 ];
 export const accessAreas=[
  {key:'leads',title:'Leads, opvolging en rapportages',description:'Projecten, notities, terugbelafspraken, Kanban en overzichten.',enabled:true},
@@ -28,7 +29,7 @@ export const accessAreas=[
 const routeAccess={
  customers:'customers','dv-products':'dv-products','dv-offer-texts':'settings',archive:'offers',
  'seller-overview':'leads','all-companies':'leads','deleted-leads':'leads',
- sources:'sources',logbook:'sources',team:'people',users:'people',settings:'settings','customer-fields':'settings','offer-settings':'settings','bug-reports':'settings'
+ sources:'sources',logbook:'sources',team:'people',users:'people',roles:'people',notifications:'settings',settings:'settings','customer-fields':'settings','offer-settings':'settings','bug-reports':'settings'
 };
 export function accessAreaForRoute(route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
@@ -63,6 +64,13 @@ const chiefDefaultRoutes=new Set(['seller-overview','logbook','all-companies','d
 export function hasRouteAccess(user,route){
  const section=navigationSections.find(group=>group.items.some(([id])=>id===route));
  if(!user||!section)return false;
+ if(user.rbac){
+  if(route==='notifications')return can(user,'menu.notifications');
+  if(route==='roles')return can(user,'admin.roles')||can(user,'admin.users')&&can(user,'menu.roles');
+  return can(user,'menu.'+route);
+ }
+ if(route==='notifications')return isAccessOwner(user)||(['hoofdbeheerder','bedrijfsbeheerder'].includes(user.role)&&(user.menuAccess?.notifications??legacySectionAccess(user,'settings')));
+ if(route==='roles')return isAccessOwner(user)||(user.menuAccess?.roles??(user.role==='hoofdbeheerder'&&legacySectionAccess(user,'people')));
  if(route==='bug-reports'&&user.role!=='hoofdbeheerder')return false;
  if(route==='dv-offer-texts'&&(user.role!=='hoofdbeheerder'||hasCompanyScope(user)||!hasRouteAccess(user,'settings')))return false;
  if(isAccessOwner(user))return true;
@@ -84,7 +92,7 @@ export function hasSectionAccess(user,key){
  if(!user||!accessAreas.some(area=>area.key===key))return false;
  return navigationSections.some(section=>section.items.some(([route])=>accessAreaForRoute(route)===key&&hasRouteAccess(user,route)));
 }
-export const hasAccessRestrictions=user=>accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!legacySectionAccess(user,area.key))||navigationSections.some(section=>section.items.some(([route])=>hasRouteAccess({...user,sectionAccess:undefined,menuAccess:undefined},route)&&!hasRouteAccess(user,route)));
+export const hasAccessRestrictions=user=>!!user?.rbac||accessAreas.some(area=>defaultSectionAccess(user,area.key)&&!legacySectionAccess(user,area.key))||navigationSections.some(section=>section.items.some(([route])=>hasRouteAccess({...user,sectionAccess:undefined,menuAccess:undefined},route)&&!hasRouteAccess(user,route)));
 export const hasCompanyScope=user=>user?.role!=='hoofdbeheerder'&&Array.isArray(user?.visibleCompanyIds);
 // Zonder expliciete bedrijfsselectie is het eigen bedrijf zichtbaar.
 export const visibleCompanyIds=(user,companies)=>companies.filter(c=>user?.role==='hoofdbeheerder'||(hasCompanyScope(user)?user.visibleCompanyIds.includes(c.id):c.id===user?.companyId)).map(c=>c.id);

@@ -1,3 +1,4 @@
+import {can,scopeFor} from './public/permissions.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {hasRouteAccess,isNavigationAdmin,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace,latestLeadContact} from './public/model.mjs';
 import {callCategories,defaultCallOrder,callListConfig,callCategoryEnabled,callbackForUser,callbackParticipants,callDay} from './public/call-list-rules.mjs';
@@ -15,7 +16,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     CREATE TABLE IF NOT EXISTS call_list_closed(company TEXT NOT NULL,item TEXT NOT NULL,reason TEXT NOT NULL,PRIMARY KEY(company,item));`);
   const all=(sql,...args)=>db.prepare(sql).all(...args),one=(sql,...args)=>db.prepare(sql).get(...args),run=(sql,...args)=>db.prepare(sql).run(...args);
   const presence=new Map();
-  const canCompany=(user,id)=>hasCompanyScope(user)?withinCompanyScope(user,id):user.role==='hoofdbeheerder'||user.companyId===id;
+  const canCompany=(user,id)=>user.rbac?can(user,'menu.calls',id):hasCompanyScope(user)?withinCompanyScope(user,id):user.role==='hoofdbeheerder'||user.companyId===id;
   const companies=(s,user)=>s.companies.filter(c=>canCompany(user,c.id)&&c.modules?.sales!==false);
   const preferences=user=>JSON.parse(one('SELECT json FROM call_list_preferences WHERE user=?',user.id)?.json||'{}');
   const requireCalls=user=>{if(!hasRouteAccess(user,'calls'))fail(403,'Je hebt geen toegang tot Mijn bellijst.');};
@@ -25,7 +26,13 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     const config=callListConfig(s.settings.callList),today=callDay(instant),rows=[],leadIndex=new Map(s.leads.map(l=>[l.id,l]));
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
-      const add=row=>{if(!blocked.has(row.key)&&callCategoryEnabled(config,prefs,cid,row.category))rows.push({...row,companyId:cid,companyName:company.name,overdue:!!row.dueAt&&(row.dateOnly?row.dueAt<today:callDay(row.dueAt)<today),canOffer:hasRouteAccess(user,'offers'),revision:revision(row)});};
+      const offerAccess=()=>user.rbac?can(user,'menu.offers',cid):hasRouteAccess(user,'offers');
+      const add=row=>{
+       if(user.rbac&&(scopeFor(user,'leads',cid)==='own'||row.kind==='offer'&&scopeFor(user,'offers',cid)==='own')){
+        const w=s.workspaces?.[cid]?.[row.leadId];
+        if(w?.ownerId!==user.id&&!w?.callbacks?.some(cb=>cb.assigneeId===user.id))return;
+       }
+       if(!blocked.has(row.key)&&callCategoryEnabled(config,prefs,cid,row.category))rows.push({...row,companyId:cid,companyName:company.name,overdue:!!row.dueAt&&(row.dateOnly?row.dueAt<today:callDay(row.dueAt)<today),canOffer:offerAccess()&&(!user.rbac||can(user,'offers.request',cid)),revision:revision(row)});};
       const jobs=all(`SELECT j.id,j.lead,j.name,j.won,o.kind,o.official_number,o.contact_date,o.customer,cc.company_name AS contactCompany,site.city,site.street,site.number,site.zip,
         f.contactName,f.phone,f.email,f.note,f.lossReason,
         EXISTS(SELECT 1 FROM steel_dv_upsells u WHERE u.offer=j.id) AS upsell,
@@ -36,7 +43,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         FROM steel_jobs j JOIN steel_offer_details o ON o.job=j.id LEFT JOIN steel_offer_followup f ON f.job=j.id LEFT JOIN call_list_offer_contact cc ON cc.job=j.id LEFT JOIN steel_project_sites site ON site.job=j.id WHERE j.company=?`,cid);
       // Match the open-offer overview: a sending/import record is not required.
       const activeOfferLeads=new Set(jobs.filter(j=>!j.won&&!j.lossReason&&!j.closed).map(j=>j.lead).filter(Boolean));
-      if(hasRouteAccess(user,'offers'))for(const job of jobs) {
+      if(offerAccess())for(const job of jobs) {
         if(job.won||job.lossReason||job.closed||s.workspaces?.[cid]?.[job.lead]?.doNotCall)continue;
         const override=one('SELECT due,contact_date FROM call_list_offer_due WHERE job=?',job.id);
         const exact=override&&override.contact_date===job.contact_date?override.due:null;
@@ -147,7 +154,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   }
   function open(user,input) {return transaction(()=>{
     const tab=tabValue(input),{s,row}=find(user,input);prunePresence();
-    if(row.category==='new'&&input.heartbeat!==true){
+    if(row.category==='new'&&input.heartbeat!==true&&(!user.rbac||can(user,'leads.edit',row.companyId))){
       const instant=now(),latest=latestLeadContact(s,row.leadId),hours=Math.max(0,Number(s.settings.cooldownHours)||0);
       if(!latest||latest.companyId!==row.companyId||hours>0&&Date.parse(latest.at)+hours*3600000<=instant){
         s.leadPickups=(s.leadPickups||[]).filter(p=>p.leadId!==row.leadId);
@@ -190,6 +197,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     const {s,row}=find(user,input);
     if(input.revision!==row.revision)fail(409,'Een collega heeft deze belactie gewijzigd. Vernieuw de bellijst voordat je de contactgegevens opslaat.');
     const before=row.leadId?structuredClone(s.workspaces?.[row.companyId]?.[row.leadId]||{}):null;
+    if(user.rbac&&!can(user,row.kind==='offer'?'offers.edit':'leads.edit',row.companyId))fail(403,'Je mag deze contactgegevens niet aanpassen.');
     const contact=normalizeContact(input.contact);applyContact(s,user,row,contact);if(row.kind==='lead')observe(s,row.companyId,row.leadId,before,user);writeState(s);
     const item=collect(s,user).items.find(i=>i.key===row.key&&i.companyId===row.companyId);
     return {ok:true,item,contact,...(row.kind==='lead'?{leadView:leadView(s,user,item)}:{}),leadContact:row.kind==='lead'?effectiveLeadContact(s.leads.find(l=>l.id===row.leadId),s.workspaces[row.companyId][row.leadId]):null};
@@ -198,6 +206,12 @@ export function createCallList({db,readState,writeState,transaction,fail,request
     return transaction(()=>{
       const {s,row}=find(user,input);
       if(input.revision!==row.revision)fail(409,'Een collega heeft deze belactie gewijzigd. Sluit de actie en vernieuw de bellijst. Je notitie is nog niet opgeslagen.');
+      if(user.rbac){
+       const prefix=row.kind==='offer'?'offers.':'leads.',cid=row.companyId;
+       if(!can(user,prefix+'note',cid)||input.contact&&!can(user,prefix+'edit',cid)||
+          (input.dueAt||row.callbackId)&&!can(user,prefix+'callback',cid)||
+          ['offer','commitment'].includes(input.outcome)&&!can(user,'offers.request',cid))fail(403,'Je rol staat deze belactie niet toe.');
+      }
       const outcomes=['unanswered','reached','offer','commitment','no-interest','do-not-call'];
       if(!outcomes.includes(input.outcome))fail(400,'Kies een geldige gespreksuitkomst.');
       if(typeof input.note!=='string'||!input.note.trim()||input.note.trim().length>4000)fail(400,'Vul een notitie in (maximaal 4000 tekens).');

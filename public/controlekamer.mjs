@@ -218,8 +218,8 @@ function applicantGroups(rows,options){
 function overdueOffers(rows){
  const overdue=rows.flatMap(row=>(row.preparations?.overdue??[]).map(entry=>({...entry,company:row.name})))
    .sort((a,b)=>a.deadline.localeCompare(b.deadline)||a.name.localeCompare(b.name,'nl'));
- return '<h3>Verstreken indieningsdatum</h3>'+(overdue.length?'<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes met verstreken indieningsdatum"><table><thead><tr><th scope="col">Indieningsdatum</th><th scope="col">Project</th><th scope="col">Bedrijf</th><th scope="col">Aanvrager</th></tr></thead><tbody>'+overdue.map(item=>
-    '<tr><td class="ck-offer-overdue"><time datetime="'+escape(item.deadline)+'">'+day.format(new Date(item.deadline+'T00:00:00Z'))+'</time></td><th scope="row">'+escape(item.name)+' <small>'+escape(item.kind)+'</small></th><td>'+escape(item.company)+'</td><td>'+escape(item.applicant)+'</td></tr>').join('')+
+ return '<h3>Verstreken indieningsdatum</h3><p class="ck-muted">Open voorbereidingen in Nieuw. Na koppeling aan een offerte loopt de bewaking door onder <button type="button" class="ck-link" data-action="open-notification-center">Meldingen</button>.</p>'+(overdue.length?'<div class="ck-offer-scroll" tabindex="0" aria-label="Offertes met verstreken indieningsdatum"><table><thead><tr><th scope="col">Indieningsdatum</th><th scope="col">Project</th><th scope="col">Bedrijf</th><th scope="col">Aanvrager</th></tr></thead><tbody>'+overdue.map(item=>
+    '<tr><td class="ck-offer-overdue"><time datetime="'+escape(item.deadline)+'">'+day.format(new Date(item.deadline+'T00:00:00Z'))+(item.deadlineTime?' · '+escape(item.deadlineTime):'')+'</time></td><th scope="row">'+escape(item.name)+' <small>'+escape(item.kind)+'</small></th><td>'+escape(item.company)+'</td><td>'+escape(item.applicant)+'</td></tr>').join('')+
     '</tbody></table></div>'+action({kind:'preparations'},'Open Nieuw','ck-link'):empty('Geen offertes over de indieningsdatum.'));
 }
 
@@ -316,7 +316,7 @@ export function renderControlekamer(data,options={}){
   (options.playing?' · wisselt elke 8 seconden':'')+'</p><div class="ck-stage-buttons"><button type="button" class="ck-chip ck-stage-arrow" data-action="ck-previous" aria-label="Vorige sectie"'+disabled+'>'+icon('back')+'</button>'+
   (!options.reduced?'<button type="button" class="ck-chip" data-action="ck-play"'+disabled+'>'+(options.playing?'Pauzeren':'Afspelen')+'</button>':'')+
   '<button type="button" class="ck-chip ck-stage-arrow" data-action="ck-next" aria-label="Volgende sectie"'+disabled+'>'+icon('arrow')+'</button></div></div>':'';
- return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+editingBar(data,options)+
+ return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+(options.projectOverview||'')+editingBar(data,options)+
   '<div class="ck-presentation">'+sectionList(data,options,selected)+'<div class="ck-stage-area">'+controls+
   (selected?'<div class="ck-stage" data-ck-stage="'+selected+'">'+sections[selected]()+'</div>':empty(data.viewer.name+' ziet nu geen enkele sectie.'))+'</div></div></div>';
 }
