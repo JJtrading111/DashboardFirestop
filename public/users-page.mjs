@@ -43,27 +43,55 @@ const svg=(d)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const chevron=svg('m9 18 6-6-6-6');
 const searchIcon=svg('m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0');
 const plus=svg('M12 5v14M5 12h14');
-function choiceButtons(roles,companies,role,companyId,{editable=true,owner=false,invite=false,labels={},inviteCompanies={}}={}){
+function choiceButtons(roles,companies,role,companyId,{editable=true,owner=false,invite=false,labels={},inviteCompanies={},allRoles=[]}={}){
  const prefix=invite?'data-invite-choice':'data-up-choice';
- return '<div class="up-field"><div class="up-field-label">Rol</div><div class="up-choices up-roles" role="group" aria-label="Rol">'+roles.map(r=>button(esc(labels[r]||userRoleLabel(r)),prefix+'="role" data-value="'+a(r)+'"'+pressed(role===r)+(inviteCompanies[r]?' data-up-companies="'+a(JSON.stringify(inviteCompanies[r]))+'"':'')+disabled(!editable||owner&&r!=='hoofdbeheerder'||!!inviteCompanies[r]&&!inviteCompanies[r].includes(companyId)),'up-choice')).join('')+'</div></div>'+
- '<div class="up-field"><div class="up-field-label">Bedrijf</div><div class="up-choices up-company-choices" role="group" aria-label="Bedrijf">'+button('Geen bedrijf',prefix+'="companyId" data-value=""'+pressed(!companyId)+disabled(!editable||!chief(role)),'up-choice')+companies.map(c=>button(companyLabel(c),prefix+'="companyId" data-value="'+a(c.id)+'"'+pressed(companyId===c.id)+disabled(!editable),'up-choice')).join('')+'</div></div>';
+ const roleButtons=roles.map(r=>{
+  const allowed=inviteCompanies[r];
+  const attrs=prefix+'="role" data-value="'+a(r)+'"'+pressed(role===r)+
+   (allowed?' data-up-companies="'+a(JSON.stringify(allowed))+'"':'')+(allRoles.includes(r)?' data-up-all':'')+
+   disabled(!editable||owner&&!chief(r)||!!allowed&&!allowed.includes(companyId));
+  return button(esc(labels[r]||userRoleLabel(r)),attrs,'up-choice');
+ });
+ const none=button('Geen bedrijf',prefix+'="companyId" data-value=""'+pressed(!companyId)+disabled(!editable||!chief(role)),'up-choice');
+ const all=invite&&companies.length&&allRoles.length?button('Alle bedrijven',
+  'data-invite-choice="allCompanies" aria-pressed="false"'+disabled(!allRoles.includes(role)),'up-choice'):'';
+ const singles=companies.map(c=>button(companyLabel(c),prefix+'="companyId" data-value="'+a(c.id)+'"'+pressed(companyId===c.id)+disabled(!editable),'up-choice'));
+ return '<div class="up-field"><div class="up-field-label">Rol</div><div class="up-choices up-roles" role="group" aria-label="Rol">'+roleButtons.join('')+'</div></div>'+
+  '<div class="up-field"><div class="up-field-label">Bedrijf</div><div class="up-choices up-company-choices" role="group" aria-label="Bedrijf">'+none+all+singles.join('')+'</div></div>';
 }
-export function invitationAccessFields(roles,companies,role,companyId,labels={},inviteCompanies={}){
- return '<div class="up-invite" data-up-invite><input type="hidden" name="role" value="'+a(role)+'"><input type="hidden" name="companyId" value="'+a(companyId)+'"><div data-up-invite-choices>'+choiceButtons(roles,companies,role,companyId,{invite:true,labels,inviteCompanies})+'</div><p class="up-help" data-up-invite-help'+(!chief(role)?' hidden':'')+'>Een beheerder met toegang tot alle bedrijven kan ook zonder bedrijfskoppeling werken.</p></div>';
+const chiefHelp='Een beheerder met toegang tot alle bedrijven kan ook zonder bedrijfskoppeling werken.';
+export function invitationAccessFields(roles,companies,role,companyId,labels={},inviteCompanies={},allRoles=[]){
+ return '<div class="up-invite" data-up-invite><input type="hidden" name="role" value="'+a(role)+'"><input type="hidden" name="companyId" value="'+a(companyId)+'">'+
+  '<input type="hidden" name="allCompanies" value="false"><div data-up-invite-choices>'+
+  choiceButtons(roles,companies,role,companyId,{invite:true,labels,inviteCompanies,allRoles})+
+  '</div><p class="up-help" data-up-invite-help aria-live="polite"'+(!chief(role)?' hidden':'')+'>'+chiefHelp+'</p></div>';
 }
 export function handleInvitationChoice(target){
  const el=target.closest('[data-invite-choice]');if(!el||el.disabled)return false;
  const root=el.closest('[data-up-invite]'),role=root.querySelector('[name="role"]'),company=root.querySelector('[name="companyId"]');
- const field=el.dataset.inviteChoice;
- (field==='role'?role:company).value=el.dataset.value;
- const buttons=[...root.querySelectorAll('[data-invite-choice]')],none=buttons.find(b=>b.dataset.inviteChoice==='companyId'&&!b.dataset.value);
- const roles=buttons.filter(b=>b.dataset.inviteChoice==='role');
- for(const b of roles)if(b.dataset.upCompanies)b.disabled=!JSON.parse(b.dataset.upCompanies).includes(company.value);
+ const scope=root.querySelector('[name="allCompanies"]'),all=root.querySelector('[data-invite-choice="allCompanies"]');
+ const companies=[...root.querySelectorAll('[data-invite-choice="companyId"]')],none=companies.find(b=>!b.dataset.value);
+ const roles=[...root.querySelectorAll('[data-invite-choice="role"]')];
+ if(el===all)scope.value='true';
+ else if(el.dataset.inviteChoice==='role')role.value=el.dataset.value;
+ else{company.value=el.dataset.value;scope.value='false';}
+ const every=scope.value==='true';
+ // De laatste afzonderlijke keuze blijft het hoofdbedrijf voor onder meer urenregistratie.
+ if(!company.value&&(every||!chief(role.value)))company.value=companies.find(b=>b.dataset.value)?.dataset.value||'';
+ for(const b of roles)b.disabled=every?!b.hasAttribute('data-up-all'):
+  !!b.dataset.upCompanies&&!JSON.parse(b.dataset.upCompanies).includes(company.value);
  if(roles.some(b=>b.disabled&&b.dataset.value===role.value))role.value=roles.find(b=>!b.disabled)?.dataset.value||'';
  none.disabled=!chief(role.value);
- if(none.disabled&&!company.value)company.value=buttons.find(b=>b.dataset.inviteChoice==='companyId'&&b.dataset.value)?.dataset.value||'';
- for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.value===(b.dataset.inviteChoice==='role'?role.value:company.value)));
- root.querySelector('[data-up-invite-help]').hidden=!chief(role.value);
+ for(const b of roles)b.setAttribute('aria-pressed',String(b.dataset.value===role.value));
+ for(const b of companies)b.setAttribute('aria-pressed',String(!every&&b.dataset.value===company.value));
+ if(all){
+  all.disabled=!roles.some(b=>b.dataset.value===role.value&&b.hasAttribute('data-up-all'));
+  all.setAttribute('aria-pressed',String(every));
+ }
+ const help=root.querySelector('[data-up-invite-help]');
+ help.hidden=!every&&!chief(role.value);
+ const primary=companies.find(b=>b.dataset.value===company.value);
+ help.textContent=every?'Deze rol geldt bij alle huidige bedrijven. '+primary.textContent.trim()+' is het hoofdbedrijf.':chiefHelp;
  return true;
 }
 // Save only changed fields; after an account update the server supplies the new defaults.

@@ -116,9 +116,41 @@ test('uitnodigen selecteert uitsluitend een toegestane rol bij wisseling van bed
   const {window}=new JSDOM(invitationAccessFields(['lezer','planner'],[{id:'a',name:'A'},{id:'b',name:'B'}],'lezer','a',{lezer:'Lezer',planner:'Planner'},{lezer:['a'],planner:['b']}));
   t.after(()=>window.close());
   const el=sel=>window.document.querySelector(sel);
+  assert.equal(el('[data-invite-choice=allCompanies]'),null);
   assert.equal(el('[data-value=planner]').disabled,true);
   assert.equal(handleInvitationChoice(el('[data-value=b]')),true);
   assert.equal(el('[name=role]').value,'planner');
   assert.equal(el('[data-value=lezer]').disabled,true);
   assert.equal(el('[data-value=planner]').disabled,false);
+});
+
+test('Alle bedrijven behoudt rol en hoofdbedrijf en is exclusief met één of geen bedrijf', {skip:!JSDOM&&'jsdom niet geïnstalleerd'},async t=>{
+  const {invitationAccessFields,handleInvitationChoice}=await import('../public/users-page.mjs');
+  const fields=invitationAccessFields(['hoofdbeheerder','verkoper','planner'],[{id:'a',name:'Firestop'},{id:'b',name:'Hestia'}],
+    'verkoper','a',{},{planner:['b']},['hoofdbeheerder','verkoper']);
+  const {window}=new JSDOM('<form>'+fields+'</form>');
+  t.after(()=>window.close());
+  const el=sel=>window.document.querySelector(sel);
+  const data=()=>Object.fromEntries(new window.FormData(el('form')));
+  const selected=()=>[...window.document.querySelectorAll('[aria-label="Bedrijf"] [aria-pressed=true]')].map(b=>b.textContent.trim());
+  const all=el('[data-invite-choice=allCompanies]');
+  assert.deepEqual(selected(),['Firestop']);
+  handleInvitationChoice(el('[data-value=b]'));
+  handleInvitationChoice(all);
+  assert.deepEqual(selected(),['Alle bedrijven']);
+  assert.deepEqual(data(),{role:'verkoper',companyId:'b',allCompanies:'true'});
+  assert.match(el('[data-up-invite-help]').textContent,/Hestia is het hoofdbedrijf/);
+  assert.equal(handleInvitationChoice(el('[data-value=planner]')),false);
+  handleInvitationChoice(el('[data-value=b]'));
+  assert.equal(data().allCompanies,'false');
+  handleInvitationChoice(el('[data-value=planner]'));
+  assert.equal(all.disabled,true);
+  handleInvitationChoice(el('[data-value=hoofdbeheerder]'));
+  handleInvitationChoice(el('[data-value=""]'));
+  assert.deepEqual(selected(),['Geen bedrijf']);
+  handleInvitationChoice(all);
+  assert.deepEqual(selected(),['Alle bedrijven']);
+  assert.equal(data().companyId,'a');
+  handleInvitationChoice(el('[data-value=a]'));
+  assert.deepEqual(selected(),['Firestop']);
 });

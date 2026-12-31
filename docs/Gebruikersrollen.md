@@ -10,6 +10,12 @@ Open **Beheer → Gebruikersrollen** als hoofdbeheerder. Het systeem bevat zeven
 4. Stel bij **Gegevens en bedrijven** het bereik per onderdeel in. Controleer de melding over inactieve rechten. Voor het archief is bijvoorbeeld ook toegang tot Offertes nodig.
 5. Bekijk de gevolgen voor gebruikers en bedrijven. Bevestig de wijziging. Via de **Rechtenmatrix** kun je meerdere rollen tegelijk wijzigen.
 
+## Een gebruiker uitnodigen
+
+Ga naar **Beheer → Gebruikers → Gebruiker uitnodigen**. Kies de rol en het hoofdbedrijf. Klik daarna op **Alle bedrijven** om diezelfde rol bij elk huidig bedrijf toe te wijzen. Je krijgt deze keuze alleen als je de rol voor alle bedrijven mag toewijzen. Klik op een afzonderlijk bedrijf om weer één bedrijf te kiezen.
+
+De uitnodigingslink bewaart de bedrijven die bij het aanmaken bestonden. Een nieuwe link voor dezelfde uitnodiging behoudt die selectie. Verwijder je een van deze bedrijven, dan wordt de openstaande link ingetrokken. De bereikinstellingen van de rol blijven gelden, ook voor onderdelen die alleen bij het hoofdbedrijf horen of die automatisch voor nieuwe bedrijven gelden.
+
 ## Rollen combineren
 
 Open **Gebruikers** binnen Gebruikersrollen of kies **Rollen en uitzonderingen** bij een gebruiker in Beheer. Wijs per bedrijf één of meer rollen toe. Een medewerker kan bij het ene bedrijf projectleider zijn en bij het andere bedrijf alleen inzage hebben.

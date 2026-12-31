@@ -212,6 +212,8 @@ export function createApp(options={}){
  CREATE TABLE IF NOT EXISTS import_errors(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,created_at TEXT NOT NULL,status INTEGER NOT NULL,message TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
  CREATE INDEX IF NOT EXISTS invitations_email ON invitations(email);`);
+ if(!db.prepare('PRAGMA table_info(invitations)').all().some(c=>c.name==='all_company_ids'))
+  db.exec('ALTER TABLE invitations ADD COLUMN all_company_ids TEXT');
  const roleManagement=createRoleManagement({db,fail});
  const readState=()=>{const s=JSON.parse(db.prepare('SELECT json FROM app_state WHERE id=1').get().json);s.settings.cooldownUnit=s.settings.cooldownUnit==='days'?'days':'hours';const credentials=new Map(db.prepare('SELECT source_id,enabled FROM source_import_credentials').all().map(row=>[row.source_id,row])),statuses=new Map(db.prepare('SELECT * FROM source_import_status').all().map(row=>[row.source_id,row]));for(const source of s.sources){const credential=credentials.get(source.id),status=statuses.get(source.id);source.provider=sourceProvider(source);source.filterUrl??='';source.filterParameters??=[];source.filterSummary??='';source.importConfigured=!source.deleted&&!!credential;source.importEnabled=source.importConfigured&&!!credential.enabled;source.lastImportAt=status?.last_import_at??null;source.lastImportCounts=status?.counts_json?JSON.parse(status.counts_json):null;source.lastImportError=status?.last_error??null;source.enabled=source.importEnabled&&!!source.lastImportAt;}return roleManagement.enrich(s);};
  const writeState=s=>{const copy={...s,invitations:[],users:s.users.map(({rbac,...rest})=>rest)};db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(copy));};
@@ -327,8 +329,19 @@ export function createApp(options={}){
  const limits=new Map();let hashing=0;
  function rate(key,maximum,period=15*60000){const now=Date.now();let hit=limits.get(key);if(!hit||hit.until<now){hit={count:0,until:now+period};limits.set(key,hit);}if(++hit.count>maximum)fail(429,'Te veel pogingen. Probeer het later opnieuw.');if(limits.size>5000)for(const [k,v]of limits)if(v.until<now)limits.delete(k);}
  async function hashWork(fn){if(hashing>=8)fail(429,'Er zijn veel aanmeldpogingen. Probeer het over een moment opnieuw.');hashing++;try{return await fn();}finally{hashing--;}}
- function invitationPublic(row,s){return{id:row.id,name:row.name,email:row.email,companyId:row.company_id||null,companyName:row.company_id?[...s.companies,...(s.archivedCompanies||[])].find(c=>c.id===row.company_id)?.name||'Bedrijf':'Alle bedrijven',role:row.role,roleLabel:roleManagement.config().roles.find(r=>r.id===row.role)?.name||row.role,createdAt:iso(row.created_at),expiresAt:iso(row.expires_at),status:row.status==='pending'&&row.expires_at<=Date.now()?'expired':row.status,creatorId:row.creator_id};}
- function invitationByToken(raw){const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');const creator=readState().users.find(user=>user.id===row.creator_id);if(creator?.rbac||db.prepare('SELECT 1 FROM role_invitations WHERE id=?').get(row.id))roleManagement.validateInvite(creator,row.role,row.company_id);else if(creator&&hasAccessRestrictions(creator))fail(410,'Vraag het beheeraccount om een nieuwe uitnodigingslink.');return row;}
+ // Bij 'Alle bedrijven' bewaren we de bedrijven van het aanmaakmoment. Het hoofdbedrijf blijft apart bewaard.
+ const invitationCompanies=row=>row.all_company_ids?JSON.parse(row.all_company_ids):undefined;
+ function invitationPublic(row,s){return{...(row.all_company_ids?{allCompanies:true}:{}),id:row.id,name:row.name,email:row.email,companyId:row.company_id||null,companyName:row.all_company_ids?'Alle bedrijven':row.company_id?[...s.companies,...(s.archivedCompanies||[])].find(c=>c.id===row.company_id)?.name||'Bedrijf':'Alle bedrijven',role:row.role,roleLabel:roleManagement.config().roles.find(r=>r.id===row.role)?.name||row.role,createdAt:iso(row.created_at),expiresAt:iso(row.expires_at),status:row.status==='pending'&&row.expires_at<=Date.now()?'expired':row.status,creatorId:row.creator_id};}
+ function invitationByToken(raw){
+  const row=db.prepare('SELECT * FROM invitations WHERE token_hash=?').get(digest(tokenValue(raw)));
+  if(!row||row.status!=='pending'||row.expires_at<=Date.now())fail(410,'Deze uitnodigingslink is verlopen, ingetrokken of al gebruikt. Vraag de beheerder om een nieuwe link.');
+  const s=readState(),creator=s.users.find(user=>user.id===row.creator_id),companies=invitationCompanies(row);
+  if(companies?.some(id=>!s.companies.some(c=>c.id===id)))fail(410,'Een bedrijf is verwijderd. Vraag een nieuwe uitnodiging.');
+  if(companies||creator?.rbac||db.prepare('SELECT 1 FROM role_invitations WHERE id=?').get(row.id))
+   roleManagement.validateInvite(creator,row.role,row.company_id,companies);
+  else if(creator&&hasAccessRestrictions(creator))fail(410,'Vraag het beheeraccount om een nieuwe uitnodigingslink.');
+  return row;
+ }
  function cookieSession(req){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=readState().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
  function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf,...(temporaryPassword(session.user.id)?{passwordChangeRequired:true}:{})};}
  function temporaryPassword(userId){return db.prepare('SELECT * FROM temporary_passwords WHERE user_id=?').get(userId);}
@@ -343,6 +356,11 @@ export function createApp(options={}){
  function scoped(s,actor,cid){
   const view=hasCompanyScope(actor)?assignedView(s,actor,cid):scopedCompany(s,actor,cid);
   if(hasRouteAccess(actor,'users')||hasRouteAccess(actor,'roles')||hasRouteAccess(actor,'team'))view.state.roleAdmin=roleManagement.summary(s,actor);
+  if(actor.role!=='hoofdbeheerder')view.state.invitations=view.state.invitations.filter(i=>{
+   if(!i.allCompanies)return true;
+   const role=view.state.roleAdmin?.roles.find(r=>r.id===i.role);
+   return i.companyIds.every(id=>role?.inviteCompanies?.includes(id)??(role?.invite&&actor.companyId===id));
+  });
   if(actor.rbac) view.state.roleLabels=Object.fromEntries(roleManagement.config().roles.map(r=>[r.id,r.name]));
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
   const callSummary=callList.summary(actor,s);
@@ -486,7 +504,8 @@ export function createApp(options={}){
  }
  function scopedCompany(s,actor,cid){
   const chief=actor.role==='hoofdbeheerder';if(!chief&&cid!==actor.companyId)fail(403,'Je kunt alleen je eigen bedrijf openen.');if(chief&&!cid)cid=actor.companyId||s.companies[0]?.id||null;if(!s.companies.some(c=>c.id===cid)&&!(chief&&!cid&&!s.companies.length))fail(404,'Dit bedrijf bestaat niet.');
-  const invitations=hasSectionAccess(actor,'people')?db.prepare('SELECT * FROM invitations ORDER BY created_at DESC').all().filter(i=>chief||i.company_id===actor.companyId).map(i=>invitationPublic(i,s)):[];
+  const invitations=hasSectionAccess(actor,'people')?db.prepare('SELECT * FROM invitations ORDER BY created_at DESC').all().filter(i=>chief||i.company_id===actor.companyId)
+   .map(i=>({...invitationPublic(i,s),...(i.all_company_ids?{companyIds:invitationCompanies(i)}:{})})):[];
   if(chief)return{state:scopedAccessState({...s,sources:s.sources.map(source=>({...source,...(hasSectionAccess(actor,'sources')&&sourceProvider(source)==='bouwberichten'?{scraper:scraperBroker.sourceSummary(source.id)}:{})})),users:s.users.map(user=>accountForViewer(user,actor)),invitations},actor),userId:actor.id,companyId:cid};
   const selfOnly=actor.rbac&&scopeFor(actor,'admin',cid)==='own';
   const own=s.users.filter(u=>u.companyId===actor.companyId&&(!selfOnly||u.id===actor.id)).map(u=>accountForViewer(u,actor));
@@ -553,11 +572,9 @@ export function createApp(options={}){
   };
   if(type.startsWith('source.')){need('menu.sources');need('admin.sources');return;}
   if(type.startsWith('invitation.')){
-   const invited=type==='invitation.create'?null:db.prepare('SELECT company_id,role FROM invitations WHERE id=?').get(p.invitationId);
-   const company=type==='invitation.create'?p.companyId:invited?.company_id;
-   if(invited)roleManagement.validateInvite(actor,invited.role,company);
-   if(!company)fail(403,'Deze uitnodiging is niet beschikbaar.');
-   need('admin.invite',company);return;
+   // Bestaande links worden op hun opgeslagen bedrijven gecontroleerd in managedInvitation.
+   if(type==='invitation.create')need('admin.invite',p.companyId);
+   return;
   }
   if(type==='user.delete'){
    const target=s.users.find(u=>u.id===p.userId);
@@ -686,13 +703,32 @@ export function createApp(options={}){
   });
  }
  const scraperBroker=createScraperBroker({db,readState,importBatch,transaction,fail,encryptionKey:options.scraperEncryptionKey??process.env.SCRAPER_ENCRYPTION_KEY??'',workerToken:options.scraperWorkerToken??process.env.SCRAPER_WORKER_TOKEN??''});
+ function managedInvitation(s,actor,invitationId,renew=false){
+  const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(text(invitationId,'Uitnodiging',100));
+  if(!row)fail(404,'Deze uitnodiging bestaat niet.');
+  const companies=invitationCompanies(row);
+  requireManager(actor,row.company_id);
+  if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');
+  if(renew||actor.rbac||(companies&&actor.role!=='hoofdbeheerder'))
+   roleManagement.validateInvite(actor,row.role,row.company_id,companies);
+  if(renew)for(const id of companies??[row.company_id])if(id)requireCompany(s,id);
+  return row;
+ }
  function invite(s,actor,p){
   const {role}=p;
-  roleManagement.validateInvite(actor,role,p.companyId);
+  if(p.allCompanies!==undefined&&typeof p.allCompanies!=='boolean')fail(400,'Ongeldige bedrijfskeuze.');
+  const companies=p.allCompanies?s.companies.map(c=>c.id):undefined;
+  roleManagement.validateInvite(actor,role,p.companyId,companies);
   const cid=accountCompany(s,role,p.companyId);requireManager(actor,cid);
   const name=text(p.name,'Naam',100),email=emailValue(p.email);
   if(s.users.some(u=>u.email.toLowerCase()===email)||db.prepare("SELECT id FROM invitations WHERE email=? AND status='pending'").get(email))fail(409,'Dit e-mailadres heeft al een account of openstaande uitnodiging. Vernieuw eventueel de bestaande link.');
-  const raw=token(),now=Date.now(),iid=id('invite');db.prepare('INSERT INTO invitations(id,token_hash,email,name,company_id,role,user_id,created_at,expires_at,status,creator_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(iid,digest(raw),email,name,cid??'',role,null,now,now+INVITE_AGE,'pending',actor.id);if(p.central===true||actor.rbac)db.prepare('INSERT INTO role_invitations VALUES(?)').run(iid);const invitation=invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(iid),s);addFeed(s,actor,cid,`Uitnodiging voorbereid voor ${name}`);return{invitation,token:raw};
+  const raw=token(),now=Date.now(),iid=id('invite');
+  db.prepare('INSERT INTO invitations(id,token_hash,email,name,company_id,role,user_id,created_at,expires_at,status,creator_id,all_company_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
+   .run(iid,digest(raw),email,name,cid??'',role,null,now,now+INVITE_AGE,'pending',actor.id,companies?JSON.stringify(companies):null);
+  if(companies||p.central===true||actor.rbac)db.prepare('INSERT INTO role_invitations VALUES(?)').run(iid);
+  const invitation=invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(iid),s);
+  addFeed(s,actor,cid,'Uitnodiging voorbereid voor '+name+(companies?' · Alle bedrijven':''));
+  return{invitation,token:raw};
  }
  function action(actor,type,cid,p,requestOrigin){return transaction(()=>{
   const s=readState(),fresh=s.users.find(u=>u.id===actor.id&&u.status==='actief');if(!fresh)fail(401,'Meld je opnieuw aan.');actor=fresh;
@@ -817,7 +853,7 @@ export function createApp(options={}){
     if(p.confirmed!==true)fail(400,'Bevestig eerst dat je dit bedrijf wilt verwijderen.');
     if(s.users.some(user=>user.companyId===targetId||user.roleBinding?.assignments[targetId]?.length))fail(409,'Dit bedrijf heeft nog gebruikers. Verplaats eerst alle gebruikers naar een ander bedrijf.');
     const removedAt=iso(Date.now());s.archivedCompanies??=[];s.archivedCompanies.push({...target,deletedAt:removedAt,deletedById:actor.id,deletedByName:actor.name});s.companies=s.companies.filter(item=>item.id!==targetId);
-    const revokedInvitations=Number(db.prepare("UPDATE invitations SET status='revoked' WHERE company_id=? AND status='pending'").run(targetId).changes);
+    const revokedInvitations=Number(db.prepare("UPDATE invitations SET status='revoked' WHERE status='pending' AND (company_id=? OR ? IN (SELECT value FROM json_each(all_company_ids)))").run(targetId,targetId).changes);
     senderStore.forget('company',targetId);
     steel.emailSettings.forget(targetId);
     addFeed(s,actor,targetId,`Bedrijf verwijderd: ${target.name}. Historische telefoontjes en resultaten zijn bewaard.`);
@@ -913,9 +949,29 @@ export function createApp(options={}){
    case'source.scraper.configure':case'source.scraper.test':case'source.scraper.run':case'source.scraper.schedule':case'source.scraper.disconnect':case'source.scraper.retry':{if(!actor.rbac)requireChief(actor);const source=managedImportSource(s,p.id);result=scraperBroker.manage(type,p,source.id);if(type==='source.scraper.configure')Object.assign(source,{importConfigured:true,importEnabled:true,enabled:!!source.lastImportAt});if(type!=='source.scraper.retry'||!result.alreadyQueued)addFeed(s,actor,null,type==='source.scraper.retry'?`Ophaalpoging opnieuw ingepland voor ${source.name}`:`Automatisch ophalen ingesteld voor ${source.name}`);break;}
    case'settings.update':{if(!actor.rbac)requireChief(actor);if(!Number.isInteger(p.cooldownHours)||p.cooldownHours<0||p.cooldownHours>8760)fail(400,'Gebruik een geheel aantal uren tussen 0 en 8760.');if(p.cooldownUnit!==undefined&&!['hours','days'].includes(p.cooldownUnit))fail(400,'Kies uren of dagen voor de belwachttijd.');const unit=p.cooldownUnit??s.settings.cooldownUnit;s.settings.cooldownHours=p.cooldownHours;s.settings.cooldownUnit=unit;addFeed(s,actor,cid,`Globale belwachttijd ingesteld op ${unit==='days'?Number(p.cooldownHours/24)+' dagen':p.cooldownHours+' uur'}`);break;}
    case'invitation.create':{result=invite(s,actor,p);break;}
-   case'invitation.rotate':{const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(p.invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);roleManagement.validateInvite(actor,row.role,row.company_id);if(row.company_id)requireCompany(s,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');if(row.status==='accepted')fail(409,'Deze uitnodiging is al gebruikt.');if(s.users.some(u=>u.email.toLowerCase()===row.email&&u.status==='actief'))fail(409,'Dit account is al actief.');const raw=token();db.prepare("UPDATE invitations SET token_hash=?,status='pending',created_at=?,expires_at=?,creator_id=? WHERE id=?").run(digest(raw),Date.now(),Date.now()+INVITE_AGE,actor.id,row.id);result={invitation:invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(row.id),s),token:raw};break;}
-   case'invitation.revoke':{const row=db.prepare('SELECT * FROM invitations WHERE id=?').get(p.invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');if(row.status==='accepted')fail(409,'Dit account is al geactiveerd.');db.prepare("UPDATE invitations SET status='revoked' WHERE id=?").run(row.id);break;}
-   case'invitation.delete':{requireManager(actor,cid);const invitationId=text(p.invitationId,'Uitnodiging',100),row=db.prepare('SELECT * FROM invitations WHERE id=?').get(invitationId);if(!row)fail(404,'Deze uitnodiging bestaat niet.');requireManager(actor,row.company_id);if(actor.role!=='hoofdbeheerder'&&row.role==='hoofdbeheerder')fail(403,'Je mag deze uitnodiging niet beheren.');db.prepare('DELETE FROM invitations WHERE id=?').run(row.id);addFeed(s,actor,row.company_id||null,`Uitnodigingslink verwijderd voor ${row.name}`);break;}
+   case'invitation.rotate':{
+    const row=managedInvitation(s,actor,p.invitationId,true);
+    if(row.status==='accepted')fail(409,'Deze uitnodiging is al gebruikt.');
+    if(s.users.some(u=>u.email.toLowerCase()===row.email&&u.status==='actief'))fail(409,'Dit account is al actief.');
+    const raw=token();
+    db.prepare("UPDATE invitations SET token_hash=?,status='pending',created_at=?,expires_at=?,creator_id=? WHERE id=?").run(digest(raw),Date.now(),Date.now()+INVITE_AGE,actor.id,row.id);
+    result={invitation:invitationPublic(db.prepare('SELECT * FROM invitations WHERE id=?').get(row.id),s),token:raw};
+    break;
+   }
+   case'invitation.revoke':{
+    const row=managedInvitation(s,actor,p.invitationId);
+    if(row.status==='accepted')fail(409,'Dit account is al geactiveerd.');
+    db.prepare("UPDATE invitations SET status='revoked' WHERE id=?").run(row.id);
+    break;
+   }
+   case'invitation.delete':{
+    requireManager(actor,cid);
+    const row=managedInvitation(s,actor,p.invitationId);
+    db.prepare('DELETE FROM invitations WHERE id=?').run(row.id);
+    db.prepare('DELETE FROM role_invitations WHERE id=?').run(row.id);
+    addFeed(s,actor,row.company_id||null,'Uitnodigingslink verwijderd voor '+row.name);
+    break;
+   }
    default:fail(400,'Onbekende actie.');
   }
   const observedLeadId=p.leadId||(type==='lead.create'?result?.lead?.id:null);if(observedLeadId&&s.leads.some(l=>l.id===observedLeadId))callList.observe(s,cid,observedLeadId,previousLead,actor);
@@ -1461,7 +1517,7 @@ export function createApp(options={}){
    if(url.pathname==='/api/invitations/preview'){rate(`preview:${ip}`,120);const p=await body(req),row=invitationByToken(p.token);return json(res,200,{invitation:invitationPublic(row,readState())});}
    if(url.pathname==='/api/auth/activate'){
     rate(`activate:${ip}`,20);const p=await body(req),initial=invitationByToken(p.token);const name=text(p.name??initial.name,'Naam',100);const hashed=await hashWork(()=>passwordHash(p.password));
-    const session=transaction(()=>{const row=invitationByToken(p.token),s=readState();if(db.prepare('SELECT user_id FROM credentials WHERE email=?').get(row.email))fail(409,'Dit account is al actief. Meld je aan.');const accountCompanyId=accountCompany(s,row.role,row.company_id);let user=row.user_id?s.users.find(u=>u.id===row.user_id):null;if(!user){if(s.users.some(u=>u.email.toLowerCase()===row.email))fail(409,'Dit e-mailadres heeft al een account.');user={id:id('user'),email:row.email,companyId:accountCompanyId,role:row.role,status:'actief',name,...(row.role==='zzp'?{urenRole:'worker'}:{})};s.users.push(user);}else{if(user.status==='actief')fail(409,'Dit account is al actief.');Object.assign(user,{name,email:row.email,companyId:accountCompanyId,role:row.role,status:'actief'});if(row.role==='zzp'){user.urenRole='worker';delete user.urenAgency;}}roleManagement.activate(user,!!db.prepare('SELECT 1 FROM role_invitations WHERE id=?').get(row.id));db.prepare('INSERT INTO credentials(user_id,email,password_hash) VALUES(?,?,?)').run(user.id,user.email,hashed);db.prepare("UPDATE invitations SET status='accepted' WHERE id=?").run(row.id);writeState(s);return newSession(user);});setCookie(res,session.raw,{maxAge:session.cookieMaxAge});return json(res,200,sessionBody(session));
+    const session=transaction(()=>{const row=invitationByToken(p.token),s=readState();if(db.prepare('SELECT user_id FROM credentials WHERE email=?').get(row.email))fail(409,'Dit account is al actief. Meld je aan.');const accountCompanyId=accountCompany(s,row.role,row.company_id);let user=row.user_id?s.users.find(u=>u.id===row.user_id):null;if(!user){if(s.users.some(u=>u.email.toLowerCase()===row.email))fail(409,'Dit e-mailadres heeft al een account.');user={id:id('user'),email:row.email,companyId:accountCompanyId,role:row.role,status:'actief',name,...(row.role==='zzp'?{urenRole:'worker'}:{})};s.users.push(user);}else{if(user.status==='actief')fail(409,'Dit account is al actief.');Object.assign(user,{name,email:row.email,companyId:accountCompanyId,role:row.role,status:'actief'});if(row.role==='zzp'){user.urenRole='worker';delete user.urenAgency;}}roleManagement.activate(user,!!db.prepare('SELECT 1 FROM role_invitations WHERE id=?').get(row.id),invitationCompanies(row));db.prepare('INSERT INTO credentials(user_id,email,password_hash) VALUES(?,?,?)').run(user.id,user.email,hashed);db.prepare("UPDATE invitations SET status='accepted' WHERE id=?").run(row.id);writeState(s);return newSession(user);});setCookie(res,session.raw,{maxAge:session.cookieMaxAge});return json(res,200,sessionBody(session));
    }
    if(url.pathname==='/api/users/temporary-password'){
     const session=authorized(req);csrf(req,session);requirePasswordAdmin(session.user);rate('password-reset:'+session.user.id,20);

@@ -44,7 +44,7 @@ async function fixture(t){
   return {who,id:user.id};
  }
  const assign=(userId,assignments,exceptions={},other={},status)=>send({action:'assign',userId,companyId:cid,assignments,exceptions,...other},status);
- return {admin,list,send,create,action,invite,second,assign,restart:async()=>{await app.close();app=start();}};
+ return {admin,client,list,send,create,action,invite,second,assign,restart:async()=>{await app.close();app=start();}};
 }
 test('werkelijke rechten per bedrijf, gecombineerde rollen, controle vooraf, live blokkade en herstel na herstart',async t=>{
  const f=await fixture(t),{admin,list,create,invite,second,assign,action,send}=f;
@@ -161,6 +161,46 @@ test('Alleen eigen beperkt de lijst, de directe toegang en het voorbeeld tot eig
  assert.deepEqual(preview.companies[0].records,['Mijn dossier']);
  assert.deepEqual(preview.companies[0].people,['Eva']);
 });
+test('Alle bedrijven bewaart de toewijzingen en het hoofdbedrijf bij vernieuwen, herstart en activatie',async t=>{
+ const {admin,client,create,second,action,restart}=await fixture(t);
+ const role=await create(makeRole('Notulist',['menu.leads','leads.note','menu.offers'],{offers:'company'}));
+ const data={name:'Kim',email:'kim@example.test',companyId:second,role:role.id,central:true,allCompanies:true};
+ assert.equal((await admin('/api/state')).state.roleAdmin.roles.find(r=>r.id===role.id).inviteAll,true);
+ const first=(await action(admin,'invitation.create',data)).result;
+ assert.equal(first.invitation.companyName,'Alle bedrijven');
+ assert.equal(first.invitation.allCompanies,true);
+ const who=client();
+ const {token}=(await action(admin,'invitation.rotate',{invitationId:first.invitation.id})).result;
+ await who('/api/invitations/preview',{token:first.token},410);
+ const later=(await action(admin,'company.create',{name:'Nieuw bedrijf'})).result.company.id;
+ await restart();
+ const {invitation}=await who('/api/invitations/preview',{token});
+ assert.equal(invitation.companyName,'Alle bedrijven');
+ assert.equal(invitation.allCompanies,true);
+ const {user}=await who('/api/auth/activate',{token,password});
+ const actor=(await who('/api/state')).state.users.find(u=>u.id===user.id);
+ assert.equal(actor.companyId,second);
+ assert.deepEqual(actor.assignedRoles,{[cid]:[role.id],[second]:[role.id]});
+ assert.equal(can(actor,'menu.offers',second),true);
+ assert.equal(can(actor,'menu.offers',cid),false);
+ const {leadId}=(await action(admin,'lead.create',{title:'Proef',organization:'Test',city:'Gouda',source:'bouw',contact:'Contact',phone:'0123456789',email:'test@example.test',description:'Dossier'})).result;
+ for(const company of [cid,second]){
+  await action(who,'note.add',{leadId,text:'Notitie'},company);
+  await action(who,'workspace.update',{leadId,field:'priority',value:'high'},company,403);
+ }
+ await action(who,'note.add',{leadId,text:'Notitie'},later,403);
+});
+test('verwijderen van een tweede bedrijf trekt de link voor alle bedrijven in en laat de enkelvoudige link geldig',async t=>{
+ const {admin,client,second,action}=await fixture(t);
+ const data={name:'Kim',email:'kim@example.test',role:'verkoper',companyId:cid,central:true};
+ const single=(await action(admin,'invitation.create',data)).result;
+ const all=(await action(admin,'invitation.create',{...data,email:'alle@example.test',allCompanies:true})).result;
+ const {result}=await action(admin,'company.delete',{companyId:second,confirmed:true});
+ assert.equal(result.revokedInvitations,1);
+ const who=client();
+ await who('/api/auth/activate',{token:all.token,password},410);
+ await who('/api/invitations/preview',{token:single.token});
+});
 test('uitnodigingen zijn per bedrijf begrensd, ook bij het vernieuwen van een bestaande link',async t=>{
  const {admin,action,invite,create,assign,second}=await fixture(t);
  const manager=await create(makeRole('Uitnodigen',['menu.users','admin.invite','menu.leads']));
@@ -169,15 +209,36 @@ test('uitnodigingen zijn per bedrijf begrensd, ook bij het vernieuwen van een be
  await assign(id,{[cid]:['inzage'],[second]:[manager.id]});
  const state=(await who('/api/state')).state;
  assert.deepEqual(state.roleAdmin.roles.find(r=>r.id===reader.id).inviteCompanies,[second]);
+ assert.equal(state.roleAdmin.roles.find(r=>r.id===reader.id).inviteAll,false);
  await who('/api/customers');
  await who('/api/customers',{values:{name:'Voorbeeld'}},403);
  const data={name:'Nora',email:'nora@example.test',companyId:second,role:'directie'};
  const {invitation}=(await action(admin,'invitation.create',data,second)).result;
  await action(who,'invitation.rotate',{invitationId:invitation.id},second,403);
  await action(who,'invitation.create',{...data,role:reader.id,email:'piet@example.test',companyId:cid},cid,403);
+ const all={...data,role:reader.id,email:'alle@example.test',central:true,allCompanies:true};
+ await action(who,'invitation.create',all,second,403);
+ const full=(await action(admin,'invitation.create',all,second)).result;
+ assert.ok(!(await who('/api/state')).state.invitations.some(i=>i.id===full.invitation.id));
+ for(const type of ['invitation.rotate','invitation.revoke','invitation.delete'])
+  await action(who,type,{invitationId:full.invitation.id},second,403);
  const created=await action(who,'invitation.create',{...data,role:reader.id,email:'piet@example.test'},second);
  assert.equal(created.companyId,second);
  assert.equal(created.result.invitation.role,reader.id);
+});
+test('verlies van uitnodigingsrechten voor één bedrijf blokkeert een bestaande groepsuitnodiging',async t=>{
+ const {client,action,invite,create,assign,second}=await fixture(t);
+ const manager=await create(makeRole('Teambeheer',['menu.users','admin.invite','menu.leads']));
+ const reader=await create(makeRole('Leads inzien',['menu.leads']));
+ const {who,id}=await invite(manager.id,'Lena');
+ await assign(id,{[cid]:[manager.id],[second]:[manager.id]});
+ assert.equal((await who('/api/state')).state.roleAdmin.roles.find(r=>r.id===reader.id).inviteAll,true);
+ const {token}=(await action(who,'invitation.create',{name:'Rik',role:reader.id,email:'rik@example.test',companyId:cid,allCompanies:true})).result;
+ const recipient=client();
+ await recipient('/api/invitations/preview',{token});
+ await assign(id,{[cid]:[manager.id],[second]:[reader.id]});
+ await recipient('/api/invitations/preview',{token},403);
+ await recipient('/api/auth/activate',{token,password},403);
 });
 test('expliciet blokkeren van het rollenmenu overrulet gedelegeerd beheer',async t=>{
  const {assign,create,invite}=await fixture(t);

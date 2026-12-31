@@ -95,9 +95,13 @@ export function createRoleManagement({db,fail}){
   return {revision,canManage:managesRoles(viewer),canAssign:assignsRoles(viewer),canPreview:privileged(viewer),
    roles:roles.filter(r=>!r.archived).map(role=>{
     const {id,name,color}=role;
-    if(!viewer.rbac)return {id,name,color,invite:permittedInvite(viewer,role,viewer.companyId)};
+    if(!viewer.rbac){
+     const invite=permittedInvite(viewer,role,viewer.companyId);
+     return {id,name,color,invite,inviteAll:invite&&s.companies.length>0&&s.companies.every(c=>permittedInvite(viewer,role,c.id))};
+    }
     const inviteCompanies=Object.keys(viewer.rbac.byCompany).filter(cid=>permittedInvite(viewer,role,cid));
-    return {id,name,color,invite:inviteCompanies.length>0,inviteCompanies};
+    return {id,name,color,invite:inviteCompanies.length>0,inviteCompanies,
+     inviteAll:s.companies.length>0&&s.companies.every(c=>inviteCompanies.includes(c.id))};
    })};
  }
  function permittedInvite(actor,role,cid){
@@ -107,14 +111,16 @@ export function createRoleManagement({db,fail}){
   if(!actor.rbac)return actor.role==='bedrijfsbeheerder'&&cid===actor.companyId&&dashboardRoles.includes(role.id)&&!role.changed;
   return can(actor,'admin.invite',cid)&&role.permissions.every(key=>can(actor,key,cid)&&role.scopes[areaFor(key)]!=='all'&&scopedRanks(role.scopes[areaFor(key)])<=scopedRanks(actor.rbac.byCompany[cid].scopes[areaFor(key)]));
  }
- function validateInvite(actor,id,cid){
-  if(!permittedInvite(actor,lookup(config().roles,id),cid))fail(403,'Je mag deze rol niet toekennen.');
+ function validateInvite(actor,id,cid,companies=[cid]){
+  const role=lookup(config().roles,id);
+  if(actor?.status!=='actief'||!companies.includes(cid)||!companies.every(company=>permittedInvite(actor,role,company)))
+   fail(403,companies.length>1?'Je mag deze rol niet bij alle gekozen bedrijven toekennen.':'Je mag deze rol niet toekennen.');
  }
- function activate(user,force=false){
+ function activate(user,force=false,companies=[user.companyId]){
   const role=lookup(config().roles,user.role);
   if(!role||role.archived)fail(409,'De gekozen rol is niet meer actief.');
   if(!role.protected&&(force||role.changed||!dashboardRoles.includes(user.role))){
-   user.roleBinding={assignments:{[user.companyId]:[user.role]},exceptions:{}};
+   user.roleBinding={assignments:Object.fromEntries(companies.map(id=>[id,[user.role]])),exceptions:{}};
    delete user.sectionAccess;delete user.menuAccess;delete user.urenAgency;
   }
  }
