@@ -1063,7 +1063,7 @@ export function createApp(options={}){
  const weeklyCaptureTimer=setInterval(captureProjectWeek,DAY);weeklyCaptureTimer.unref();
  const notificationTimer=setInterval(checkNotifications,60000);notificationTimer.unref();
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['company-onboarding-ui.mjs','company-onboarding.css','notification-center.mjs','notification-rules.mjs','project-overview.mjs','monitoring.css','project-control-ui.mjs','project-forecast.mjs','roles-page.mjs','roles-page.css','role-resolver.mjs','permissions.mjs','role-preview.mjs','preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','users-page.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
+  ...['projecten.css','project-list.mjs','company-choice.mjs','project-display.mjs','company-onboarding-ui.mjs','company-onboarding.css','notification-center.mjs','notification-rules.mjs','project-overview.mjs','monitoring.css','project-control-ui.mjs','project-forecast.mjs','roles-page.mjs','roles-page.css','role-resolver.mjs','permissions.mjs','role-preview.mjs','preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','users-page.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -1383,7 +1383,8 @@ export function createApp(options={}){
    }
    if(url.pathname==='/api/steel/projects'&&req.method==='GET'){
     const session=requireSession(initialSession);
-    return json(res,200,{viewer:session.user.id,csrfToken:session.csrf,...steel.projectList(session.user,snapshot())});
+    const counts={};
+    return json(res,200,{viewer:session.user.id,csrfToken:session.csrf,...steel.projectList(session.user,snapshot(),counts),counts});
    }
    if(url.pathname.startsWith('/api/steel/')){
     const session=authorized(req);

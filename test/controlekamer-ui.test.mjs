@@ -318,7 +318,9 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await rail.getByRole('button',{name:'Projecten',exact:true}).click();
   await rail.getByRole('navigation',{name:'Projecten',exact:true}).getByRole('button',{name:'Projecten',exact:true}).click();
   await f.page.waitForURL('**/#projects');
-  assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Projecten');
+  assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Projecten');
+  assert.equal(await f.page.locator('.breadcrumbs strong').innerText(),'Overzicht');
+  assert.ok(await rail.locator('.rail-project-links [data-route="projects"]').isVisible());
   await home.click();
   await f.page.locator('.controlekamer').waitFor();
   assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');

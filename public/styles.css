@@ -826,3 +826,21 @@ ms-calculator p,ms-calculator button{margin:1rem}
 .up-granted summary{cursor:pointer;font-weight:600}
 .up-granted p{font-size:13px;color:#40546a}
 .up-page .up-role-label{overflow:hidden;text-overflow:ellipsis}
+
+/* Toon beide projectroutes met de aantallen binnen de actieve werkplek. */
+.rail-project-links:not([hidden]){display:grid;gap:3px;margin-top:3px}
+.rail-project-links .nav-item{border:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:6px 2px;white-space:normal;text-align:center;min-height:44px;width:100%;font-size:11px;background:white;color:#3a4250;border-radius:8px}
+.rail-project-links .nav-item svg{display:none}
+.rail-project-links .nav-item:hover{background:#f5f6f8}
+.rail-project-links .nav-item.active{color:#163a9e;background:#e9eefd;font-weight:600}
+.rail-project-links .nav-count{margin:0;background:#eef1f5;color:#3a4250;border-radius:12px;padding:2px 6px}
+.rail-project-links [hidden],.nav-panel [data-project-badge][hidden]{display:none}
+.rail-projects .rail-chevron{transform:rotate(90deg)}
+.rail-projects [aria-expanded=true] .rail-chevron{transform:rotate(-90deg)}
+@media(min-width:1350px){
+ .app-shell:has(.rail-projects){--rail-width:224px}
+ .rail-sidebar:has(.rail-projects) .rail-trigger{height:44px;flex-direction:row;justify-content:flex-start;padding:8px 12px;font-size:14px;gap:12px}
+ .rail-sidebar:has(.rail-projects) .rail-chevron{top:15px;right:13px}
+ .rail-project-links{margin-left:19px;border-left:1px solid #e1e5eb;padding-left:9px}
+ .rail-project-links .nav-item{flex-direction:row;text-align:left;justify-content:space-between;font-size:13px;padding:7px 10px}
+}

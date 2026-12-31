@@ -514,18 +514,24 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   }
   // De lijst heeft geen offertedossiers, mailhistorie of rapportages nodig.
   // Eén selectie voor alle toegestane bedrijven, met dezelfde rechten als het detail.
-  function projectList(u,s){
+  function projectList(u,s,counts=null){
     if(!hasRouteAccess(u,'projects'))fail(403,'Geen toegang tot projecten.');
     const companies=s.companies.filter(c=>control.canOpen(u,c.id,s)).map(({id,name})=>({
       id,name,allowed:allowed(u,id,'plannen',s)?['plannen']:[]
     }));
     const ids=companies.map(c=>c.id);
     if(!ids.length)return {companies,jobs:[]};
+    const now=Date.now();
+    if(counts&&hasRouteAccess(u,'waiting-orders')){
+      const waiting=query(`SELECT j.id,j.lead,j.company,j.won FROM steel_jobs j JOIN steel_project_status ps ON ps.job=j.id
+        WHERE j.won IS NOT NULL AND ps.status='Wachten op order' AND j.company IN (SELECT value FROM json_each(?))`,JSON.stringify(ids));
+      counts.waiting=waiting.filter(j=>(!u.rbac||can(u,'menu.waiting-orders',j.company))&&access.visible(u,j,s,'projects')).length;
+    }
     const sales=new Set(ids.filter(id=>canWorkOffer(u,id,s)));
     const jobs=[],planned=new Map();
     let leads;
     const rows=query(`SELECT j.id,j.company,j.lead,j.won,j.winner,j.planned,
-        coalesce(i.name,j.name) AS name,i.customer AS projectCustomer,
+        coalesce(i.name,j.name) AS name,i.customer AS projectCustomer,i.number AS projectNumber,
         ps.status AS projectStatus,a.cents AS acceptedCents,
         coalesce(json_extract(pc.data,'$.baseline.minutes'),v.minutes) AS minutes,
         site.street,site.number,site.zip,site.city,site.lat,site.lng,
@@ -551,7 +557,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           (lead&&(leads??=new Map(s.leads.map(l=>[l.id,l.organization]))).get(lead))||'';
       }
       job.used=0;
-      restrictJob(access.financialUser(u,row,s),job);
+      const viewer=access.financialUser(u,row,s);
+      restrictJob(viewer,job);
+      job.summary=control.summary(row,s,viewer,now);
       if(job.planned&&Object.hasOwn(job,'used')){
         if(!planned.has(job.company))planned.set(job.company,[]);
         planned.get(job.company).push(job);
@@ -1298,7 +1306,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       const financial=control.detail(j,s);
       return restrictDetail(access.financialUser(u,j,s),{...financial,job,purchaseOrders:purchaseOrders.files(j.id),
         projectFiles:query('SELECT id,name,actor,created FROM steel_project_files WHERE job=? ORDER BY created DESC,id',j.id),
-        infoVersion:projectInfoVersion(j.id),calculation,calculationError,notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject · '||actor AS label FROM steel_offer_contact_history WHERE job=? AND trim(note)<>'' ORDER BY saved DESC",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')},financial.job.acceptedCents);
+        infoVersion:projectInfoVersion(j.id),calculation,calculationError,canCalculator:!!source&&hasRouteAccess(u,'calculator')&&canWorkOffer(u,cid,s)&&allowed(u,cid,'calculeren',s),notes:query('SELECT id,actor,body,at FROM steel_project_notes WHERE job=? ORDER BY at DESC,id DESC',j.id),offerNotes:[...query("SELECT note AS body,'Offertetraject · '||actor AS label FROM steel_offer_contact_history WHERE job=? AND trim(note)<>'' ORDER BY saved DESC",j.id),...query("SELECT note AS body,'Offertetraject · '||email AS label FROM steel_contacts WHERE job=? AND trim(note)<>''",j.id)],logbook:query('SELECT id,at,actor,event FROM steel_events WHERE job=? ORDER BY at DESC,id DESC',j.id),canPlan:allowed(u,cid,'plannen'),canHours:hasRouteAccess(u,'uren')},financial.job.acceptedCents);
     }
     const offerHistory=(company=co)=>{const logged=history.read(j.id,u.id,
       one('SELECT registered FROM steel_sent_offers WHERE job=?',j.id)?.registered??j.created,company.name);logged.entries=filterEvents(access.financialUser(u,j,s),cid,logged.entries);return logged;};

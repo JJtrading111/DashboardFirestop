@@ -148,9 +148,43 @@ try{
   await check();
   assert.equal(await field.inputValue(),'Niet opslaan');
   await page.locator('dialog[open] [data-project-cancel]').first().click();
-  await page.locator('.pb-drawer summary').click();
-  await page.locator('[data-pb-refresh]').waitFor();
-  assert.ok(traffic.some(r=>r.path==='/api/project-overview'));
+  const beforeSwitch=traffic.length;
+  const capture=async name=>{
+   if(process.env.PROJECT_PREVIEW)await page.screenshot({path:'work/project-'+name+'.png',fullPage:true});
+  };
+  await filter.fill('');
+  await capture('planning');
+  await page.locator('[data-show-attention]').click();
+  assert.equal(await page.locator('[data-project-status="attention"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-project-view="profit"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-project-open]').count(),4);
+  assert.ok(!traffic.slice(beforeSwitch).some(r=>r.path==='/api/project-overview'||r.path==='/api/steel/projects'));
+  await capture('winst');
+  await page.locator('[data-company="bedrijf-1"].mt-chip').click();
+  assert.equal(await page.locator('[data-project-status="all"]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-project-open]').count(),1);
+  await page.locator('.rail-project-links [data-route="waiting-orders"]').click();
+  await page.locator('[data-orders-list]').waitFor();
+  assert.equal(await page.locator('[data-company="bedrijf-1"].mt-chip').getAttribute('aria-pressed'),'true');
+  await capture('orders');
+  await page.locator('.rail-project-links [data-route="projects"]').click();
+  await page.locator('[data-company="alle"].mt-chip').click();
+  assert.equal(await page.locator('[data-project-open]').count(),4);
+  await page.locator('[data-project-view="planning"]').click();
+  await page.locator('[data-project-open]').first().click();
+  await page.locator('.pj-phases').waitFor();
+  for(const name of ['Prognose','Projectinfo','Afspraken','Meerwerk','Facturatie','Uren','Materiaal','Notities','Logboek','Overzicht']){
+   await page.locator('.pd-tabs [data-project-tab="'+name+'"]').click();
+   await page.locator('.pd-tabs [aria-current][data-project-tab="'+name+'"]').waitFor();
+   assert.ok(await page.locator('.pd-card').count()>0,name);
+   await capture(name);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await capture('mobiel');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await page.setViewportSize({width:1440,height:950});
+  await page.locator('[data-project-back]').click();
+  await page.locator('[data-project-open]').first().waitFor();
   // Herhaal de overstap met een verversing tijdens het laden van de planning.
   const before=traffic.length;
   const hours=page.locator('#dashboard-sidebar [data-route="uren"]');

@@ -1,19 +1,21 @@
+import {companyChoice} from './company-choice.mjs';
+import {companyDot} from './project-display.mjs';
 const h=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const money=value=>value==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
 const stamp=value=>new Intl.DateTimeFormat('nl-NL',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Amsterdam'}).format(value);
 export const isWaitingOrder=job=>!!job.won&&job.projectStatus==='Wachten op order';
-export function waitingOrdersShell(companies,filters){
-  return '<style>'+styles+'</style><section class="offers-page po-page"><header class="offers-header"><div><h1>Wachten op order</h1><p>Akkoord gegeven offertes waarvoor de inkooporder nog wordt verwacht.</p></div><button type="button" class="button secondary" data-orders-refresh>Vernieuwen</button></header>'+
-    '<div class="offers-toolbar"><strong data-orders-count></strong><div class="offers-filters"><label><span class="sr-only">Zoeken</span><input type="search" name="orderQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+h(filters.query)+'"></label>'+
-    '<label>Bedrijf<select name="orderCompany" aria-label="Bedrijf"><option value="">Alle bedrijven</option>'+companies.map(c=>'<option value="'+h(c.id)+'" '+(c.id===filters.company?'selected':'')+'>'+h(c.name)+'</option>').join('')+'</select></label></div></div>'+
+export function waitingOrdersShell(companies,filters,jobs=[]){
+  return '<style>'+styles+'</style><section class="offers-page pj po-page">'+companyChoice(companies,filters.company||'alle',id=>jobs.filter(j=>id==='alle'||j.company===id).length)+'<header class="offers-header"><div><h1>Wachten op order</h1><p>Akkoord gegeven offertes waarvoor de inkooporder nog wordt verwacht.</p></div><button type="button" class="button secondary" data-orders-refresh>Vernieuwen</button></header>'+
+    '<ol class="pj-process"><li>1 &nbsp; Offerte akkoord</li><li aria-current="step">2 &nbsp; Wachten op order</li><li>3 &nbsp; Project aanmaken</li></ol><div class="pj-frame"><div class="pj-toolbar"><strong data-orders-count></strong><div class="offers-filters"><label><span class="sr-only">Zoeken</span><input type="search" name="orderQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+h(filters.query)+'"></label>'+
+    '</div></div>'+
     '<div class="offers-table-frame"><div class="offers-scroll" tabindex="0" role="region" aria-label="Offertes wachten op order"><table class="po-table"><thead><tr>'+
     ['ST/DV','Offertenummer','Projectnaam','Bedrijf','Opdrachtgever','Opdrachtbedrag','Status','Actie'].map(title=>'<th scope="col">'+title+'</th>').join('')+'</tr></thead><tbody data-orders-list></tbody></table></div>'+
-    '<footer class="po-footer"><span>Bedragen excl. btw</span><span>Totaal <strong data-orders-total></strong></span></footer></div>'+
+    '<footer class="po-footer"><span>Bedragen excl. btw</span><span>Totaal <strong data-orders-total></strong></span></footer></div></div>'+
     '<dialog class="po-dialog" data-order-dialog aria-labelledby="po-title"></dialog></section>';
 }
 export function waitingOrdersRows(jobs,companies){
   const names=new Map(companies.map(c=>[c.id,c.name]));
-  return jobs.map(j=>'<tr><td>'+h(j.offerType||'—')+'</td><td>'+h(j.offerNumber||'—')+'</td><td><button type="button" class="po-open" data-order-open="'+h(j.id)+'">'+h(j.name)+'</button></td><td>'+h(names.get(j.company)||'—')+'</td><td>'+h(j.customer||j.winner||'—')+'</td><td>'+money(j.acceptedCents??j.sentAmountCents??j.cents)+'</td><td><span class="po-status">Wachten op order</span></td><td><button type="button" class="button secondary" data-order-open="'+h(j.id)+'">Inkooporder</button></td></tr>').join('')||'<tr><td colspan="8" class="offers-empty">Geen offertes gevonden met deze filters.</td></tr>';
+  return jobs.map(j=>'<tr><td>'+h(j.offerType||'—')+'</td><td>'+h(j.offerNumber||'—')+'</td><td><button type="button" class="po-open" data-order-open="'+h(j.id)+'">'+h(j.name)+'</button></td><td>'+companyDot(names.get(j.company)||'—')+'</td><td>'+h(j.customer||j.winner||'—')+'</td><td>'+money(j.acceptedCents??j.sentAmountCents??j.cents)+'</td><td><span class="po-status">Wachten op order</span></td><td><button type="button" class="button secondary" data-order-open="'+h(j.id)+'">Inkooporder toevoegen</button></td></tr>').join('')||'<tr><td colspan="8" class="offers-empty">Geen offertes gevonden met deze filters.</td></tr>';
 }
 export function purchaseOrderDialog(data,company){
   const j=data.job,ready=!isWaitingOrder(j);

@@ -205,6 +205,18 @@ export function projectControl({db,transaction,fail,settings,projectHours,allowe
     }
     return rows;
   }
+  // De lijst ontvangt alleen het toegestane deel van dezelfde prognose als het dossier.
+  function summary(j,s,user,now){
+    const rights=projectAccess(user,j.company);
+    const {forecast,hours}=read(j,s,now);
+    const f=visibleForecast(forecast,rights);
+    const {ownerName,closedAt,canSeeResult,projectTotal,invoiced,outstanding,unpaid,overdue,
+      startResult,result,margin,risks,missing,complete,updatedAt,actualHours}=f;
+    const canForecast=rights.results||rights.margins||rights.budget;
+    return {ownerName,closedAt,canSeeResult,projectTotal,invoiced,outstanding,unpaid,overdue,
+      startResult,result,margin,risks,missing,complete:canForecast?complete:null,updatedAt:canForecast?updatedAt:null,
+      actualHours,start:rights.hours?hours?.start:null};
+  }
   function captureProjectWeek(s,now=Date.now()){
     transaction(()=>{
       for(const j of records(s)){
@@ -462,7 +474,7 @@ export function projectControl({db,transaction,fail,settings,projectHours,allowe
     save(j.id,c,u,'Projectstatus gewijzigd naar '+status,{status});
   }
   return {
-    detail:(j,s)=>read(j,s,Date.now(),true),
+    summary,detail:(j,s)=>read(j,s,Date.now(),true),
     change:(j,s,u,p)=>transaction(()=>accountingActions.includes(p.action)?account(j,s,u,p):apply(j,s,u,p)),
     ensureOpen,setStatus,projectPlanning,captureProjectWeek,
     canOpen,projectOverview:(user,s)=>user?overview(s,user):[],projectSignals:s=>overview(s,null)

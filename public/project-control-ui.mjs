@@ -1,5 +1,6 @@
 // Projectbewaking deelt de serverprognose met de Controlekamer. Een afgeschermd
 // bedrag blijft afgeschermd, ook wanneer de invoer voor dat bedrag ontbreekt.
+import {appointmentStatus,badge,nextStep,progress} from './project-display.mjs';
 const h=v=>String(v??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const euros=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
 const number=new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2});
@@ -15,7 +16,7 @@ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Amsterdam'}).f
 const button=(key,label,id='',primary=false)=>`<button type="button" class="${primary?'offers-primary':'pc-btn'}" data-control-action="${key}" data-control-id="${h(id)}">${h(label)}</button>`;
 const tab=(id,label=id)=>`<button type="button" class="pc-btn" data-project-tab="${id}">${h(label)}</button>`;
 const header=(title,desc,actions='')=>`<header><div><h2>${h(title)}</h2>${desc?'<p>'+h(desc)+'</p>':''}</div><div class="pc-actions">${actions}</div></header>`;
-const metric=(label,value,note='',tone='')=>`<div class="pc-metric ${tone}"><span>${h(label)}</span><strong>${h(value)}</strong>${note?'<small>'+h(note)+'</small>':''}</div>`;
+const metric=(label,value,note='',tone='')=>`<div class="pc-metric ${tone}"><span>${h(label)}</span><strong>${h(value)}</strong>${note?'<small class="'+(String(note).includes('-')?'pj-loss':'')+'">'+h(note)+'</small>':''}</div>`;
 const empty=text=>`<p class="pc-help">${h(text)}</p>`;
 const list=(rows,cls='')=>rows?.length?`<ul class="${cls}">${rows.map(text=>'<li>'+h(text)+'</li>').join('')}</ul>`:'';
 const meter=(label,v,color='')=>`<div class="pc-meter"><div><span>${h(label)}</span><b>${pct(v)}</b></div><div class="pd-bar ${color}"><span style="width:${Number.isFinite(v)?Math.max(0,Math.min(v,100)):0}%"></span></div></div>`;
@@ -29,21 +30,21 @@ function statusLine(data,f,compact=false){
   const last=f.lastReliable??c.lastReliable;
   const facts=[allowed(data,'results')&&metric(c.closedAt?'Projectwinst':'Verwachte winst',money(f.result),
       allowed(data,'budget')?'Begroot '+money(f.startResult):'',f.result<0?'pc-negative':'pc-focus'),
-    allowed(data,'margins')&&metric('Marge',pct(f.margin),allowed(data,'budget')?'Begroot '+pct(f.startMargin):''),
-    allowed(data,'results')&&allowed(data,'budget')&&metric('Verschil met begroting',signed(f.resultDelta,money),
+    allowed(data,'margins')&&metric('Marge',pct(f.margin),allowed(data,'budget')?'Begroot '+pct(f.startMargin):'',f.margin<0?'pc-negative':''),
+    !compact&&allowed(data,'results')&&allowed(data,'budget')&&metric('Verschil met begroting',signed(f.resultDelta,money),
       allowed(data,'margins')&&f.marginDelta!=null?signed(f.marginDelta,n=>num(n,' procentpunt')):'',f.resultDelta<0?'pc-negative':''),
-    allowed(data,'sale')&&metric('Verwachte omzet',money(f.projectTotal),'Zonder onbevestigd meerwerk'),
-    allowed(data,'budget')&&allowed(data,'purchase')&&allowed(data,'hourly')&&metric('Verwachte eindkosten',money(f.forecastCost),'Inclusief resterend werk')].filter(Boolean);
+    allowed(data,'sale')&&metric('Verwachte omzet',money(f.projectTotal),c.baseline?.contractCents!=null?'Begroot '+money(c.baseline.contractCents):'Aanneemsom + akkoord meerwerk'),
+    allowed(data,'budget')&&allowed(data,'purchase')&&allowed(data,'hourly')&&metric('Verwachte eindkosten',money(f.forecastCost),'Begroot '+money(f.startBudget))].filter(Boolean);
   return `<section class="pd-card pc-overview">
-    ${header(compact?'Projectresultaat (prognose)':'Prognose bij oplevering',
-      [status,f.ownerName?'Projectleider '+f.ownerName:'',f.updatedAt?'Bijgewerkt '+date(f.updatedAt):''].filter(Boolean).join(' · '),
-      compact?tab('Prognose','Prognose openen'):button('refresh','Vernieuwen'))}
+    ${header(compact?'Projectresultaat':'Prognose bij oplevering',
+      compact?'Prognose bij oplevering · excl. btw':[status,f.ownerName?'Projectleider '+f.ownerName:'',f.updatedAt?'Bijgewerkt '+date(f.updatedAt):''].filter(Boolean).join(' · '),
+      compact?'':button('refresh','Vernieuwen'))}
     ${facts.length?'<div class="pc-metrics">'+facts.join('')+'</div>':''}
     ${f.complete===false?`<div class="pc-notice" role="status"><strong>Onvolledige prognose</strong>
-      ${list(f.missing)}
+      ${list(f.missing)}${compact?tab('Prognose',c.baseline?'Raming invoeren':'Startbegroting bekijken'):''}
       ${last&&[allowed(data,'results')&&last.result!=null,allowed(data,'margins')&&last.margin!=null].some(Boolean)?'<p>Laatste betrouwbare stand op '+date(last.at)+' · '+[allowed(data,'results')&&money(last.result),allowed(data,'margins')&&pct(last.margin)].filter(Boolean).join(' · ')+'</p>':''}</div>`:''}
     ${f.risks?.some(r=>r.key!=='incomplete')?`<ul class="pc-risks">${f.risks.filter(r=>r.key!=='incomplete').map(r=>`<li class="${r.severity==='critical'?'pc-critical':''}"><strong>${h(r.label)}</strong> ${h(r.action)}</li>`).join('')}</ul>`:''}
-    ${f.nextAction?'<p class="pc-next"><b>Volgende actie</b> '+h(f.nextAction)+'</p>':''}
+    ${!compact&&f.nextAction?'<p class="pc-next"><b>Volgende actie</b> '+h(f.nextAction)+'</p>':''}
     </section>`;
 }
 function budget(data,f){
@@ -69,24 +70,50 @@ function work(data){
   const details=b=>[ ['Projectleider',ownerName(b)],['Calculatievariant',b.variant||'—'],['Algemene kosten',b.overhead||'—'],
     ['Uren',num(b.minutes==null?null:b.minutes/60,' u')],allowed(data,'sale')&&['Opdrachtbedrag',money(b.contractCents)],
     rate&&['Arbeid',money(b.laborCents)],purchase&&['Materiaal',money(b.materialCents)],purchase&&['Overige kosten',money(b.otherCents)] ].filter(Boolean);
-  const renderBase=b=>`<dl class="pc-facts">${details(b).map(([k,v])=>'<div><dt>'+h(k)+'</dt><dd>'+h(v)+'</dd></div>').join('')}</dl>`;
-  const baseline=`<section class="pd-card">${header('Begroting',base?'Vastgelegd door '+base.actor+' · '+date(base.at):'Controleer de order en calculatie voordat het werk begint.',
+  const renderBase=b=>{
+    const rows=details(b);
+    if(rate&&purchase&&[b.laborCents,b.materialCents,b.otherCents].every(Number.isFinite)){
+      const cost=b.laborCents+b.materialCents+b.otherCents;
+      rows.push(['Begrote kosten',money(cost)]);
+      if(allowed(data,'results')&&b.contractCents!=null){
+        const result=b.contractCents-cost;
+        rows.push(['Begrote winst',money(result)+(allowed(data,'margins')&&b.contractCents?' · '+pct(100*result/b.contractCents):''),result<0]);
+      }
+    }
+    return `<dl class="pc-facts">${rows.map(([k,v,loss])=>'<div><dt>'+h(k)+'</dt><dd class="'+(loss?'pj-loss':'')+'">'+h(v)+'</dd></div>').join('')}</dl>`;
+  };
+  const baseline=`<section class="pd-card">${header('Startbegroting',base?'Vastgelegd door '+base.actor+' · '+date(base.at):'Controleer de order en calculatie voordat het werk begint.',
     edit&&!pending?button('baseline',base?'Wijziging voorstellen':'Begroting vastleggen','',!base):'')}
     ${base?renderBase(base):empty('De begroting is nog niet vastgelegd.')}
     ${base&&c.original&&base.at!==c.original.at?'<details><summary>Oorspronkelijke begroting</summary>'+renderBase(c.original)+'</details>':''}
-    ${base&&!c.closedAt?`<div class="pc-planning"><span>Maximaal in te plannen <b>${num(planningLimit/60,' uur')}</b> · bedrijfsgrens ${pct(c.planningPercent)}</span>
+    ${base&&!c.closedAt?`<div class="pc-planning"><span>Maximaal in te plannen <b>${num(planningLimit/60,' uur')}</b>. ${c.planningPercent>100?'Boven '+num(base.minutes/60,' uur')+' is goedkeuring nodig. ':''}Bedrijfsgrens ${pct(c.planningPercent)} (${num(Math.floor(base.minutes*c.planningPercent/100)/60,' uur')}).</span>
       ${data.projectRights?.approve?'<div class="pc-actions">'+(base.minutes&&c.planningPercent>100?button('planning','Extra inzet goedkeuren'):'')+(c.approvedMinutes!=null?button('reset-planning','Intrekken'):'')+'</div>':''}</div>`:''}
     ${pending?`<div class="pc-notice"><strong>Voorstel ter goedkeuring</strong><p>${h(pending.actor)} · ${h(pending.reason)}</p>${renderBase(pending)}
       ${data.projectRights?.approve&&!c.closedAt?'<div class="pc-actions">'+button('reject','Afwijzen')+button('approve','Goedkeuren','',true)+'</div>':''}</div>`:''}
     </section>`;
   const posts=data.forecast?.posts||estimate?.posts||[];
   return `${baseline}
-    <section class="pd-card">${header('Resterend werk',estimate?'Bijgewerkt door '+estimate.actor+' · '+date(estimate.at):'Vul per werkpost de voortgang en de resterende kosten in.',
-    edit&&base?button('estimate',estimate?'Raming bijwerken':'Raming invoeren','',!estimate):'')}
+    <section class="pd-card">${header('Raming resterend werk',estimate?'Resterend werk bijgewerkt door '+estimate.actor+' · '+date(estimate.at):'Resterend werk bestaat uit de nog benodigde uren, materialen en overige kosten.',
+    edit&&base?button('estimate','Uitgebreid per werkpost'):'')}
+    ${edit&&base?inlineEstimate(base,posts,estimate):''}
     ${posts.length?table(['Werkpost','Uitgevoerd','Gewicht',...(hours?['Resterend']:[]),...(rate?['Uurtarief']:[]),...(purchase?['Materiaal','Overig']:[])],
-      posts.map(p=>row([h(p.name),h(num(p.done)+' / '+num(p.quantity)+' '+p.unit),num(p.weight??1),...(hours?[num(p.minutes==null?null:p.minutes/60,' u')]:[]),...(rate?[money(p.rate)]:[]),...(purchase?[money(p.materialCents),money(p.otherCents)]:[])]))):empty(base?'Nog geen werkposten opgegeven.':'Leg eerst de begroting vast.')}
+      posts.map(p=>row([h(p.name),h(num(p.done)+' / '+num(p.quantity)+' '+p.unit),num(p.weight??1),...(hours?[num(p.minutes==null?null:p.minutes/60,' u')]:[]),...(rate?[money(p.rate)]:[]),...(purchase?[money(p.materialCents),money(p.otherCents)]:[])]))):empty(base?'Resterend werk is nog niet geraamd.':'Leg eerst de startbegroting vast om het resterende werk te ramen.')}
     ${posts.length?empty('Nieuwe uren en gekoppelde kosten zijn verrekend met de laatste raming.'+(allowed(data,'hours')&&edit?' Koppel uren aan werkposten op het tabblad Uren.':'')):''}
     ${estimate?.note&&rate&&purchase?'<p class="pc-help">'+h(estimate.note)+'</p>':''}</section>`;
+}
+function inlineEstimate(base,posts,estimate){
+  const p=posts[0];
+  if(posts.length>1||p&&(p.quantity!==100||p.unit!=='%'))return empty('Deze raming bevat werkposten met eigen hoeveelheden of tarieven. Werk ze afzonderlijk bij via Uitgebreid per werkpost.');
+  const rate=p?.rate??(base.minutes&&base.laborCents?Math.round(base.laborCents*60/base.minutes):null);
+  return `<form class="pj-estimate" data-control-form="quick">
+    ${field('Nog nodig aan uren (u)','hours',asHours(p?.minutes),'required placeholder="8:30 of 8,5"')}
+    ${numeric('Nog nodig aan materiaal (€)','materialCents',amount(p?.materialCents))}
+    ${numeric('Overige kosten (€)','otherCents',amount(p?.otherCents))}
+    ${numeric('Voortgang (%)','done',asText(p?.done))}
+    ${numeric('Kostprijs per uur (€)','rate',amount(rate))}
+    <button class="offers-primary" type="submit">Raming opslaan</button>
+    <p class="pc-help">Controleer de kostprijs per uur. Vul alleen nog niet geboekte of bestelde kosten in, excl. btw.</p>
+    <p data-control-error role="alert"></p></form>`;
 }
 function purchases(data){
   const c=data.control||{},edit=active(data),costs=c.costs||[];
@@ -100,7 +127,7 @@ function purchases(data){
   });
   return `<section class="pd-card">${header('Inkoop en overige kosten','Koppel leveranciersfacturen aan de bestelling. Alleen het open deel telt nog als verplichting.',
     edit?button('order','Bestelling toevoegen')+button('invoice','Inkoopfactuur boeken','',true):'')}
-    ${items.length?table(['Referentie','Soort','Omschrijving','Bedrag','Openstaand',''],items,'','pc-orders'):empty('Nog geen bestellingen of leveranciersfacturen geregistreerd.')}</section>`;
+    ${items.length?table(['Referentie','Soort','Omschrijving','Bedrag','Openstaand',''],items,'','pc-orders'):empty('Nog geen inkopen geboekt. Open bestellingen tellen mee als verwachte kosten, geboekte inkoopfacturen als werkelijke kosten.')}</section>`;
 }
 function closing(data,f){
   const c=data.control||{},blocked=c.closeBlockers||f.closeBlockers||[],rights=data.projectRights;
@@ -114,10 +141,16 @@ function closing(data,f){
       rights?.close&&!blocked.length?button('close','Financieel afsluiten','',true):'';
   return `<section class="pd-card">${header('Eindcontrole',c.closedAt?'Financieel afgesloten op '+date(c.closedAt):'Controleer alle kosten, facturen en meerwerkafspraken vóór de financiële afsluiting.',actions)}
     <div class="pc-steps">
-      <span>${c.technicalAt||data.job.projectStatus==='Afgerond'?'Technisch gereed':'Werk nog niet gereed'}</span>
-      <span>${c.closedAt?'Financieel afgesloten':'Financieel open'}</span>
-      ${allowed(data,'sale')?'<span>'+(f.paid?'Volledig betaald':'Betaling niet afgerond')+'</span>':''}
+      <span class="${c.technicalAt||data.job.projectStatus==='Afgerond'?'good':''}">${c.technicalAt||data.job.projectStatus==='Afgerond'?'Technisch gereed':'Werk nog niet gereed'}</span>
+      <span class="${c.closedAt?'good':''}">${c.closedAt?'Financieel afgesloten':'Financieel open'}</span>
+      ${allowed(data,'sale')?'<span class="'+(f.paid?'good':'')+'">'+(f.paid?'Volledig betaald':'Betaling niet afgerond')+'</span>':''}
     </div>
+    <ul class="pj-checks">${[
+      [c.technicalAt||data.job.projectStatus==='Afgerond','Werk technisch gereed','Meld het uitgevoerde werk gereed op locatie.'],
+      allowed(data,'sale')&&[f.pendingCount===0&&f.unlinkedCount===0,'Meerwerk afgesloten','Bevestig of laat regels vervallen en koppel de facturen.'],
+      allowed(data,'sale')&&[f.outstanding===0,'Alles gefactureerd','Controleer de eindfactuur en eventuele creditnota’s.'],
+      allowed(data,'sale')&&[f.outstanding===0&&f.unpaid===0,'Betalingen ontvangen','Werk de ontvangen bedragen bij onder Facturatie.']
+    ].filter(Boolean).map(([ok,label,help])=>`<li class="${ok?'done':''}"><span>${ok?'✓':'○'}</span><div><b>${label}</b><small>${help}</small></div></li>`).join('')}</ul>
     ${comparison}
     ${blocked.length&&!c.closedAt?list(blocked,'pc-blockers'):''}
     <div class="pc-actions">${!c.closedAt&&data.job.projectStatus!=='Afgerond'&&rights?.complete?'<button type="button" class="pc-btn" data-project-status-change="Afgerond">Technisch gereed melden</button>':''}
@@ -125,7 +158,8 @@ function closing(data,f){
 }
 function weeks(data){
   const rows=data.control?.weeks||[],results=allowed(data,'results'),margins=allowed(data,'margins');
-  if(!rows.length||!showForecast(data))return '';
+  if(!showForecast(data))return '';
+  if(!rows.length)return '<section class="pd-card"><h2>Weekstanden</h2>'+empty('Na de eerste vastlegging zie je hier de laatste stand van iedere week.')+'</section>';
   const ordered=[...rows].sort((a,b)=>new Date(b.at)-new Date(a.at));
   const render=stands=>table(['Stand op','Voortgang',...(results?['Winst']:[]),...(margins?['Marge']:[])],
     stands.map(w=>row([date(w.at),pct(w.progress),...(results?[money(w.result)]:[]),...(margins?[pct(w.margin)]:[])])));
@@ -137,15 +171,30 @@ export function controlPage(data,f,overview=false){
   const c=data.control||{};
   const sale=allowed(data,'sale'),budgetAccess=allowed(data,'budget');
   const showWork=budgetAccess&&!!data.control;
-  const billing=sale?`<section class="pd-card">${header('Opdracht en facturatie','Alleen goedgekeurd meer- en minderwerk telt mee in de omzet.',tab('Meerwerk')+tab('Facturatie'))}
-    <div class="pc-metrics">${metric('Aanneemsom',money(c.baseline?.contractCents??data.job.acceptedCents))}${metric('Akkoord meer- en minderwerk',money(f.extraSale),'Nog geen akkoord '+money(f.pendingSale))}
-    ${metric('Gefactureerd',money(f.invoiced))}${metric('Nog te factureren',money(f.outstanding))}${metric('Nog te ontvangen',money(f.unpaid),'Verlopen '+money(f.overdue))}</div></section>`:'';
+  const billing=sale?`<section class="pd-card">${header('Opdracht en facturatie')}
+    ${progress(f.invoicePercent,'green')}<small>${pct(f.invoicePercent)} gefactureerd van ${money(f.projectTotal)}</small>
+    <dl class="pj-bills">${[['Aanneemsom',c.baseline?.contractCents??data.job.acceptedCents],['Akkoord meer- en minderwerk',f.extraSale],
+      ['Gefactureerd',f.invoiced],['Nog te factureren',f.outstanding],['Nog te ontvangen',f.unpaid]].map(([label,v])=>`<div><dt>${label}</dt><dd>${money(v)}</dd></div>`).join('')}</dl>
+    <div class="pc-actions">${tab('Meerwerk')+tab('Facturatie')}</div></section>`:'';
   const heading=showForecast(data)?statusLine(data,f,overview):'';
-  if(overview)return `<div class="pc-stack">${heading}${billing}${budgetAccess?budget(data,f):''}${weeks(data)}
-    ${!heading&&!billing&&!budgetAccess?empty('Open Projectinfo voor de gegevens en het werkadres van dit project.'):''}</div>`;
+  if(overview){
+    const step=nextStep(data.job,f);
+    const target=step.tab==='Prognose'&&!showForecast(data)||['Uren','Afspraken'].includes(step.tab)&&!allowed(data,'hours')?'Projectinfo':step.tab;
+    const appointments=data.hours?.appointments||[];
+    const now=new Date(),day=today(),time=now.toLocaleTimeString('nl-NL',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Amsterdam'});
+    const upcoming=appointments.filter(r=>!r.removed&&(r.day>day||r.day===day&&(!r.ends||r.ends>time)))
+      .sort((a,b)=>(a.day+(a.starts||'')).localeCompare(b.day+(b.starts||''))).slice(0,2);
+    const agenda=allowed(data,'hours')?`<section class="pd-card">${header('Komende afspraken','',tab('Afspraken','Alle '+appointments.length))}
+      ${upcoming.map(r=>`<div class="pj-appointment"><time>${date(r.day)}</time><div><b>${h(r.worker||'—')}</b><small>${r.starts?h(r.starts)+' – '+h(r.ends||'—'):'Tijd nog niet ingevuld'}</small></div>${badge(appointmentStatus(r))}</div>`).join('')||empty('Er staan geen komende afspraken in Uren.')}</section>`:'';
+    const action=`<section class="pd-card pj-action"><small>Volgende actie</small><h2>${h(step.title)}</h2>${step.note?'<p>'+h(step.note)+'</p>':''}
+      <button type="button" class="offers-primary" data-project-tab="${target}">Naar ${target.toLowerCase()}</button></section>`;
+    return `<div class="pj-columns"><div class="pc-stack">${heading}${budgetAccess?budget(data,f):''}${weeks(data)}
+      ${!heading&&!budgetAccess?'<section class="pd-card"><h2>Projectgegevens</h2>'+empty('Bekijk het werkadres en de projectgegevens via Projectinfo.')+tab('Projectinfo')+'</section>':''}</div>
+      <aside class="pc-stack">${action}${billing}${agenda}</aside></div>`;
+  }
   if(!showForecast(data))return empty('De prognose is voor dit project niet beschikbaar.');
-  return `<div class="pc-stack">${heading}${budgetAccess?budget(data,f):''}${showWork?work(data):''}
-    ${allowed(data,'purchase')?purchases(data):''}${billing}${closing(data,f)}${weeks(data)}</div>
+  return `<div class="pc-stack pj-columns"><div class="pc-stack">${showWork?work(data):''}${allowed(data,'purchase')?purchases(data):''}${heading}</div>
+    <aside>${closing(data,f)}</aside></div>
     <dialog class="pc-modal" data-control-dialog aria-labelledby="pc-dialog-title"></dialog>`;
 }
 
@@ -258,6 +307,16 @@ function payload(form,data){
     case 'baseline':return {action:'projectBaselineSave',ownerId:s('ownerId'),variant:s('variant'),overhead:s('overhead'),contractCents:cents('contractCents'),
       minutes:number(el('hours'),asMinutes),laborCents:cents('laborCents'),materialCents:cents('materialCents'),otherCents:cents('otherCents'),reason};
     case 'approve':case 'reject':return {action:'projectBaselineReview',approve:key==='approve',reason};
+    case 'quick':{
+      const prior=data.forecast?.posts||data.control.estimate?.posts||[],p=prior[0];
+      if(prior.length>1||p&&(p.quantity!==100||p.unit!=='%'))throw Error('Werk de raming per werkpost bij.');
+      const done=number(el('done'),decimal),minutes=number(el('hours'),asMinutes),rate=cents('rate');
+      if(done>100)throw Error('De voortgang mag maximaal 100% zijn.');
+      if(minutes&&!rate)throw Error('Vul de kostprijs per uur in.');
+      return {action:'projectEstimateSave',note:data.control.estimate?.note||'',posts:[{
+        name:p?.name||'Resterend werk',unit:'%',quantity:100,done,weight:p?.weight||1,minutes,rate,
+        materialCents:cents('materialCents'),otherCents:cents('otherCents')}]};
+    }
     case 'estimate':{
       const posts=[...form.querySelectorAll('[data-control-post]')].map(fieldset=>{
         const pick=k=>fieldset.querySelector('[name="'+k+'"]');
@@ -326,7 +385,7 @@ export async function saveControl(workspace,form){
     const body={...payload(form,data),job:job.id,company:job.company,controlRevision:data.control.revision};
     const updated=await workspace.api('steel/action',body);
     if(workspace.openProjectId!==String(job.id))return;
-    form.closest('dialog').close();
+    form.closest('dialog')?.close();
     workspace.projectDetail=updated;
     const project=workspace.projectRows.find(row=>row.id===job.id);
     if(project)Object.assign(project,updated.job);
@@ -339,14 +398,22 @@ export async function saveControl(workspace,form){
 export function hoursRows(data){
   const job=data.job,hrs=data.hours,canLink=active(data)&&data.control?.estimate?.posts?.length;
   const hourly=allowed(data,'hourly');
-  const records=hrs?.records||[];
+  const records=hrs?.records||[],base=data.control?.baseline,percent=data.control?.planningPercent;
+  const minutes=allowed(data,'budget')?base?.minutes??job.minutes:null;
+  const max=minutes!=null&&percent?Math.floor(minutes*percent/100):null;
+  const used=hrs?.minutes,usage=minutes>0&&used!=null?used/minutes*100:null;
+  const info=minutes!=null?metric('Begroot',num(minutes/60,' u'))+metric('Nog beschikbaar',num(used!=null?(minutes-used)/60:null,' u'),
+    max!=null?'Tot '+num(max/60,' u')+(base&&max>minutes?' met goedkeuring':' volgens bedrijfsgrens'):''):'';
+  const link=data.canHours?'<a class="offers-primary" href="/uren/?tab=planning&amp;project='+encodeURIComponent(job.id)+'">Open project in Uren</a>':'';
+
   const items=records.map(r=>row([date(r.work_day),h(r.worker||'—'),num(r.minutes/60,' u'),
     ...(hourly?[money(r.rate),money(r.rate==null?null:Math.round(r.minutes*r.rate/60))]:[]),h(r.post||'—'),
     ...(canLink?[button('link-hours',r.post?'Wijzigen':'Werkpost kiezen',r.id)]:[])]));
-  return `<section class="pd-card">${header('Uren van dit project',num(hrs?.minutes==null?null:hrs.minutes/60,' u')+' geregistreerd',
-    data.canHours?'<a class="offers-primary" href="/uren/?tab=planning&amp;project='+encodeURIComponent(job.id)+'">Open project in Uren</a>':'')}
+  return `<section class="pd-card">${header('Uren van dit project','',records.length?link:'')}
+    <div class="pc-metrics">${metric('Geregistreerd',num(used==null?null:used/60,' u'))}${info}</div>
+    ${minutes!=null?meter('Verbruikt',usage,usage>100?'over':''):''}
     ${canLink?empty('Nieuwe uren gaan af van de resterende raming. Zonder koppeling worden de werkposten op volgorde verrekend.'):''}
-    ${items.length?table(['Werkdag','Medewerker','Uren',...(hourly?['Uurtarief','Kosten']:[]),'Werkpost',...(canLink?['']:[])],items,'','pc-orders'):empty('Nog geen afgeronde urenregistraties voor dit project.')}
+    ${items.length?table(['Werkdag','Medewerker','Uren',...(hourly?['Uurtarief','Kosten']:[]),'Werkpost',...(canLink?['']:[])],items,'','pc-orders'):'<div class="pj-empty"><b>Nog geen afgeronde urenregistraties voor dit project.</b><p>Na het uitklokken verschijnen hier de medewerker, werkdag en gewerkte uren.</p>'+link+'</div>'}
     <dialog class="pc-modal" data-control-dialog aria-labelledby="pc-dialog-title"></dialog></section>`;
 }
 

@@ -9,6 +9,7 @@ COPY uren/package*.json ./uren/
 RUN npm ci --prefix uren --omit=dev --ignore-scripts
 COPY uren ./uren
 COPY public ./public
+RUN test -s public/projecten.css && test -s public/project-list.mjs && test -s public/company-choice.mjs && test -s public/project-display.mjs
 RUN cp node_modules/html2canvas/dist/html2canvas.min.js public/html2canvas.mjs
 COPY steel ./steel
 COPY scraper/broker.mjs ./scraper/broker.mjs

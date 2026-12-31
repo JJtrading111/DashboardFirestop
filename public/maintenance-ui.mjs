@@ -1,3 +1,4 @@
+import {companyChoice,rememberedCompany,selectCompany,watchCompany} from './company-choice.mjs';
 // Onderhoud & hercertificering: overzicht, dossier en inspecteren op locatie.
 const esc = value => String(value ?? '').replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const euros = new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
@@ -25,9 +26,7 @@ async function compress(file) {
 }
 
 export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
-  const storeKey = 'msgroup-onderhoud-bedrijf:' + viewer;
-  const remembered = () => { try { return localStorage.getItem(storeKey) || 'alle'; } catch { return 'alle'; } };
-  let data = null, company = remembered(), stage = 'alle', kind = 'alle', query = '';
+  let data = null, company = rememberedCompany(viewer), stage = 'alle', kind = 'alle', query = '';
   let openId = null, detail = null, loading = false, busy = false, message = '', newLink = null;
   let draft = null; // concept van een onderdeel tijdens het inspecteren
   let destroyed = false;
@@ -38,11 +37,12 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   const section = view==='inspect'?'inspection':'overview';
   const visible = () => (data?.dossiers ?? []).filter(d => permitted(d,section) && (company === 'alle' || d.companyId === company));
 
-  function setCompany(next) {
-    company = next;
-    try { localStorage.setItem(storeKey, next); } catch { /* opslag niet beschikbaar */ }
-    stage = 'alle'; draw();
-  }
+  const stopCompany=watchCompany(next=>{
+    company=!data||data.companies.some(c=>c.id===next)?next:'alle';
+    stage='alle';
+    if(data&&!openId&&!isEditing()&&!busy)draw();
+  });
+  function setCompany(next){selectCompany(next);}
   async function call(path, options = {}) {
     busy = true; message = ''; draw();
     try { return await api(path, options); }
@@ -75,10 +75,7 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
   function companyChips() {
     if (!data || data.companies.length < 2) return '';
     const count = id => (data.dossiers ?? []).filter(d => id === 'alle' || d.companyId === id).length;
-    return `<div class="mt-companies" role="group" aria-label="Bedrijf waar we mee bezig zijn"><span class="muted">Bedrijf</span>
-      ${[{id:'alle',name:'Alle bedrijven',color:''},...data.companies].map(c => `<button type="button" class="mt-chip${company === c.id ? ' is-on' : ''}" aria-pressed="${company === c.id}" data-company="${esc(c.id)}">
-      ${c.color ? `<span class="mt-dot" style="background:${esc(c.color)}"></span>` : ''}${esc(c.name)} <span class="mt-count">${count(c.id)}</span></button>`).join('')}
-      <span class="muted mt-remember">Keuze wordt onthouden</span></div>`;
+    return companyChoice(data.companies,company,count);
   }
 
   // ── Overzicht ─────────────────────────────────────────────────────────────
@@ -383,5 +380,5 @@ export function mountMaintenance(root, {api, view = 'overview', viewer = ''}) {
     try { pending = sessionStorage.getItem('msgroup-onderhoud-open'); sessionStorage.removeItem('msgroup-onderhoud-open'); } catch { /* niet beschikbaar */ }
     if (view === 'inspect' && pending && data?.dossiers.some(d => d.id === pending)) void open(pending);
   });
-  return {refresh, isEditing, destroy(){ destroyed = true; }};
+  return {refresh, isEditing, destroy(){ stopCompany();destroyed = true; }};
 }

@@ -1,3 +1,6 @@
+import {listShell,drawResults} from './project-list.mjs';
+import {rememberedCompany,selectCompany,watchCompany} from './company-choice.mjs';
+import {logbook} from './project-display.mjs';
 import {isWaitingOrder,waitingOrdersShell,waitingOrdersRows,purchaseOrderDialog} from './purchase-orders.mjs';
 import {asCents,changeControl,handleControlClick,saveControl} from './project-control-ui.mjs';
 import {projectPage,invoiceForm,extraForm} from './project-page.mjs';
@@ -342,9 +345,15 @@ class SteelWorkspace extends HTMLElement{
     if(this.view==='offers')loadOfferPreferences(this.offerView,this.getAttribute('viewer'));
     if(this.view==='archive')Object.assign(this.offerView,{archive:true,reason:'',sort:'number',direction:'desc'});
     const projects=['projects','waiting-orders'].includes(this.view),inControlekamer=this.getAttribute('layout')==='controlekamer';
-    this.projectFilters={company:'',query:'',status:'all',sort:'name',direction:'asc'};
-    this.orderFilters={company:'',query:''};
-    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style><div id="body"></div><p id="message" aria-live="polite"></p>';
+    const initial=projects?rememberedCompany(this.getAttribute('viewer')):'alle';
+    this.projectFilters={view:'planning',company:initial==='alle'?'':initial,query:'',status:'all',sort:'name',direction:'asc'};
+    this.orderFilters={company:this.projectFilters.company,query:''};
+    if(projects)this.stopCompany=watchCompany(id=>{
+      this.orderFilters.company=this.projectFilters.company=id==='alle'?'':id;
+      this.projectFilters.status='all';
+      if(this.data&&!this.openProjectId&&!this.orderBusy&&!this.shadowRoot.querySelector('dialog[open]'))this.draw();
+    });
+    this.shadowRoot.innerHTML='<link rel="stylesheet" href="/styles.css">'+(this.isOfferPage||projects||this.view==='offer-settings'?'<link rel="stylesheet" href="/offers-overview.css">':'')+'<style>'+stylesheet+(this.view==='offer-settings'?followupStyles:'')+(projects?projectStyles:'')+(inControlekamer?dashboardSteelStyles:'')+'</style>'+(projects?'<link rel="stylesheet" href="/projecten.css">':'')+'<div id="body"></div><p id="message" aria-live="polite"></p>';
     this.shadowRoot.addEventListener('submit',e=>{e.preventDefault();e.stopPropagation();if(e.target.matches('[data-control-form]')){void saveControl(this,e.target);return;}if(e.target.matches('[data-order-upload]')){void this.savePurchaseOrder(e.target);return;}if(e.target.matches('[data-extra-form]')){void this.saveProjectExtra(e.target);return;}if(e.target.matches('[data-project-file-form]')){void this.saveProjectFile(e.target);return;}if(e.target.matches('[data-invoice-form]')){void this.saveProjectInvoice(e.target);return;}if(e.target.matches('[data-project-info-form]')){void this.saveProjectInfo(e.target);return;}if(e.target.matches('[data-project-note-form]')){void this.saveProjectNote(e.target);return;}void this.submit(e.target,e.submitter);});
     this.shadowRoot.addEventListener('change',e=>{e.stopPropagation();if(e.target.closest('[data-control-form]')){changeControl(e.target,this.projectDetail);return;}if(e.target.name==='orderCompany'){this.orderFilters.company=e.target.value;this.filterWaitingOrders();return;}if(e.target.dataset.projectFilter){this.projectFilters[e.target.dataset.projectFilter]=e.target.value;this.filterProjects();return;}if(e.target.name==='chooseCompany'){this.cid=e.target.value;this.pickedUser=null;this.catalog=null;this.draw();}if(e.target.dataset.senderRoute!==undefined){
       const f=e.target.form,values=new FormData(f);this.senderRoute=e.target.value;this.draw();
@@ -364,6 +373,20 @@ class SteelWorkspace extends HTMLElement{
       else this.editing=true;
     });
     this.shadowRoot.addEventListener('click',e=>{e.stopPropagation();
+    if(projects){
+      const button=e.target.closest('button'),d=button?.dataset||{};
+      if(d.company!==undefined){selectCompany(d.company);return;}
+      if(d.projectView||button?.hasAttribute('data-show-attention')){
+        Object.assign(this.projectFilters,{view:d.projectView||'profit',sort:'name',direction:'asc'});
+        if(!d.projectView)Object.assign(this.projectFilters,{status:'attention',query:''});
+        this.draw();return;
+      }
+      if(d.stepJob){void this.showProject(d.stepJob,d.stepTab);return;}
+      if(d.logSource||button?.hasAttribute('data-log-more')){
+        this.logOptions=d.logSource?{source:d.logSource,limit:30}:{...this.logOptions,limit:(this.logOptions?.limit||30)+30};
+        this.shadowRoot.querySelector('.pj-log').outerHTML=logbook(this.projectDetail,this.logOptions);return;
+      }
+    }
     const control=e.target.closest('[data-control-action]');if(control){handleControlClick(this,control);return;}
     const orderOpen=e.target.closest('[data-order-open]');if(orderOpen){void this.openPurchaseOrder(orderOpen.dataset.orderOpen);return;}
     if(e.target.closest('[data-order-close]')){if(!this.orderBusy)this.shadowRoot.querySelector('[data-order-dialog]').close();return;}
@@ -379,16 +402,28 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(e.target.closest('[data-invoice-close]')){this.shadowRoot.querySelector('[data-invoice-dialog]').close();return;}
     const invoiceState=e.target.closest('[data-invoice-void],[data-invoice-restore]');if(invoiceState){void this.changeInvoiceState(invoiceState.dataset.invoiceVoid||invoiceState.dataset.invoiceRestore,invoiceState.hasAttribute('data-invoice-void'));return;}
     if(e.target.closest('[data-project-retry]')){void this.showProject(this.openProjectId,this.projectTab);return;}if(e.target.closest('[data-project-info-cancel]')){this.renderProjectDetail();return;}if(e.target.closest('[data-project-tab]')){
-      this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;
+      this.projectTab=e.target.closest('[data-project-tab]').dataset.projectTab;this.logOptions=null;
       this.renderProjectDetail();
       const tab=this.shadowRoot.querySelector('.pd-tabs [aria-current]');
       tab?.focus?.({preventScroll:true});
       if(tab?.getBoundingClientRect().top<0)tab.scrollIntoView?.({block:'start'});
       return;
-    }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.draw();return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
+    }if(e.target.closest('[data-project-open]')){void this.showProject(e.target.closest('[data-project-open]').dataset.projectOpen);return;}if(e.target.closest('[data-project-back]')){this.openProjectId=null;this.projectDetail=null;this.editing=false;this.draw();void this.load({background:true});return;}if(e.target.closest('[data-project-status-change]')){void this.changeProjectStatus(e.target.closest('[data-project-status-change]').dataset.projectStatusChange);return;}if(this.onSenderClick(e))return;const plan=e.target.closest('[data-project-plan]');if(plan)this.openProjectPlan(plan.dataset.projectPlan);if(e.target.closest('[data-project-cancel]'))this.shadowRoot.querySelector('.project-plan-dialog').close();const sort=e.target.closest('[data-project-sort]');if(sort){const f=this.projectFilters,key=sort.dataset.projectSort;f.direction=f.sort===key?(f.direction==='asc'?'desc':'asc'):['amount','hours'].includes(key)?'desc':'asc';f.sort=key;this.filterProjects();}const tab=e.target.closest('[data-project-status]');if(tab){this.projectFilters.status=tab.dataset.projectStatus;this.filterProjects();}if(this.isOfferPage)this.offerClick(e);});
+    if(projects){
+      for(const type of ['dragover','drop'])this.shadowRoot.addEventListener(type,e=>{
+        const area=e.target.closest('[data-project-file-form]');
+        if(!area)return;
+        e.preventDefault();
+        if(type!=='drop')return;
+        const files=e.dataTransfer.files;
+        if(files.length===1){area.elements.pdf.files=files;area.querySelector('[data-project-file-error]').textContent='';}
+        else area.querySelector('[data-project-file-error]').textContent='Kies één bestand per keer.';
+      });
+    }
     void this.load();
   }
   disconnectedCallback(){
+    this.stopCompany?.();
     if(this.hasAttribute('popup-only')){this.shadowRoot.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());this.dispatchEvent(new CustomEvent('offer-popup-closed'));return;}
     if(this.view==='offer-settings'){
       const editor=this.offerEditor;
@@ -426,6 +461,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       if(projects&&background&&(this.busy||this.openProjectId||this.shadowRoot.querySelector('dialog[open]')||
         JSON.stringify(state)===JSON.stringify(this.data)))return;
       this.data=state;
+      this.updateProjectBadges();
       const d=!this.hasAttribute('popup-only')&&draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
       if(d){this.cid=d.cid;this.pickedUser=d.user;this.reminderCompany=d.reminderCompany;if(d.projectFilters)this.projectFilters=d.projectFilters;}
       this.draw();if(!this.isConnected)return;
@@ -814,6 +850,8 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
 
   renderProjectDetail(){
     const data=this.projectDetail;
+    const crumb=document.querySelector('.breadcrumbs strong');
+    if(crumb)crumb.textContent='Project';
     const previous=this.shadowRoot.querySelector('.pd-tabs')?.scrollLeft||0;
     this.shadowRoot.querySelector('#body').innerHTML=projectPage(data,this.data.companies.find(c=>c.id===data.job.company)?.name||'',this.projectTab||'Overzicht');
     const tabs=this.shadowRoot.querySelector('.pd-tabs');
@@ -925,7 +963,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(!job)return;
     const body=this.shadowRoot.querySelector('#body');
     body.innerHTML='<section class="offers-page"><p role="status">Project laden…</p></section>';
-    this.openProjectId=id;this.projectTab=tab;
+    this.openProjectId=id;this.projectTab=tab;this.logOptions=null;
     try{
       const data=await this.api('steel/action',{action:'projectDetail',company:job.company,job:id});
       if(!this.isConnected||this.openProjectId!==id)return;
@@ -940,6 +978,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       const updated=await this.api('steel/action',{action:'projectStatus',controlRevision:data.control?.revision,job:data.job.id,company:data.job.company,status});
       if(this.openProjectId!==String(data.job.id))return;
       this.projectDetail=updated;
+      if(status==='Afgerond')this.projectTab='Prognose';
       const row=this.projectRows.find(j=>j.id===data.job.id);if(row)row.projectStatus=status;
       this.renderProjectDetail();
     }catch(error){
@@ -953,7 +992,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     if(!allowed.has(this.orderFilters.company))this.orderFilters.company='';
     this.orderCompanies=companies;
     this.orderRows=this.data.jobs.filter(j=>isWaitingOrder(j)&&allowed.has(j.company));
-    this.shadowRoot.querySelector('#body').innerHTML=waitingOrdersShell(companies,this.orderFilters);
+    this.shadowRoot.querySelector('#body').innerHTML=waitingOrdersShell(companies,this.orderFilters,this.orderRows);
     this.filterWaitingOrders();
   }
   filterWaitingOrders(){
@@ -961,7 +1000,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const rows=this.orderRows.filter(j=>(!f.company||j.company===f.company)&&[j.name,j.customer||j.winner||'',names.get(j.company),j.offerNumber||''].some(v=>String(v).toLocaleLowerCase('nl').includes(q))).sort((a,b)=>a.name.localeCompare(b.name,'nl',{numeric:true}));
     this.shadowRoot.querySelector('[data-orders-list]').innerHTML=waitingOrdersRows(rows,this.orderCompanies);
     this.shadowRoot.querySelector('[data-orders-count]').textContent=rows.length+' '+(rows.length===1?'offerte':'offertes');
-    this.shadowRoot.querySelector('[data-orders-total]').textContent=money(rows.reduce((n,j)=>n+(j.acceptedCents??j.sentAmountCents??j.cents??0),0));
+    this.shadowRoot.querySelector('[data-orders-total]').textContent=rows.some(j=>(j.acceptedCents??j.sentAmountCents??j.cents)==null)?'—':money(rows.reduce((n,j)=>n+(j.acceptedCents??j.sentAmountCents??j.cents),0));
   }
   async openPurchaseOrder(id){
     if(this.orderBusy)return;
@@ -1014,63 +1053,25 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
   }
 
   drawProjects(companies){
+    const crumb=document.querySelector('.breadcrumbs strong');
+    if(crumb)crumb.textContent='Overzicht';
     this.projectCompanies=new Map(companies.map(c=>[c.id,c]));
     const f=this.projectFilters;
     if(!this.projectCompanies.has(f.company))f.company='';
     this.projectRows=this.data.jobs.filter(j=>j.won&&j.canViewProject!==false&&!isWaitingOrder(j)&&this.projectCompanies.has(j.company));
-    const tabs=[['all','Alle'],['pending','Aan te maken'],['planned','Ingepland'],['running','In uitvoering'],['finished','Technisch gereed']];
-    this.shadowRoot.querySelector('#body').innerHTML='<section class="offers-page projects-page"><header class="offers-header"><div><h1>Projecten</h1><p>Alle projecten met opdrachtgever, uren, opdrachtbedrag en planning.</p></div></header>'+
-      '<div class="offers-stats" data-project-stats></div><div class="offers-toolbar"><div class="offers-tabs" role="group" aria-label="Projectstatus">'+
-      tabs.map(([key,label])=>'<button type="button" data-project-status="'+key+'">'+label+' <span></span></button>').join('')+
-      '</div><div class="offers-filters"><label><input type="search" name="projectQuery" aria-label="Zoek project, opdrachtgever of bedrijf" placeholder="Zoek project, opdrachtgever of bedrijf" value="'+escape(f.query)+'"></label>'+
-      '<label>Bedrijf<select aria-label="Bedrijf" name="projectCompany" data-project-filter="company">'+option('','Alle bedrijven',f.company)+companies.map(c=>option(c.id,c.name,f.company)).join('')+'</select></label></div></div>'+
-      '<div class="offers-table-frame"><div class="offers-scroll" tabindex="0" role="region" aria-label="Projecten"><table class="projects-table"><colgroup><col><col style="width:130px"><col><col style="width:180px"><col style="width:140px"><col style="width:130px"><col style="width:140px"></colgroup><thead><tr>'+
-      [['name','Projectnaam'],['company','Bedrijf'],['customer','Opdrachtgever'],['hours','Uren'],['amount','Opdrachtbedrag'],['status','Status']].map(([key,label])=>'<th scope="col" data-project-heading="'+key+'"><button type="button" data-project-sort="'+key+'">'+label+' <span></span></button></th>').join('')+
-      '<th scope="col"><span class="sr-only">Actie</span></th></tr></thead><tbody data-project-list></tbody></table></div><footer class="project-footer"><span data-project-count></span><span>Totaal <strong data-project-total></strong></span></footer></div>'+
-      '<dialog class="offers-dialog project-plan-dialog" aria-labelledby="project-plan-title"></dialog></section>';
+    this.shadowRoot.querySelector('#body').innerHTML=listShell(this.projectRows,this.projectCompanies,f);
     this.filterProjects();
   }
-  projectHours(used=0,budget=0){
-    const over=used>budget,percent=budget>0?Math.min(100,used/budget*100):over?100:0;
-    return '<div class="project-hours'+(over?' over':'')+'">'+hours(used)+' van '+hours(budget)+' uur'+(over?' · '+hours(used-budget)+' over':'')+
-      '<div class="project-progress" aria-hidden="true"><span style="width:'+percent+'%"></span></div></div>';
-  }
   filterProjects(){
-    const root=this.shadowRoot,f=this.projectFilters,q=f.query.trim().toLocaleLowerCase('nl');
-    const company=j=>this.projectCompanies.get(j.company).name;
-    const customer=j=>j.customer||j.winner||'';
-    const scoped=this.projectRows.filter(j=>(!f.company||j.company===f.company)&&[j.name,customer(j),company(j)].some(v=>v.toLocaleLowerCase('nl').includes(q)));
-    const status=j=>j.projectStatus==='Afgerond'?'finished':j.projectStatus==='In uitvoering'?'running':j.projectStatus==='Ingepland'||j.planned?'planned':'pending';
-    const counts=Object.fromEntries(['all','pending','planned','running','finished'].map(key=>[key,key==='all'?scoped.length:scoped.filter(j=>status(j)===key).length]));
-    const value=j=>({name:j.name,company:company(j),customer:customer(j),amount:j.acceptedCents??0,status:j.projectStatus||(j.planned?'Ingepland':'Aan te maken'),hours:j.minutes>0?(j.used||0)/j.minutes:j.used>0?Infinity:0})[f.sort];
-    const rows=scoped.filter(j=>f.status==='all'||status(j)===f.status).sort((a,b)=>{
-      const x=value(a),y=value(b),n=typeof x==='number'?(x===y?0:x>y?1:-1):x.localeCompare(y,'nl',{numeric:true});
-      return n*(f.direction==='desc'?-1:1)||a.name.localeCompare(b.name,'nl',{numeric:true});
-    });
-    for(const tab of root.querySelectorAll('[data-project-status]')){
-      tab.setAttribute('aria-pressed',String(tab.dataset.projectStatus===f.status));
-      tab.querySelector('span').textContent=counts[tab.dataset.projectStatus];
-    }
-    for(const th of root.querySelectorAll('[data-project-heading]')){
-      const active=th.dataset.projectHeading===f.sort;
-      th.setAttribute('aria-sort',active?(f.direction==='desc'?'descending':'ascending'):'none');
-      th.querySelector('span').textContent=active?(f.direction==='desc'?'↓':'↑'):'';
-    }
-    root.querySelector('[data-project-list]').innerHTML=rows.map(j=>this.project(j,this.projectCompanies.get(j.company))).join('')||'<tr><td colspan="7" class="offers-empty">Geen projecten gevonden met deze filters.</td></tr>';
-    const total=rows.reduce((n,j)=>n+(j.acceptedCents||0),0),used=rows.reduce((n,j)=>n+(j.used||0),0),budget=rows.reduce((n,j)=>n+(j.minutes||0),0),pending=rows.filter(j=>status(j)==='pending');
-    root.querySelector('[data-project-stats]').innerHTML='<div class="offers-stat"><span>Totaal opdrachtbedrag</span><strong>'+money(total)+'</strong><small>'+rows.length+' projecten in dit overzicht · excl. btw</small></div>'+
-      '<div class="offers-stat"><span>Uren gemaakt</span><strong>'+hours(used)+' <small>van '+hours(budget)+' uur</small></strong>'+'<div class="project-hours'+(used>budget?' over':'')+'"><div class="project-progress" aria-hidden="true"><span style="width:'+(budget>0?Math.min(100,used/budget*100):used>0?100:0)+'%"></span></div></div>'+'</div>'+
-      '<div class="offers-stat"><span>Nog aan te maken</span><strong>'+pending.length+'</strong><small>'+money(pending.reduce((n,j)=>n+(j.acceptedCents||0),0))+' aan opdrachtbedrag</small></div>';
-    const labels={name:'projectnaam',company:'bedrijf',customer:'opdrachtgever',hours:'uren',amount:'opdrachtbedrag',status:'status'};
-    root.querySelector('[data-project-count]').textContent=rows.length+' projecten · gesorteerd op '+labels[f.sort];
-    root.querySelector('[data-project-total]').textContent=money(total);
+    drawResults(this.shadowRoot,this.projectRows,this.projectCompanies,this.projectFilters);
   }
-  project(j,co){
-    const colors={flameguard:'#6A4CE2',flamestop:'#E0570F',flameseal:'#00A383',firestop:'#257DE0'};
-    return '<tr><td><button type="button" class="project-open offers-truncate" data-project-open="'+escape(j.id)+'" title="'+escape(j.name)+'">'+escape(j.name)+'</button></td><td><span class="company-dot" style="background:'+(colors[co.name.toLowerCase()]||'#56606E')+'"></span>'+escape(co.name)+
-      '</td><td><span class="offers-truncate" title="'+escape(j.customer||j.winner||'')+'">'+escape(j.customer||j.winner||'—')+'</span></td><td>'+this.projectHours(j.used,j.minutes)+'</td><td>'+ (j.acceptedCents!=null?money(j.acceptedCents):'—')+
-      '</td><td><span class="project-state '+(j.planned?'planned':'pending')+'">'+(j.projectStatus==='Afgerond'?'Technisch gereed':escape(j.projectStatus)||(j.planned?'Ingepland':'Aan te maken'))+'</span></td><td>'+
-      (co.allowed.includes('plannen')?'<button type="button" class="project-plan-button" data-project-plan="'+escape(j.id)+'"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18"/></svg> Werkadres</button>':'')+'</td></tr>';
+  updateProjectBadges(){
+    if(!this.data||!['projects','waiting-orders'].includes(this.view))return;
+    const jobs=this.data.jobs.filter(j=>j.won&&j.canViewProject!==false);
+    const counts={projects:jobs.filter(j=>!isWaitingOrder(j)).length,'waiting-orders':this.data.counts?.waiting??jobs.filter(isWaitingOrder).length};
+    for(const node of document.querySelectorAll('[data-project-badge]')){
+      node.textContent=counts[node.dataset.projectBadge];node.hidden=false;
+    }
   }
   openProjectPlan(id){
     const j=this.projectRows.find(j=>String(j.id)===id),co=j&&this.projectCompanies.get(j.company);
