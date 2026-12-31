@@ -939,7 +939,41 @@ export function createApp(options={}){
     addFeed(s,actor,target.companyId||null,`Gebruiker verwijderd: ${target.name}`);
     break;
    }
-   case'user.update':{const target=s.users.find(u=>u.id===p.userId);if(!target)fail(404,'Deze gebruiker bestaat niet.');if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');const accountCompanyId=accountCompany(s,p.role,p.companyId);if(p.role!==target.role)roleManagement.validateInvite(actor,p.role,accountCompanyId);if(actor.role!=='hoofdbeheerder'){requireManager(actor,target.companyId);if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');}if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');const roleChanged=target.role!==p.role;if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);if(target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')delete target.visibleCompanyIds;target.role=p.role;if(roleChanged){roleManagement.activate(target);delete target.menuAccess;delete target.sectionAccess;if(p.role==='zzp'){target.urenRole='worker';delete target.urenAgency;}}if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;}
+   case'user.update':{
+    const target=s.users.find(u=>u.id===p.userId);
+    if(!target)fail(404,'Deze gebruiker bestaat niet.');
+    if(target.id==='u-admin'&&(actor.id!=='u-admin'||p.role!=='hoofdbeheerder'))fail(400,'Dit beheeraccount moet hoofdbeheerder blijven.');
+    if(!roles.includes(p.role))fail(400,'Kies een geldige rol.');
+    const accountCompanyId=accountCompany(s,p.role,p.companyId),roleChanged=target.role!==p.role;
+    if(p.allCompanies!==undefined&&typeof p.allCompanies!=='boolean')fail(400,'Ongeldige bedrijfskeuze.');
+    if(p.allCompanies&&(!isNavigationAdmin(actor)||actor.id===target.id))fail(403,'Je mag deze gebruiker niet aan alle bedrijven koppelen.');
+    let companies;
+    if(p.allCompanies){
+     if(p.role==='hoofdbeheerder'||!Array.isArray(p.companyIds))fail(400,'Ongeldige bedrijfskeuze.');
+     companies=s.companies.map(c=>c.id);
+     if(p.companyIds.length!==companies.length||!companies.every(id=>p.companyIds.includes(id)))
+      fail(409,'De bedrijvenlijst is gewijzigd. Vernieuw de pagina en controleer de keuze opnieuw.');
+    }
+    if(roleChanged||companies)roleManagement.validateInvite(actor,p.role,accountCompanyId,companies);
+    if(actor.role!=='hoofdbeheerder'){
+     requireManager(actor,target.companyId);
+     if(accountCompanyId!==actor.companyId||target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')fail(403,'Je kunt alleen rollen binnen je eigen bedrijf beheren.');
+    }
+    if(target.role==='hoofdbeheerder'&&p.role!=='hoofdbeheerder'&&s.users.filter(u=>u.role==='hoofdbeheerder'&&u.status==='actief').length===1)fail(400,'Er moet minimaal één actieve hoofdbeheerder blijven.');
+    if(target.companyId!==accountCompanyId||roleChanged)db.prepare('DELETE FROM steel_access WHERE user=?').run(target.id);
+    if(accountCompanyId===null)target.companyId=null;else transferUser(s,target.id,accountCompanyId);
+    if(target.role==='hoofdbeheerder'||p.role==='hoofdbeheerder')delete target.visibleCompanyIds;
+    target.role=p.role;
+    // Een aangepaste rol schakelt over op rollenbeheer. Leg de bedrijven in dezelfde transactie vast.
+    if(companies)target.visibleCompanyIds=companies;
+    if(roleChanged){
+     roleManagement.activate(target,false,companies);
+     delete target.menuAccess;delete target.sectionAccess;
+     if(p.role==='zzp'){target.urenRole='worker';delete target.urenAgency;}
+    }
+    if(roleChanged||p.role!=='hoofdbeheerder')db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+    addFeed(s,actor,cid,`Gebruiker bijgewerkt: ${target.name}`);break;
+   }
    case'source.create':{if(!actor.rbac)requireChief(actor);const name=sourceName(s,p.name),connection=sourceConnection(p),definition=sourceDefinition(p),source={id:id('source'),name,kind:'lead',...connection,...definition,enabled:false,importConfigured:false,importEnabled:false,lastImportAt:null,lastImportCounts:null,lastImportError:null};s.sources.push(source);addFeed(s,actor,null,`Bron toegevoegd: ${source.name}`);result={source};break;}
    case'source.update':{if(!actor.rbac)requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');if(source.id==='outlook')fail(400,'Deze bron kan niet worden aangepast.');const name=p.name===undefined?source.name:sourceName(s,p.name,source.id),connection=sourceConnection(p),definition=sourceDefinition(p,source);if(definition.filterUrl!==source.filterUrl||definition.provider!==source.provider)scraperBroker.invalidate(source.id,{disconnect:definition.provider!=='bouwberichten'});Object.assign(source,{name,...connection,...definition,enabled:source.importEnabled&&!!source.lastImportAt});addFeed(s,actor,null,`Bron bijgewerkt: ${source.name}`);result={source};break;}
    case'source.delete':{if(!actor.rbac)requireChief(actor);const source=s.sources.find(item=>item.id===p.id&&!item.deleted);if(!source)fail(404,'Deze bron bestaat niet.');scraperBroker.invalidate(source.id,{disconnect:true});db.prepare('DELETE FROM source_import_credentials WHERE source_id=?').run(source.id);Object.assign(source,{deleted:true,url:'',username:'',filterUrl:'',filterParameters:[],filterSummary:'',enabled:false,importConfigured:false,importEnabled:false});addFeed(s,actor,null,`Bron verwijderd: ${source.name}`);result={source};break;}

@@ -63,6 +63,9 @@ const label=key=>catalog.get(key)?.label||key;
 const privileged=user=>user?.role==='hoofdbeheerder'&&!user.rbac&&hasRouteAccess(user,'roles')&&!hasAccessRestrictions(user);
 export const managesRoles=user=>privileged(user)||can(user,'admin.roles');
 export const assignsRoles=user=>privileged(user)||can(user,'admin.users')&&hasRouteAccess(user,'roles');
+// Controleer de volledige bedrijvenlijst, ook wanneer de beheerder maar een deel ziet.
+const canAssignAll=(actor,companies)=>companies.length>0&&assignsRoles(actor)&&
+ (privileged(actor)||companies.every(c=>can(actor,'admin.users',c.id)));
 
 function attach(user,roles,companies){
  if(!user.roleBinding||user.role==='hoofdbeheerder')return;
@@ -92,12 +95,12 @@ export function createRoleManagement({db,fail}){
  }
  function summary(s,viewer){
   const {roles,revision}=config();
-  return {revision,canManage:managesRoles(viewer),canAssign:assignsRoles(viewer),canPreview:privileged(viewer),
+  return {revision,canManage:managesRoles(viewer),canAssign:assignsRoles(viewer),canAssignAll:canAssignAll(viewer,s.companies),canPreview:privileged(viewer),
    roles:roles.filter(r=>!r.archived).map(role=>{
     const {id,name,color}=role;
     if(!viewer.rbac){
      const invite=permittedInvite(viewer,role,viewer.companyId);
-     return {id,name,color,invite,inviteAll:invite&&s.companies.length>0&&s.companies.every(c=>permittedInvite(viewer,role,c.id))};
+     return {id,name,color,invite,managed:!!role.changed,inviteAll:invite&&s.companies.length>0&&s.companies.every(c=>permittedInvite(viewer,role,c.id))};
     }
     const inviteCompanies=Object.keys(viewer.rbac.byCompany).filter(cid=>permittedInvite(viewer,role,cid));
     return {id,name,color,invite:inviteCompanies.length>0,inviteCompanies,
@@ -173,7 +176,7 @@ export function createRoleManagement({db,fail}){
       canEdit:canEdit(entry),managed:!!u.roleBinding,effective:u.rbac?.byCompany??(u.role==='hoofdbeheerder'?{}:effective(u,b,roles))};
    });
    const history=chief?db.prepare('SELECT * FROM role_changes ORDER BY id DESC LIMIT 250').all().map(row=>({...row,changes:JSON.parse(row.changes)})):[];
-   return {roles,groups,areas,levels,users,companies:companies.map(({id,name})=>({id,name})),history,actorId:actor.id,revision,canPreview:chief,canManage,canAssign,allowed};
+   return {roles,groups,areas,levels,users,companies:companies.map(({id,name})=>({id,name})),history,actorId:actor.id,revision,canPreview:chief,canManage,canAssign,canAssignAll:canAssignAll(actor,s.companies),allowed};
   }
   if(revision!==input.revision)fail(409,'De rollen zijn intussen gewijzigd. Vernieuw de pagina en controleer opnieuw.');
   const changes=[],affected=new Map(),companyNames=new Set();

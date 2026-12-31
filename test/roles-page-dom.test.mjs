@@ -80,9 +80,68 @@ test('rolpagina in de DOM met de echte dashboard-API', {skip:!JSDOM&&'jsdom niet
   const fresh=(await request({action:'list'})).users.find(u=>u.id===user.id);
   assert.deepEqual(fresh.assignments[extra],[role.id]);
   assert.deepEqual(fresh.effective[extra].permissions,['leads.callback','menu.leads']);
+  const savedUser=async ()=>(await request({action:'list'})).users.find(u=>u.id===user.id);
+  page.editUser(user.id,{allCompanies:true});
+  assert.equal(find('[data-rp-company]').value,user.companyId);
+  assert.equal(main.querySelectorAll('[data-rp-act="remove-role"][data-rp-id="verkoper"]').length,roles.companies.length);
+  assert.equal(main.querySelector('[data-rp-add-all] option[value="verkoper"]'),null);
+  button('save');await tick();find('[role="alertdialog"]');
+  assert.deepEqual((await savedUser()).assignments,fresh.assignments);
+  button('confirm');await tick();
+  const expanded=await savedUser();
+  assert.equal(expanded.companyId,user.companyId);
+  assert.deepEqual(expanded.exceptions,fresh.exceptions);
+  assert.deepEqual(expanded.assignments[extra],[role.id,'verkoper']);
+  assert.equal(expanded.effective[extra].permissions.includes('leads.note'),false);
+  button('user',user.id);
+  assert.equal(find('[data-rp-status]').textContent,'');
+  enter('[data-rp-add-all]',role.id);
+  await save();
+  const combined=await savedUser();
+  assert.deepEqual(combined.exceptions,fresh.exceptions);
+  for(const {id} of roles.companies){
+    assert.deepEqual(combined.assignments[id],id===extra?[role.id,'verkoper']:['verkoper',role.id]);
+  }
   button('view','history');assert.match(find('.rp-history').textContent,/Test rol/);
   button('view','list');button('edit',role.id);
   assert.equal(find('[data-rp-act="delete"]').disabled,true);
+});
+
+test('Alle bedrijven vereist volledige beheerrechten en kiest bij meerdere rollen nooit zelf', {skip:!JSDOM&&'jsdom niet geïnstalleerd'},async t=>{
+  const {window}=new JSDOM('<main></main>');
+  t.after(()=>window.close());
+  const main=window.document.querySelector('main');
+  const user={id:'u',companyId:'b',assignments:{b:['lezer']},exceptions:{},canEdit:true};
+  const data={canAssign:true,canAssignAll:false,groups:[],allowed:[],history:[],users:[user],
+    roles:['lezer','planner','beschermd','inactief','beperkt'].map(id=>({id,name:id,protected:id==='beschermd',archived:id==='inactief',
+      scopes:{projects:'company'},permissions:id==='beperkt'?['projects.plan']:[]})),
+    companies:[{id:'a',name:'A'},{id:'b',name:'B'}]};
+  const page=createRolesPage({request:async()=>data,refresh:()=>{main.innerHTML=page.render();page.bind(main);}});
+  await page.load();
+  const open=()=>{
+    page.editUser(user.id,{allCompanies:true});
+    assert.equal(main.querySelector('[data-rp-status]').textContent,'');
+    return main.querySelector('[data-rp-add-all]');
+  };
+  assert.equal(open(),null);
+  data.canAssignAll=true;
+  user.canEdit=false;
+  assert.equal(open(),null);
+  user.canEdit=true;
+  data.canAssign=false;
+  assert.equal(open(),null);
+  data.canAssign=true;
+  for(const ids of [[],['beschermd'],['inactief'],['beperkt'],['lezer','planner']]){
+    user.assignments.b=ids;
+    assert.deepEqual([...open().options].map(option=>option.value),['','lezer','planner']);
+  }
+  const picker=main.querySelector('[data-rp-add-all]');
+  picker.value='planner';
+  picker.dispatchEvent(new window.Event('change',{bubbles:true}));
+  assert.equal(main.querySelectorAll('[data-rp-act="remove-role"][data-rp-id="planner"]').length,2);
+  assert.equal(main.querySelectorAll('[data-rp-act="remove-role"][data-rp-id="lezer"]').length,1);
+  assert.match(main.querySelector('.rp-alert').textContent,/eigen bedrijf/);
+  assert.deepEqual(user.assignments,{b:['lezer','planner']});
 });
 
 test('alleen inzage laat een klant en contactpersoon lezen zonder bewerkknoppen', {skip:!JSDOM&&'jsdom niet geïnstalleerd'}, async t=>{

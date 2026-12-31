@@ -2726,10 +2726,10 @@ document.addEventListener('click',async e=>{
     catch(error){m.error=error.message;}finally{m.busy=false;if(ui.modal===m)render();}break;
    }
    case'close-modal':closeModal();break;
-   case'role-assign':{
+   case'role-assign':case'role-assign-all':{
     if(!canOpenRoute('roles'))break;
     navTo('roles');await rolesEditor.load();
-    if(ui.route==='roles')rolesEditor.editUser(id);break;
+    if(ui.route==='roles')rolesEditor.editUser(id,{allCompanies:a==='role-assign-all'});break;
    }
    case'role-preview':await openRolePreview(id);break;
    case'edit-access':if(isNavigationAdmin(currentUser())){menuAccessDraft=null;ui.menuAccessUser=id;navTo('settings');requestAnimationFrame(()=>$('#navigation-access-form')?.scrollIntoView({block:'start'}));}break;

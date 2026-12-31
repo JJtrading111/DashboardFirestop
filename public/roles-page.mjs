@@ -244,15 +244,36 @@ export function createRolesPage({request,refresh,openPreview,notify=()=>{}}) {
       default:return general(role);
     }
   }
+  const canAssignAll = user => data.canAssignAll && data.canAssign && user.canEdit && data.companies.length>0;
+  const assignable = role => !role.archived && !role.protected && withinRights(role);
+  function addRole(id,companyId){
+    const user=userById(dialog.id), role=roleById(id);
+    if(!data.canAssign||!user?.canEdit||!role||!assignable(role)||(!companyId&&!canAssignAll(user)))return;
+    for(const company of data.companies){
+      if(companyId&&company.id!==companyId)continue;
+      const ids=dialog.draft.assignments[company.id]??=[];
+      if(!ids.includes(id))ids.push(id);
+    }
+  }
+  function rolePicker(ids,company){
+    const available=data.roles.filter(r=>assignable(r)&&!ids.includes(r.id));
+    const target=company?attr('add',company.id):' data-rp-add-all';
+    return `<select${target} aria-label="Rol toevoegen bij ${company?escape(company.name):'alle bedrijven'}"${disabled(!available.length)}>${option('','+ Rol toevoegen','')}${available.map(r=>option(r.id,r.name,'')).join('')}</select>`;
+  }
+  function allCompaniesRow(assignments){
+    const common=active().filter(r=>data.companies.every(c=>assignments[c.id]?.includes(r.id))).map(r=>r.id);
+    return `<section class="rp-company"><div><strong>Alle bedrijven</strong></div>
+      <div>${common.length?`<div class="rp-tags">${dots(data.roles,common)}</div>`:''}<small>Kies een rol om die bij alle huidige bedrijven toe te voegen.</small></div>
+      ${rolePicker(common)}</section>`;
+  }
   function userCompanies(user) {
     const {assignments,companyId}=dialog.draft, canEdit=data.canAssign&&user.canEdit;
     return `<div class="rp-intro"><p>Combineer meerdere rollen per bedrijf. Persoonlijke uitzonderingen blijven behouden bij een rolwijziging en hebben voorrang op de rollen.</p></div>
       <label class="rp-line">Hoofdbedrijf<select data-rp-company${disabled(!canEdit)}>${!companyId?option('','Geen bedrijf',''):''}${data.companies.map(c=>option(c.id,c.name,companyId)).join('')}</select></label>
       ${!user.managed&&canEdit&&exceptions(user)?notice('Bestaande instellingen zijn als persoonlijke uitzonderingen overgenomen. Controleer ze onder Rechten en uitzonderingen.'):''}
-      <div class="rp-company-list">${data.companies.map(company=>{
+      <div class="rp-company-list">${canAssignAll(user)?allCompaniesRow(assignments):''}${data.companies.map(company=>{
         const ids=assignments[company.id]||[];
         const assigned=ids.map(roleById).filter(Boolean);
-        const available=active().filter(r=>!r.protected&&withinRights(r)&&!ids.includes(r.id));
         const count=Object.keys(dialog.draft.exceptions[company.id]||{}).length;
         const other=companyId!==company.id && assigned.some(r=>Object.values(r.scopes).includes('company'));
         return `<section class="rp-company">
@@ -260,7 +281,7 @@ export function createRolesPage({request,refresh,openPreview,notify=()=>{}}) {
         <div><div class="rp-tags">${assigned.map(role=>`<span class="rp-tag">${dot(role)}${escape(role.name)}${role.archived?' (inactief)':''}
         ${canEdit?button('remove-role','',{glyph:'close',id:role.id,extra:attr('company',company.id),title:'Verwijder '+role.name+' bij '+company.name,kind:'rp-remove'}):''}</span>`).join('') || '<span class="up-muted">Geen rol toegewezen</span>'}</div>
         ${other?'<small class="rp-alert">Rechten voor alleen het eigen bedrijf gelden hier niet.</small>':''}</div>
-        ${canEdit?`<select${attr('add',company.id)} aria-label="Rol toevoegen bij ${escape(company.name)}"${disabled(!available.length)}>${option('','+ Rol toevoegen','')}${available.map(r=>option(r.id,r.name,'')).join('')}</select>`:''}</section>`;
+        ${canEdit?rolePicker(ids,company):''}</section>`;
       }).join('')}</div>`;
   }
   function personal(user) {
@@ -380,13 +401,15 @@ export function createRolesPage({request,refresh,openPreview,notify=()=>{}}) {
     dialog={kind:'role',tab,template,draft:structuredClone(role),base:JSON.stringify(role),expanded:new Set(),collapsed:new Set()};
     paint({top:true,focus:role.id?'#rp-title':'[data-rp-field="name"]'});
   }
-  function editUser(userId){
+  function editUser(userId,{allCompanies=false}={}){
     const user=data&&userById(userId);
     if(!user){notify('Deze gebruiker is niet beschikbaar.');return;}
     const draft=structuredClone({userId:user.id,companyId:user.companyId,assignments:user.assignments,exceptions:user.exceptions});
     queries.exceptions='';error='';
     dialog={kind:'user',id:userId,tab:'companies',cid:user.companyId,draft,base:JSON.stringify(draft),expanded:new Set(),collapsed:new Set()};
-    paint({top:true});
+    const primary=draft.assignments[draft.companyId]||[];
+    if(allCompanies&&primary.length===1)addRole(primary[0]);
+    paint({top:true,focus:allCompanies&&!changed()?'[data-rp-add-all]':''});
   }
   function openView(next){
     dialog=null;error='';view=next;
@@ -542,10 +565,9 @@ export function createRolesPage({request,refresh,openPreview,notify=()=>{}}) {
       }else{
         dialog.draft.companyId=value;paint({focus:'select[data-rp-company]:not([data-rp-override])'});
       }
-    }else if(cid&&value){
-      const ids=dialog.draft.assignments[cid]??=[];
-      if(!ids.includes(value))ids.push(value);
-      paint({focus:'[data-rp-add="'+CSS.escape(cid)+'"]'});
+    }else if(value&&(cid||el.hasAttribute('data-rp-add-all'))){
+      addRole(value,cid);
+      paint({focus:cid?'[data-rp-add="'+CSS.escape(cid)+'"]':'[data-rp-add-all]'});
     }else if(el.hasAttribute('data-rp-enterprise')){
       dialog.cid=value;paint({focus:'[data-rp-enterprise]',top:true});
     }
