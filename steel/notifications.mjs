@@ -43,8 +43,8 @@ export function createNotifications({db,readState,fail,steel,getRoles=()=>[],now
   try{const result=fn();db.exec('RELEASE notification_cycle');return result;}
   catch(e){db.exec('ROLLBACK TO notification_cycle; RELEASE notification_cycle');throw e;}
  }
- function context(actor){
-  const state=readState(),users=new Map(state.users.filter(u=>u.status==='actief').map(u=>[u.id,u]));
+ function context(actor,state=readState()){
+  const users=new Map(state.users.filter(u=>u.status==='actief').map(u=>[u.id,u]));
   const viewer=users.get(actor?.id);
   if(actor!==undefined&&!viewer)fail(403,'Je account is niet actief.');
   return {state,viewer,users,companies:new Map(state.companies.map(c=>[c.id,c.name])),at:now(),rule:rules.load(),
@@ -491,5 +491,5 @@ export function createNotifications({db,readState,fail,steel,getRoles=()=>[],now
   return {users:[...users].map(describe),note:(actual?'Voorbeeld op basis van de dossiers die je mag zien. ':'Zonder zichtbare dossiers zijn dit mogelijke ontvangers. ')+
    (rule.recipient==='owner'?'De verantwoordelijke verschilt per dossier. ':'')+'Bij ontbrekende toegang volgt de vervanger of bedrijfsbeheer.'};
  }
- return {settings,preview,act,tick:()=>atomic(()=>reconcile(context()).tasks.length),list:actor=>atomic(()=>report(reconcile(context(actor))))};
+ return {settings,preview,act,tick:()=>atomic(()=>reconcile(context()).tasks.length),list:(actor,state)=>atomic(()=>report(reconcile(context(actor,state))))};
 }

@@ -367,7 +367,7 @@ export function createApp(options={}){
   view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen',s);
   const callSummary=callList.summary(actor,s);
   if(callSummary)view.state.myCallList=callSummary;
-  view.state.preparationAttention=steel.preparationAttention(actor);
+  view.state.preparationAttention=steel.preparationAttention(actor,s);
   view.state.documentAlerts=userDossiers.alerts(actor,s);
   if(hasRouteAccess(actor,'users'))view.state.documentSummaries=userDossiers.summaries(actor,s);
   if(isNavigationAdmin(actor)&&hasRouteAccess(actor,'settings'))view.state.documentRules=userDossiers.administration(actor);
@@ -449,7 +449,7 @@ export function createApp(options={}){
    }
    if(routeAllowed('calls')&&permitted('calls'))result.myCallList=callList.summary(scoped,s);
    if(routeAllowed('nieuw')&&routeAllowed('calculator')){
-    const rows=steel.preparationAttention(user).rows.filter(row=>selected.has(row.company));
+    const rows=steel.preparationAttention(user,s).rows.filter(row=>selected.has(row.company));
     result.preparationAttention={rows,count:rows.length};
     result.preparationFollowUps=steel.preparationFollowUps(user,s,data.selectedCompanies);
    }
@@ -461,7 +461,7 @@ export function createApp(options={}){
    result.canHistory=routeAllowed('all-companies');
   }
   if(sections.has('offer-notes')){
-   result.offerNotes=steel.controlekamerOfferNotes(user,routeAllowed('offers')?data.selectedCompanies:[],now);
+   result.offerNotes=steel.controlekamerOfferNotes(user,routeAllowed('offers')?data.selectedCompanies:[],now,s);
   }
   if(sections.has('team')){
    result.team=data.team;result.selectedCompanies=permitted('companies')?data.selectedCompanies:[];
@@ -1088,7 +1088,7 @@ export function createApp(options={}){
   if(url.pathname.startsWith('/api/')||url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
    const reuse=url.pathname.startsWith('/uren/')||url.pathname==='/uren'||
      req.method==='GET'&&['/api/session','/api/state','/api/steel/projects','/api/project-overview','/api/steel/state','/api/controlekamer','/api/customers',
-       '/api/maintenance-settings','/api/email-settings','/api/call-list','/api/call-list/upcoming','/api/call-list/settings'].includes(url.pathname);
+       '/api/maintenance-settings','/api/email-settings','/api/notifications','/api/call-list','/api/call-list/upcoming','/api/call-list/settings'].includes(url.pathname);
    const pendingSession=cookieSession(req,reuse?snapshot:readState),pending=pendingSession&&temporaryPassword(pendingSession.user.id);
    if(reuse)initialSession=pendingSession;
    if(pending&&!['/api/session','/api/auth/logout','/api/auth/change-password','/api/auth/login'].includes(url.pathname))fail(403,'Kies eerst een eigen wachtwoord.');
@@ -1453,9 +1453,13 @@ export function createApp(options={}){
     return json(res,200,{rows:steel.projectOverview(actor,snapshot()).filter(row=>row.canSeeResult)});
    }
    if(['/api/notifications','/api/notifications/settings','/api/notifications/preview'].includes(url.pathname)){
+    if(req.method==='GET'&&url.pathname==='/api/notifications'){
+     const session=requireSession(initialSession);
+     return json(res,200,notifications.list(session.user,snapshot()));
+    }
     const session=authorized(req),settings=url.pathname.endsWith('/settings'),preview=url.pathname.endsWith('/preview');
     if((settings||preview)&&!hasRouteAccess(session.user,'notifications'))fail(403,'Je mag geen meldingsregels beheren.');
-    if(req.method==='GET'&&!preview)return json(res,200,settings?notifications.settings(session.user):notifications.list(session.user));
+    if(req.method==='GET'&&settings)return json(res,200,notifications.settings(session.user));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);
     rate('notification-actions:'+session.user.id,120,60000);
@@ -1576,7 +1580,7 @@ export function createApp(options={}){
       roleManagement.config().revision,user,company]));
     const since=url.searchParams.get('workspaceRevision');
     if(since&&since===stamp(cid)){
-     return json(res,200,{unchanged:true,preparationAttention:steel.preparationAttention(user),
+     return json(res,200,{unchanged:true,preparationAttention:steel.preparationAttention(user,s),
        documentAlerts:userDossiers.alerts(user,s)});
     }
     const result=scoped(s,user,cid);

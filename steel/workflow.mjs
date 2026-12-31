@@ -182,7 +182,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   const attention=preparationAttention({db,readState,canCalculate,fail,now:ts});
   function preparationFollowUps(user,s,companies=s.companies){
     const names=new Map(s.users.map(member=>[member.id,member.name]));
-    const rows=preparations.list(companies.filter(company=>canCalculate(user,company.id))).rows.filter(row=>row.followUp&&access.prepVisible(user,row))
+    const rows=preparations.list(companies.filter(company=>canCalculate(user,company.id,s))).rows.filter(row=>row.followUp&&access.prepVisible(user,row))
       .map(({id,name,company,followUp,calculatorId,offerNumber})=>({id,name,company,followUp,calculator:names.get(calculatorId)||'',offerNumber}))
       .sort((a,b)=>a.followUp.localeCompare(b.followUp));
     return {today:projectDay.format(ts()),rows};
@@ -222,7 +222,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
           AND NOT EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND nullif(f.lossReason,'') IS NOT NULL)
           AND (EXISTS (SELECT 1 FROM steel_offer_followup f WHERE f.job=j.id AND f.restored=1)
             OR NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
-            OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))`,JSON.stringify(companies.filter(c=>canWorkOffer(user,c.id)).map(c=>c.id)))){
+            OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))`,JSON.stringify(companies.filter(c=>canWorkOffer(user,c.id,appState)).map(c=>c.id)))){
         if(user.rbac){
           if(!can(user,'menu.dashboard',row.company)||!access.visible(user,row,appState,'offers')||
             !can(access.financialUser(user,row,appState),'finance.sale',row.company))continue;
@@ -270,7 +270,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     if(showPreparations){
       const pending=pendingPreparation(db),at=ts();
-      for(const prep of preparations.list(companies.filter(c=>chief(user)||canCalculate(user,c.id))).rows){
+      for(const prep of preparations.list(companies.filter(c=>chief(user)||canCalculate(user,c.id,appState))).rows){
         if(!access.prepVisible(user,prep)||!pending(prep))continue;
         const {id,company,kind,name,applicant,deadline,deadlineTime}=prep;
         const summary=byCompany.get(company).preparations;
@@ -282,8 +282,8 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     return result;
   }
-  function controlekamerOfferNotes(user, companies, now){
-    const visible=companies.filter(company=>canWorkOffer(user,company.id));
+  function controlekamerOfferNotes(user, companies, now, snapshot=readState()){
+    const visible=companies.filter(company=>canWorkOffer(user,company.id,snapshot));
     const companyNames=new Map(visible.map(({id,name})=>[id,name]));
     const offers=query(`SELECT j.id,j.lead,j.name,j.company,j.created,o.kind AS offerType,o.sequence AS offerSequence,
         o.official_number AS offerNumber,coalesce(x.registered,j.created) AS registered
@@ -295,7 +295,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
             OR NOT EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id)
             OR EXISTS (SELECT 1 FROM steel_contacts c WHERE c.job=j.id AND c.closed=0))))`,
       JSON.stringify([...companyNames.keys()]),Number(hasRouteAccess(user,'archive')));
-    const state=user.rbac?readState():null;
+    const state=user.rbac?snapshot:null;
     const allowedOffers=offers.filter(job=>!user.rbac||can(user,'menu.dashboard',job.company)&&access.visible(user,job,state,'offers'));
     return history.recent(allowedOffers.map(job=>({...job,ownCompany:companyNames.get(job.company),number:offerRow(job).number})),now);
   }
@@ -967,12 +967,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(!cid||user?.status!=='actief'||!withinCompanyScope(user,cid))return false;
     const own=chief(user)||user.companyId===cid||hasCompanyScope(user);
     if(area==='assign'||area==='calculator'){
-      if(!canCalculate(user,cid)||!hasRouteAccess(user,'nieuw'))return false;
+      if(!canCalculate(user,cid,s)||!hasRouteAccess(user,'nieuw'))return false;
       if(user.rbac&&!can(user,'menu.nieuw',cid))return false;
       return area==='assign'?(!user.rbac||can(user,'calculator.editOwn',cid)):access.prepVisible(user,row);
     }
     if(!own||!['offers','projects'].includes(area))return false;
-    const companyAccess=area==='offers'?canWorkOffer(user,cid):hasRouteAccess(user,'projects')&&(user.rbac||projectAssigned(user,cid)||user.role==='bedrijfsbeheerder');
+    const companyAccess=area==='offers'?canWorkOffer(user,cid,s):hasRouteAccess(user,'projects')&&(user.rbac||projectAssigned(user,cid,s)||user.role==='bedrijfsbeheerder');
     if(!companyAccess||!access.visible(user,row,s,area))return false;
     return !key||area!=='projects'||riskVisible(key,projectAccess(access.financialUser(user,row,s),cid));
   }
@@ -994,9 +994,9 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       if(p.action==='firstFollowup'||p.action==='offerSettings.save'&&(p.terms||p.reasons))
         for(const c of s.companies)access.need(u,c.id,'admin.offers','menu.offer-settings');
     }
-    if(p.action==='preparationAttentionSettings')return transaction(()=>attention.settings(u,p.save?{company:p.company,userId:p.userId}:null));
+    if(p.action==='preparationAttentionSettings')return transaction(()=>attention.settings(u,p.save?{company:p.company,userId:p.userId}:null,s));
     if(p.action==='preparationAcknowledge')return transaction(()=>attention.acknowledge(u,{id:p.id,action:p.actionType}));
-    attention.sync();
+    attention.sync(s);
     if(['preparationList','preparationSave','preparationOpen','preparationDocuments','preparationDelete','preparationDetail','preparationUpdate','preparationFollowUps'].includes(p.action)){
       const companies=s.companies.filter(c=>canCalculate(u,c.id,s)&&(!u.rbac||can(u,'menu.nieuw',c.id)));
       if(p.action==='preparationSave')access.need(u,cid,'menu.nieuw','menu.calculator','calculator.create');
@@ -1050,7 +1050,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       return customerStore.list().customers.map(({id,values})=>({id,name:values.name,city:values.city}));
     }
     if(p.action==='openWorkspace'){
-      const eligible=s.companies.filter(c=>canCalculate(u,c.id));
+      const eligible=s.companies.filter(c=>canCalculate(u,c.id,s));
       if(!eligible.length)fail(403,'Je hebt geen calculatierechten. Vraag je hoofdbeheerder om toegang.');
       for(const c of eligible){
         if(!settings(c.id).nativeId&&one('SELECT 1 FROM steel_profile_recovery WHERE company=?',c.id)){
