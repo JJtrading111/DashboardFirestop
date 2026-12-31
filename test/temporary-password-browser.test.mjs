@@ -36,7 +36,8 @@ test('chief generates a temporary password and the user must choose a permanent 
  }
  const admin=await context();await admin.c.addCookies([{name:'bouw_session',value:cookie.split('=')[1],url:origin}]);
  await admin.page.goto(origin+'/#users');
- const row=admin.page.locator('tbody tr').filter({hasText:email});
+ const row=admin.page.locator('.up-user-row').filter({hasText:email});
+ await row.locator('[data-up-open]').click();
  await row.getByRole('button',{name:'Tijdelijk wachtwoord',exact:true}).click();
  const dialog=admin.page.getByRole('dialog',{name:'Tijdelijk wachtwoord',exact:true});
  await dialog.getByRole('button',{name:'Wachtwoord genereren',exact:true}).click();

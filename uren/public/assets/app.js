@@ -376,6 +376,8 @@ const mapHTML=options=>'<div class="map" id="map-'+(++mapCounter)+'" data-map="'
 function loadLeaflet(){
   if(globalThis.L)return Promise.resolve(globalThis.L);
   if(!leaflet)leaflet=new Promise((resolve,reject)=>{
+    const css=document.getElementById('map-style');
+    if(css){css.rel='stylesheet';css.href=css.dataset.href;}
     const script=document.createElement('script');
     script.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
     script.integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
@@ -857,8 +859,10 @@ async function synchronize(){
 }
 async function loadDashboard(day=state.week){
   const query=day?'?week='+encodeURIComponent(day):'';
-  state.dash=await api('dashboard'+query);
-  if(state.user?.role==='admin'&&state.session?.integrated&&canTab('directory'))state.directory=await api('directory');
+  const directory=state.user?.role==='admin'&&state.session?.integrated&&canTab('directory');
+  const [dash,users]=await Promise.all([api('dashboard'+query),directory?api('directory'):null]);
+  state.dash=dash;
+  if(directory)state.directory=users;
   state.week=state.dash.week;
 }
 async function loadWorker(){
@@ -871,7 +875,7 @@ async function refreshClockData(){
   if(!state.online||state.queue.length)return;
   try{await loadWorker();}catch(error){if(!error.network)throw error;state.online=false;}
 }
-async function useSession(user){
+async function useSession(user,planningDay){
   state.user=user;
   planningRequest++;
   state.plan=null;state.planWeek=null;state.planDay=null;state.planMode='worker';state.agendaProject=null;state.agendaWorker=null;state.selected=null;
@@ -879,8 +883,9 @@ async function useSession(user){
   state.documents=null;state.documentProject=null;state.documentPage=0;
   state.tab=user?.role==='admin'?['planning','week','agencies'].find(canTab):'week';
   state.workerTab=permitted('register')?'clock':'hours';
-  if(user&&user.role!=='worker')await loadDashboard();
-  if(state.tab==='planning')await refreshPlanning();
+  if(user&&user.role!=='worker'){
+    await Promise.all([loadDashboard(),state.tab==='planning'?refreshPlanning(planningDay,false):null]);
+  }
   render();
 }
 async function startApp(){
@@ -888,8 +893,9 @@ async function startApp(){
     state.session=await api('session');
     state.online=true;
     const query=new URLSearchParams(location.search);
-    const requestedWeek=query.get('week');
-    if(requestedWeek&&/^\d{4}-\d{2}-\d{2}$/.test(requestedWeek))state.week=requestedWeek;
+    const week=query.get('week');
+    const requestedWeek=week&&/^\d{4}-\d{2}-\d{2}$/.test(week)?week:undefined;
+    if(requestedWeek)state.week=requestedWeek;
     const hash=new URLSearchParams(location.hash.slice(1));
     const token=hash.get('inloggen');
     let user=state.session.user;
@@ -897,12 +903,9 @@ async function startApp(){
       history.replaceState(null,'',location.pathname+location.search);
       try{user=(await api('auth/redeem',{token})).user;}catch(error){toast(error.message,true);}
     }
-    await useSession(user);
-    if(user?.role==='admin'&&canTab('planning')&&query.get('tab')==='planning'){
-      state.tab='planning';
-      state.planWeek=requestedWeek||state.planWeek;
-      await refreshPlanning();
-      render();
+    const openPlanning=query.get('tab')==='planning';
+    await useSession(user,openPlanning?requestedWeek:undefined);
+    if(openPlanning&&user?.role==='admin'&&canTab('planning')){
       const project=query.get('project');
       if(project){
         state.requestedProject=state.plan?.projects?.some(row=>row.id===project)?project:null;
@@ -1600,7 +1603,7 @@ function planningBoardDay(week=planningMonday()){
 }
 let planningRequest=0;
 
-async function refreshPlanning(day=planningMonday()){
+async function refreshPlanning(day=planningMonday(),paint=true){
   const request=++planningRequest;
   const week=addDay(day,-((new Date(day).getUTCDay()+6)%7));
   if(state.user?.role==='worker'&&!state.online){
@@ -1619,7 +1622,7 @@ async function refreshPlanning(day=planningMonday()){
     if(state.worker.planning)state.worker.planning.messages=result.messages;
     await persist();
   }
-  render();
+  if(paint)render();
 }
 
 function planningNotes(messages){

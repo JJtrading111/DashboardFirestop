@@ -46,6 +46,39 @@ async function fixture(t){
  const assign=(userId,assignments,exceptions={},other={},status)=>send({action:'assign',userId,companyId:cid,assignments,exceptions,...other},status);
  return {admin,client,list,send,create,action,invite,second,assign,restart:async()=>{await app.close();app=start();}};
 }
+
+test('Verversen van Uren en Projecten blijft sessie- en bedrijfsgebonden en volgt wijzigingen',async t=>{
+ const {admin,client,second,action}=await fixture(t);
+ const first=await admin('/api/state?companyId='+cid);
+ const url='/api/state?companyId='+cid+'&workspaceRevision='+first.workspaceRevision;
+ assert.ok(first.workspaceRevision);
+ const check=await admin(url);
+ assert.equal(check.unchanged,true);assert.ok(!check.state);
+ await client()(url,undefined,401);
+ await client()('/api/steel/projects',undefined,401);
+ assert.equal((await admin('/api/state?companyId='+second+'&workspaceRevision='+first.workspaceRevision)).companyId,second);
+ await action(admin,'company.create',{name:'Wijziging'});
+ const changed=await admin(url);
+ assert.notEqual(changed.workspaceRevision,first.workspaceRevision);
+ assert.ok(changed.state.companies.some(c=>c.name==='Wijziging'));
+});
+
+test('Ingetrokken projecttoegang werkt door bij de eerstvolgende controle in dezelfde sessie',async t=>{
+ const {create,assign,invite}=await fixture(t);
+ const projects=await create(makeRole('Projectlijst',['menu.projects','menu.leads']));
+ const leads=await create(makeRole('Leadlijst',['menu.leads']));
+ const {who,id}=await invite(projects.id,'Projectlezer');
+ const first=await who('/api/state?companyId='+cid);
+ const url='/api/state?companyId='+cid+'&workspaceRevision='+first.workspaceRevision;
+ assert.equal((await who('/api/steel/projects')).viewer,id);
+ assert.equal((await who(url)).unchanged,true);
+ await assign(id,{[cid]:[leads.id]});
+ const next=await who(url);
+ assert.ok(next.state&&!next.unchanged);
+ assert.equal(can(next.state.users.find(u=>u.id===id),'menu.projects',cid),false);
+ await who('/api/steel/projects',undefined,403);
+ await who('/api/project-overview',undefined,403);
+});
 test('werkelijke rechten per bedrijf, gecombineerde rollen, controle vooraf, live blokkade en herstel na herstart',async t=>{
  const f=await fixture(t),{admin,list,create,invite,second,assign,action,send}=f;
  const roles=await list();

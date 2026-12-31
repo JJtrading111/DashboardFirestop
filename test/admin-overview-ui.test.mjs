@@ -123,7 +123,7 @@ test('the chief overview shows all company work and history through the real API
  await t.test('opening a company and returning preserves the global overview and its selection',async t=>{
   const f=await fixture(t);await f.global();await select(f,'period','all');await select(f,'type','note');await showCompanyCards(f);
   await f.card(f.south.id).locator('[data-action="admin-open-company"]').first().click();await f.page.waitForURL('**/#kanban');
-  assert.equal(await f.page.locator('#company-switch').inputValue(),f.south.id);await f.page.locator('[data-action="admin-return-overview"]').click();await f.page.waitForURL('**/#all-companies');
+  assert.equal(await f.page.locator('.admin-overview-return strong').innerText(),f.south.name);await f.page.locator('[data-action="admin-return-overview"]').click();await f.page.waitForURL('**/#all-companies');
   assert.equal(await filter(f,'period').inputValue(),'all');assert.equal(await filter(f,'type').inputValue(),'note');assert.equal(await f.page.locator('.admin-company-card').count(),3);assert.deepEqual(f.errors,[]);
  });
  await t.test('a late periodic refresh updates the view without losing the selected company, period or focused filter',async t=>{

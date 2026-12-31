@@ -194,16 +194,30 @@ export function latestLeadContact(state,leadId){
   }
   return latest;
 }
+// Tijdens één lijstberekening blijven de leads en hun laatste contact gelijk.
+// Bewaar deze index nooit over een wijziging, sessie of bedrijfswissel heen.
+export function indexLeadVisibility(state) {
+  const ids=new Set(state.leads.map(lead=>lead.id)),latest=new Map();
+  for(const list of [state.callLog,state.leadPickups])for(const entry of Array.isArray(list)?list:[]){
+    if(!entry)continue;
+    const at=Date.parse(entry.at);
+    if(Number.isFinite(at)&&at>(latest.get(entry.leadId)?.at??-Infinity))latest.set(entry.leadId,{at,entry});
+  }
+  return (leadId,companyId,userId,now=Date.now())=>visibleLead(state,leadId,companyId,userId,now,ids,latest);
+}
 export function isLeadVisibleToCompany(state, leadId, companyId, userId, now = Date.now()) {
+  return visibleLead(state,leadId,companyId,userId,now);
+}
+function visibleLead(state,leadId,companyId,userId,now,ids,latestIndex){
   const user = state?.users?.find(user => user.id === userId);
   if (!user || !state?.companies?.some(company => company.id === companyId) ||
-    !state?.leads?.some(lead => lead.id === leadId) ||
+    !(ids?ids.has(leadId):state?.leads?.some(lead => lead.id === leadId)) ||
     (hasCompanyScope(user)?!withinCompanyScope(user,companyId):user.companyId !== companyId && user.role !== 'hoofdbeheerder')) return false;
   const instant = now instanceof Date ? now.getTime() : typeof now === 'string' ? Date.parse(now) : now;
   if (!Number.isFinite(instant)) return false;
   const hours = Math.max(0, Number(state.settings?.cooldownHours) || 0);
   if (!hours) return true;
-  const latest=latestLeadContact(state,leadId),latestAt=latest?Date.parse(latest.at):-Infinity;
+  const latest=latestIndex?latestIndex.get(leadId)?.entry:latestLeadContact(state,leadId),latestAt=latest?Date.parse(latest.at):-Infinity;
   if (!latest || latest.companyId === companyId || latestAt + hours * HOUR <= instant) return true;
   const callbacks = state.workspaces?.[companyId]?.[leadId]?.callbacks;
   return Array.isArray(callbacks) && callbacks.some(callback => callback && !callback.done &&

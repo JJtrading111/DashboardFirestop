@@ -38,14 +38,37 @@ export function companyInstallationSummary(info){
   return `<section class="panel setup-overview"><div class="panel-head"><div><h2>Bedrijfsinrichting</h2><p>Bekijk de volledigheid en werk verder aan een concept.</p></div></div><div class="table-wrap"><table><thead><tr><th>Bedrijf</th>${Object.values(checkLabels).map(label=>`<th>${esc(label)}</th>`).join('')}<th>Inrichting</th></tr></thead><tbody>${(info.companies||[]).map(c=>`<tr><td><strong>${esc(c.name)}</strong></td>${Object.keys(checkLabels).map(key=>`<td><span class="setup-status ${c.checks[key]?'ok':'missing'}" title="${c.checks[key]?'Ingesteld':'Nog te controleren'}" aria-label="${c.checks[key]?'Ingesteld':'Nog te controleren'}">${c.checks[key]?'✓':'–'}</span></td>`).join('')}<td><button class="button secondary small" data-action="company-install" data-id="${esc(c.id)}">${c.draft?'Concept hervatten':'Inrichting openen'}</button></td></tr>`).join('')}${(info.drafts||[]).map(d=>`<tr class="setup-draft"><td><strong>${esc(d.name)}</strong><div class="muted">Concept · niet actief</div></td><td colspan="8">Nog niet beschikbaar voor offertes of calculaties.</td><td><button class="button secondary small" data-action="company-install" data-id="${esc(d.id)}">Concept hervatten</button></td></tr>`).join('')}</tbody></table></div></section>`;
 }
 
+// Deze dialoog staat buiten de dashboardweergave en blijft bij een gewone verversing open.
+let installation=null;
+export function reconcileCompanyInstallation(companies){
+  if(!installation)return;
+  const {existingId,dismiss}=installation;
+  if(!companies||(existingId&&!companies.some(company=>company.id===existingId)))dismiss();
+}
+
 export async function openCompanyInstallation({id,api,refresh,notify}){
-  if(document.querySelector('.company-installation-dialog'))return;
+  if(installation)return;
   const call=body=>api('/api/company-onboarding',{method:'POST',body});
-  let view=await call({action:'start',id:id||undefined}),d=view.data,step=Math.max(0,Math.min(steps.length-1,Number(d.step)||0)),busy=false,error='',note='',catalog=[],central=null,active=true;
-  const dialog=document.createElement('dialog');dialog.className='company-installation-dialog';dialog.setAttribute('aria-labelledby','installation-title');document.body.append(dialog);
+  let view,active=true;
+  const dialog=document.createElement('dialog');
+  installation={existingId:null,dismiss};
+  try{view=await call({action:'start',id:id||undefined});}
+  catch(error){dismiss();throw error;}
+  if(!active)return;
+  installation.existingId=view.existing?view.id:null;
+  let d=view.data,step=Math.max(0,Math.min(steps.length-1,Number(d.step)||0)),busy=false,error='',note='',catalog=[],central=null;
+  dialog.className='company-installation-dialog';
+  dialog.setAttribute('aria-labelledby','installation-title');
+  document.body.append(dialog);
   const request=(action,body={})=>call({action,id:view.id,...body});
   async function save(){d.step=step;view=await request('save',{revision:view.revision,data:d});d=view.data;}
-  async function close(){active=false;dialog.close();dialog.remove();await refresh();}
+  function dismiss(){
+    if(!active)return;
+    active=false;installation=null;
+    if(dialog.open)dialog.close();
+    dialog.remove();
+  }
+  async function close(){if(active){dismiss();await refresh();}}
   function useLogoInMail(){if(!view.existing&&d.profile.design.heading==="{bedrijf}"){d.profile.design.heading="{logo}\n{bedrijf}";d.profile.design.color=d.color;}}
   function companyFields(){return block('Bedrijf',`<div class="setup-grid">${input('Naam in het dashboard','name',d.name,'text','maxlength="120" required')}${Object.entries(labels).map(([key,label])=>input(label,'details.'+key,d.details[key],key==='email'?'email':'text','maxlength="500"')).join('')}</div>`);}
   function brandFields(){

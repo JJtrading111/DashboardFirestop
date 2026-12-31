@@ -305,8 +305,11 @@
   .offer-header-actions > button {position:absolute;top:14px;right:14px}
   .offer-detail .offer-wide-footer,.offer-wide-middle,.offer-wide-right,.offer-history-head,.offer-history-scroll {padding-inline:14px}
   .offer-edit-window {flex-wrap:wrap}
+  .offer-columns {grid-template-columns:minmax(0,1fr)}
+  .offer-documents {justify-content:flex-start}
+  .offer-footer-save {min-width:0}
+  .offer-footer-save [data-offers-message] {flex-basis:100%;overflow-wrap:anywhere}
 }
-@media(max-width:680px){.offer-columns{grid-template-columns:minmax(0,1fr)}.offer-documents{justify-content:flex-start}.offer-detail footer span{display:none}}
 
 .offer-customer-picker {width:min(540px,calc(100vw - 24px));max-height:85dvh;box-sizing:border-box;border:0;border-radius:14px;padding:24px;color:#14181f}
 .offer-customer-picker::backdrop {background:rgb(20 24 31 / 55%)}

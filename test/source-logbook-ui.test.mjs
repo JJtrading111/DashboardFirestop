@@ -88,7 +88,7 @@ test('the administrative source logbook works through the real API in Chrome', {
 
  await t.test('only the owner sees the administration entry and safe human-readable failed import details',async t=>{
   const f=await opened(t),entries=(await f.logbook()).entries,failed=entries.find(entry=>entry.id===f.failedJob.id),row=f.entry(failed.id);
-  assert.equal(await f.page.locator('.nav-group [data-route="logbook"]').count(),1);
+  assert.equal(await f.page.locator('#dashboard-sidebar [data-route="logbook"]').count(),1);
   assert.equal(await f.page.locator('#main h1').textContent(),'Logboek');
   assert.equal(failed.status,'failed');assert.equal(failed.processed,2);assert.equal(failed.total,10);assert.equal(failed.counts.created,2);
   assert.equal(failed.error.reason,'total_changed');assert.ok(failed.error.message&&failed.error.advice);
@@ -140,7 +140,7 @@ test('the administrative source logbook works through the real API in Chrome', {
   assert.equal(await f.page.locator('[data-logbook-filter="status"]').inputValue(),'queued');
   assert.equal(await f.page.locator('.logbook-entry').count(),1);assert.equal(await f.entry(f.failedJob.id).count(),0);
   const late=f.holdLogbook();await f.page.locator('[data-action="refresh-source-logbook"]').click();await late.started;
-  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('.nav-group [data-route="leads"]').click();const search=f.page.locator('#lead-search');await search.fill('Gedeeltelijk');
+  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('#dashboard-sidebar [data-route="leads"]').click();const search=f.page.locator('#lead-search');await search.fill('Gedeeltelijk');
   await search.evaluate(input=>{window.__logbookSearch=input;input.focus();input.setSelectionRange(3,7,'forward');});
   late.release();await late.done;await f.page.waitForTimeout(240);
   const current=await search.evaluate(input=>({same:input===window.__logbookSearch,value:input.value,focused:document.activeElement===input,start:input.selectionStart,end:input.selectionEnd}));
@@ -166,9 +166,9 @@ test('the administrative source logbook works through the real API in Chrome', {
   await f.page.locator('#login-form input[name="email"]').fill(seller.email);await f.page.locator('#auth-password').fill(password);
   await f.page.locator('#login-form button[type="submit"]').click();await f.page.locator('.profile-button').waitFor({state:'visible'});
   late.release();await late.done;await f.page.waitForTimeout(80);
-  assert.equal(await f.page.locator('.nav-group [data-route="logbook"]').count(),0);assert.equal(await f.page.locator('.logbook-entry').count(),0);
+  assert.equal(await f.page.locator('#dashboard-sidebar [data-route="logbook"]').count(),0);assert.equal(await f.page.locator('.logbook-entry').count(),0);
   assert.equal(await f.page.locator('#login-form').count(),0,'An older response must not sign out the replacement session');
-  assert.equal(await f.page.locator('.profile-button').getAttribute('aria-label').then(value=>value.includes('verkoper')),true);assert.deepEqual(f.errors,[]);
+  assert.equal(await f.page.locator('.profile-button').getAttribute('aria-label'),'Account van Testgebruiker, Verkoper');assert.deepEqual(f.errors,[]);
  });
  await t.test('an acknowledged administrative retry cannot install owner state after session expiry and seller login',async t=>{
   const f=await opened(t),seller=await f.addLogin('verkoper'),write=f.gate();
@@ -178,13 +178,13 @@ test('the administrative source logbook works through the real API in Chrome', {
   await f.page.locator('#login-form input[name="email"]').fill(seller.email);await f.page.locator('#auth-password').fill(password);
   await f.page.locator('#login-form button[type="submit"]').click();await f.page.locator('.profile-button').waitFor({state:'visible'});
   write.release();await write.done;await f.page.waitForTimeout(100);
-  assert.equal(await f.page.locator('.profile-button').getAttribute('aria-label').then(value=>value.includes('verkoper')),true);
-  assert.equal(await f.page.locator('.nav-group [data-route="logbook"]').count(),0);assert.equal(await f.page.locator('.logbook-entry').count(),0);
+  assert.equal(await f.page.locator('.profile-button').getAttribute('aria-label'),'Account van Testgebruiker, Verkoper');
+  assert.equal(await f.page.locator('#dashboard-sidebar [data-route="logbook"]').count(),0);assert.equal(await f.page.locator('.logbook-entry').count(),0);
   assert.equal(await f.page.locator('#login-form').count(),0);assert.equal(f.actions.length,1);assert.deepEqual(f.errors,[]);
  });
  for(const role of ['bedrijfsbeheerder','verkoper'])await t.test(role+' cannot see the menu or obtain source logs through the API',async t=>{
   const f=await fixture(t,{role});await f.open();
-  assert.equal(await f.page.locator('.nav-group [data-route="logbook"]').count(),0);
+  assert.equal(await f.page.locator('#dashboard-sidebar [data-route="logbook"]').count(),0);
   assert.equal(await f.page.locator('.logbook-entry').count(),0);
   assert.equal((await f.dispatch('/api/source-logbook',{headers:{cookie:f.cookie}})).status,403);
   assert.equal((await f.page.locator('#main').innerText()).includes(sourcePassword),false);assert.deepEqual(f.errors,[]);

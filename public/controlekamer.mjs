@@ -76,8 +76,9 @@ function actionRows(data){
  rows.push(...of('logbook').map(row=>({...row,buttons:action(row)})),...of('report').map(row=>({...row,buttons:action(row)})));
  if(signals.length)rows.push({id:'callback-signals',title:plural(sum(signals),'terugbelsignaal zonder afspraak','terugbelsignalen zonder afspraak'),text:signals.map(row=>row.text).join(' · '),buttons:buttonGroup(signals,true)});
  if(pipeline.length){
-  const title=data.pipeline.newCount?plural(data.pipeline.newCount,'lead in kolom Nieuw','leads in kolom Nieuw'):plural(sum(pipeline),'lead in de eerste kolom','leads in de eerste kolom');
-  rows.push({id:'pipeline-new',title,text:share(data.pipeline.newPercent)+' van de pijplijn staat nog op Nieuw',buttons:pipeline.map(row=>
+  // De sectie Nu doen werkt ook als Pijplijn voor deze gebruiker uitstaat.
+  const title=data.pipeline?.newCount?plural(data.pipeline.newCount,'lead in kolom Nieuw','leads in kolom Nieuw'):plural(sum(pipeline),'lead in de eerste kolom','leads in de eerste kolom');
+  rows.push({id:'pipeline-new',title,text:data.pipeline?share(data.pipeline.newPercent)+' van de pijplijn staat nog op Nieuw':'Bekijk de eerste kolom per bedrijf.',buttons:pipeline.map(row=>
    '<button type="button" class="ck-cta" data-action="ck-action" data-kind="kanban" data-column-id="'+escape(row.columnId)+'" data-company-id="'+escape(row.companyId)+'">'+dot(row.color)+escape(row.text)+' '+format(row.count)+icon('arrow')+'</button>').join('')});
  }
  if(deadlines.length)rows.push({id:'preparations-overdue',title:plural(sum(deadlines),'offerte te laat','offertes te laat'),text:deadlines.map(row=>row.text).join(', '),buttons:action({kind:'preparations'},'Open Nieuw')});

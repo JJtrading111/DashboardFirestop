@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isLeadVisibleToCompany,reportRows,callEligibility} from '../public/model.mjs';
+import {indexLeadVisibility,isLeadVisibleToCompany,reportRows,callEligibility} from '../public/model.mjs';
 import {buildCallReport} from '../public/call-report.mjs';
 
 const HOUR=3600000,NOW=Date.parse('2026-11-26T10:00:00.000Z');
@@ -15,6 +15,17 @@ function fixture(){
   workspaces:{},callLog:[{id:'call-a',leadId:'lead',companyId:'a',userId:'a1',userName:'Verkoper A',at:new Date(NOW-HOUR).toISOString()}],settings:{cooldownHours:48},feed:[]};
 }
 const visible=(state,companyId,userId,now=NOW,leadId='lead')=>isLeadVisibleToCompany(state,leadId,companyId,userId,now);
+
+test('Eenmalige leadindex gebruikt dezelfde belblokkade en bedrijfsrechten als losse controles',()=>{
+ const s=fixture();
+ s.leadPickups=[{leadId:'lead',companyId:'b',at:s.callLog[0].at},
+  {leadId:'other',companyId:'a',at:'invalid'},{leadId:'other',companyId:'b',at:new Date(NOW).toISOString()}];
+ s.workspaces.b={lead:workspace({callbacks:[{assigneeId:'b1',dueAt:new Date(NOW).toISOString()}]})};
+ const check=indexLeadVisibility(s);
+ for(const id of ['lead','other','missing'])for(const cid of ['a','b','missing'])
+  for(const uid of ['a1','b1','b2','chief','missing'])for(const time of [NOW,NOW+48*HOUR])
+   assert.equal(check(id,cid,uid,time),visible(s,cid,uid,time,id));
+});
 
 test('a calling company and its colleagues retain the lead while other companies cannot see it without materializing workspaces',()=>{
  const state=fixture(),before=structuredClone(state);

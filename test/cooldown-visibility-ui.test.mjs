@@ -121,10 +121,34 @@ test('foreign cooldown projects disappear from company worklists while personal 
   await f.navigate('reports');assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false);assert.deepEqual(f.errors,[]);
  });
 
+ async function switchCompany(f,id){
+  await f.navigate('team');
+  await f.page.locator('[data-company-card="'+id+'"] [data-action="switch-company"]').click();
+  await f.page.locator('.selected[data-company-card="'+id+'"]').waitFor();
+ }
  await t.test('chief oversight remains complete while company worklists follow the selected firm visibility',async t=>{
   const f=await fixture(t,{actor:'owner'}),all=await f.snapshot(f.people.owner);assert.ok(all.leads.some(lead=>lead.id===f.lead.id));
-  await f.navigate('dashboard');assert.equal(await f.page.locator('.controlekamer').count(),1);assert.ok((await f.page.locator('#main').innerText()).includes(hiddenTitle));
-  for(const route of ['leads','kanban','calls']){await f.navigate(route);if(route==='kanban'){const board=f.page.locator('[data-kanban-board="'+f.companyB.id+'"]');assert.ok(await board.locator('[data-id="'+f.lead.id+'"]').count(),'The head administrator can see the lead on the company board during the lock');await f.page.locator('[data-action="admin-open-company"][data-company-id="'+f.companyB.id+'"]').click();await f.page.locator('#company-switch').waitFor();}else await f.page.locator('#company-switch').selectOption(f.companyB.id);await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);assert.equal(await hasLead(f),0,route);assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false,route);}
+  const owner=f.people.owner;
+  const enabled=await f.dispatch('/api/controlekamer',{method:'POST',headers:owner.headers,body:{changes:[{id:owner.user.id,expected:[],sections:['timeline']}]}});
+  assert.equal(enabled.status,200,enabled.bytes.toString());
+  await f.navigate('dashboard');
+  await f.page.locator('.controlekamer').waitFor();
+  await f.page.locator('[data-ck-section="timeline"]').getByText(hiddenTitle,{exact:false}).first().waitFor();
+  await f.navigate('leads');
+  const lead=f.page.locator('#main .lead-title[data-id="'+f.lead.id+'"]');
+  assert.equal(await lead.count(),1);
+  assert.equal(await lead.getAttribute('data-company-id'),'c-noord');
+  await f.navigate('kanban');
+  const board=f.page.locator('[data-kanban-board="'+f.companyB.id+'"]');
+  assert.ok(await board.locator('[data-id="'+f.lead.id+'"]').count(),'The head administrator can see the lead on the company board during the lock');
+  await f.page.locator('[data-action="admin-open-company"][data-company-id="'+f.companyB.id+'"]').click();
+  await f.page.getByRole('button',{name:'Alle bedrijfsborden'}).waitFor();
+  assert.equal(await hasLead(f),0);
+  assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false);
+  await f.navigate('calls');
+  const calls=f.page.locator('.cl-row').filter({hasText:f.companyB.name});
+  await calls.filter({hasText:visibleTitle}).first().waitFor();
+  assert.equal(await calls.filter({hasText:hiddenTitle}).count(),0);
   assert.deepEqual(f.errors,[]);
  });
 
@@ -132,11 +156,11 @@ test('foreign cooldown projects disappear from company worklists while personal 
   const f=await fixture(t,{actor:'owner'}),menu=f.page.locator('.sidebar [data-route="seller-overview"]');
   assert.equal(await menu.count(),1);await f.page.getByRole('button',{name:'Beheer',exact:true}).click();await menu.click();await f.page.waitForURL('**/#seller-overview');assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
   assert.ok(await hasLead(f)>0,'The calling company keeps its project in the seller layout');assert.equal(await f.page.locator('.controlekamer').count(),0);
-  await f.page.locator('#company-switch').selectOption(f.companyB.id);await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);
+  await switchCompany(f,f.companyB.id);await f.navigate('seller-overview');await f.page.waitForFunction(id=>!document.querySelector('#main [data-action="open-lead"][data-id="'+id+'"]'),f.lead.id);
   assert.equal((await f.page.locator('#main').innerText()).includes(hiddenTitle),false);assert.equal(await f.page.locator('#main h1').innerText(),'Elke kans in beeld.');
-  await f.page.locator('#company-switch').selectOption('c-noord');await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').first().waitFor({state:'visible'});
+  await switchCompany(f,'c-noord');await f.navigate('seller-overview');await f.page.locator('#main [data-action="open-lead"][data-id="'+f.lead.id+'"]').first().waitFor({state:'visible'});
   assert.equal((await f.snapshot(f.people.owner)).users.find(user=>user.id===f.people.owner.user.id).role,'hoofdbeheerder');
-  await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('.sidebar button[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Alles in één oogopslag');assert.deepEqual(f.errors,[]);
+  await f.page.locator('.sidebar .brand[data-route="dashboard"]').click();await f.page.locator('.controlekamer').waitFor({state:'visible'});assert.equal(await f.page.locator('#main h1').innerText(),'Controlekamer');assert.deepEqual(f.errors,[]);
  });
 
  await t.test('sellers and company managers cannot see or directly open the chief seller-overview route',async t=>{

@@ -14,9 +14,15 @@ export function steelHourStores(dataDir,scheduledProjects,drawingAccess,budgetFo
     const planningBudget=budgetForCompany?.(cid);
     const service=urenHandler(dir,{steel:true,planningBudget,drawings:drawingAccess?.(cid),scheduledProjects:scheduledProjects && (()=>scheduledProjects(cid))}),sql=service.steelDb;
     const users=rows=>rows.map(u=>({...u,urenAgency:null})).filter(u=>u.urenRole!=='agency');
+    const usedMinutes=`sum(coalesce((SELECT c.minutes FROM correcties c WHERE c.registration_id=r.id AND c.status='approved'
+      ORDER BY c.decided DESC,c.id DESC LIMIT 1),r.work_minutes))`;
+    const groupHours=sql.prepare(`SELECT r.project_id AS project, ${usedMinutes} AS minutes
+      FROM registraties r WHERE r.stop_server IS NOT NULL AND r.demo=0
+        AND r.project_id IN (SELECT value FROM json_each(?)) GROUP BY r.project_id`);
     const api={metrics:service.metrics,plannedMinutes:service.plannedMinutes,serve:(req,res,url,origin,session,rows)=>service.serve(req,res,url,origin,session,users(rows)),
       hasWork:uid=>!!sql.prepare('SELECT 1 FROM planning_diensten WHERE user_id=? LIMIT 1').get(uid),
-      used:jid=>sql.prepare(`SELECT coalesce(sum(coalesce((SELECT c.minutes FROM correcties c WHERE c.registration_id=r.id AND c.status='approved' ORDER BY c.decided DESC,c.id DESC LIMIT 1),r.work_minutes)),0) AS n
+      usedByProject:ids=>new Map(groupHours.all(JSON.stringify(ids)).map(row=>[row.project,row.minutes])),
+      used:jid=>sql.prepare(`SELECT coalesce(${usedMinutes},0) AS n
         FROM registraties r WHERE r.project_id=? AND r.stop_server IS NOT NULL AND r.demo=0`).get(jid).n,
       plan(job,p,member,rows,fail){
         const date=String(p.day||'');

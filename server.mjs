@@ -21,7 +21,7 @@ import {promisify} from 'node:util';
 import {mkdirSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,isLeadVisibleToCompany,hasCompanyScope,withinCompanyScope,visibleCompanyIds,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner,navigationSections,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles} from './public/model.mjs';
+import {callOutcomeNames,createDemoState,getWorkspace,recordCall,transferUser,indexLeadVisibility,isLeadVisibleToCompany,hasCompanyScope,withinCompanyScope,visibleCompanyIds,accessAreas,hasSectionAccess,hasAccessRestrictions,isAccessOwner,navigationSections,orderedNavigation,hasRouteAccess,isNavigationAdmin,dashboardRoles} from './public/model.mjs';
 import {normalizeBouwberichtenFilterUrl} from './public/bouwberichten-filters.mjs';
 import {createScraperBroker} from './scraper/broker.mjs';
 import {effectiveLeadContact,hasLeadContact,contactFingerprint,partyContact} from './public/selected-contact.mjs';
@@ -216,7 +216,8 @@ export function createApp(options={}){
   db.exec('ALTER TABLE invitations ADD COLUMN all_company_ids TEXT');
  const roleManagement=createRoleManagement({db,fail});
  const readState=()=>{const s=JSON.parse(db.prepare('SELECT json FROM app_state WHERE id=1').get().json);s.settings.cooldownUnit=s.settings.cooldownUnit==='days'?'days':'hours';const credentials=new Map(db.prepare('SELECT source_id,enabled FROM source_import_credentials').all().map(row=>[row.source_id,row])),statuses=new Map(db.prepare('SELECT * FROM source_import_status').all().map(row=>[row.source_id,row]));for(const source of s.sources){const credential=credentials.get(source.id),status=statuses.get(source.id);source.provider=sourceProvider(source);source.filterUrl??='';source.filterParameters??=[];source.filterSummary??='';source.importConfigured=!source.deleted&&!!credential;source.importEnabled=source.importConfigured&&!!credential.enabled;source.lastImportAt=status?.last_import_at??null;source.lastImportCounts=status?.counts_json?JSON.parse(status.counts_json):null;source.lastImportError=status?.last_error??null;source.enabled=source.importEnabled&&!!source.lastImportAt;}return roleManagement.enrich(s);};
- const writeState=s=>{const copy={...s,invitations:[],users:s.users.map(({rbac,...rest})=>rest)};db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(copy));};
+ let stateGeneration=randomUUID();
+ const writeState=s=>{stateGeneration=randomUUID();const copy={...s,invitations:[],users:s.users.map(({rbac,...rest})=>rest)};db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(copy));};
  const transaction=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}};
  const customerStore=createCustomerStore({db,transaction,fail,text});
  const dvProducts=createDvProducts({db,transaction,fail,text});
@@ -342,12 +343,13 @@ export function createApp(options={}){
   else if(creator&&hasAccessRestrictions(creator))fail(410,'Vraag het beheeraccount om een nieuwe uitnodigingslink.');
   return row;
  }
- function cookieSession(req){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=readState().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
+ function cookieSession(req,load=readState){const raw=req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith('bouw_session='))?.slice(13);if(!raw||!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;const session=db.prepare('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?').get(digest(raw),Date.now());if(!session)return null;const user=load().users.find(u=>u.id===session.user_id&&u.status==='actief');return user?{...session,user}:null;}
  function sessionBody(session){return {authenticated:true,user:publicUser(session.user),csrfToken:session.csrf,...(temporaryPassword(session.user.id)?{passwordChangeRequired:true}:{})};}
  function temporaryPassword(userId){return db.prepare('SELECT * FROM temporary_passwords WHERE user_id=?').get(userId);}
  function newSession(user,{rememberMe=false}={}){const raw=token(),csrf=token(),now=Date.now(),duration=rememberMe?REMEMBERED_SESSION_AGE:SESSION_AGE;db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(now);db.prepare('INSERT INTO sessions(token_hash,user_id,csrf,created_at,expires_at) VALUES(?,?,?,?,?)').run(digest(raw),user.id,csrf,now,now+duration);return{raw,csrf,user,cookieMaxAge:rememberMe?duration/1000:null};}
  function setCookie(res,raw,{maxAge=null,remove=false}={}){const persistence=remove?'; Max-Age=0':maxAge===null?'':`; Max-Age=${maxAge}`;res.setHeader('Set-Cookie',`bouw_session=${raw}; Path=/; HttpOnly; SameSite=Lax${persistence}${secureCookies?'; Secure':''}`);}
- function authorized(req){const session=cookieSession(req);if(!session)fail(401,'Meld je aan om verder te gaan.');return session;}
+ function requireSession(session){if(!session)fail(401,'Meld je aan om verder te gaan.');return session;}
+ function authorized(req){return requireSession(cookieSession(req));}
  function checkOrigin(req){const origin=req.headers.origin;if(!origin){if(req.headers['sec-fetch-site']==='cross-site')fail(403,'Dit verzoek is niet toegestaan.');return;}const expected=canonicalOrigin?.origin??`${secureCookies?'https':'http'}://${req.headers.host}`,host=req.headers.host?.toLowerCase(),aliasHost=aliasOrigins.get(origin);
   if(origin===expected&&(!aliasOrigins.size||host===canonicalOrigin.host)||aliasHost&&host===aliasHost)return;
   fail(403,'Dit verzoek is niet toegestaan.');
@@ -362,7 +364,7 @@ export function createApp(options={}){
    return i.companyIds.every(id=>role?.inviteCompanies?.includes(id)??(role?.invite&&actor.companyId===id));
   });
   if(actor.rbac) view.state.roleLabels=Object.fromEntries(roleManagement.config().roles.map(r=>[r.id,r.name]));
-  view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen');
+  view.state.canSteelRequest=steel.allowed(actor,view.companyId,'aanvragen',s);
   const callSummary=callList.summary(actor,s);
   if(callSummary)view.state.myCallList=callSummary;
   view.state.preparationAttention=steel.preparationAttention(actor);
@@ -376,10 +378,10 @@ export function createApp(options={}){
       const account=s.users.find(candidate=>candidate.id===user.id);
       if(!account)continue;
       user.steelPermissions=view.state.companies.map(company=>({
-        company:company.name,tasks:tasks.filter(task=>steel.allowed(account,company.id,task))
+        company:company.name,tasks:tasks.filter(task=>steel.allowed(account,company.id,task,s))
       })).filter(entry=>entry.tasks.length);
       // Bedrijven waarvoor deze gebruiker mag calculeren; sturen de pagina Gebruikers aan.
-      user.calcCompanies=steel.calcCompanies(account).filter(id=>view.state.companies.some(c=>c.id===id));
+      user.calcCompanies=steel.calcCompanies(account,s).filter(id=>view.state.companies.some(c=>c.id===id));
     }
   }
   if(actor.role==='hoofdbeheerder'&&isNavigationAdmin(actor)&&hasRouteAccess(actor,'team'))view.state.companyInstallation=onboarding.list(actor);
@@ -513,7 +515,7 @@ export function createApp(options={}){
   // Transferred owners remain as anonymous historical labels; never expose their new company or email.
   for(const historicId of referenced)if(!selfOnly&&!own.some(u=>u.id===historicId)){const original=s.users.find(u=>u.id===historicId);own.push({id:historicId,name:original?.name||'Voormalige medewerker',email:'',companyId:null,role:'verkoper',status:'historisch'});}
   const latest=new Map();for(const call of s.callLog){const old=latest.get(call.leadId);if(!old||Date.parse(call.at)>Date.parse(old.at))latest.set(call.leadId,call);}
-  const now=Date.now(),visibleLeads=s.leads.filter(lead=>leadInScope(s,actor,cid,lead.id)&&isLeadVisibleToCompany(s,lead.id,cid,actor.id,now)),visibleIds=new Set(visibleLeads.map(lead=>lead.id)),hiddenIds=new Set(s.leads.filter(lead=>!visibleIds.has(lead.id)).map(lead=>lead.id));
+  const now=Date.now(),visible=indexLeadVisibility(s),visibleLeads=s.leads.filter(lead=>leadInScope(s,actor,cid,lead.id)&&visible(lead.id,cid,actor.id,now)),visibleIds=new Set(visibleLeads.map(lead=>lead.id)),hiddenIds=new Set(s.leads.filter(lead=>!visibleIds.has(lead.id)).map(lead=>lead.id));
   const ownWorkspace=Object.fromEntries(Object.entries(s.workspaces[actor.companyId]||{}).filter(([id])=>leadInScope(s,actor,cid,id))),metadata=lead=>({id:lead.id,source:lead.source,...(Array.isArray(lead.sourceIds)?{sourceIds:[...lead.sourceIds]}:{}),createdAt:lead.createdAt});
   const callSummary=call=>Object.fromEntries(['id','at','userId','userName','outcome'].filter(key=>Object.hasOwn(call,key)).map(key=>[key,call[key]]));
   const scopedWorkspace=Object.fromEntries(Object.entries(ownWorkspace).map(([leadId,w])=>[leadId,hiddenIds.has(leadId)?{ownerId:w.ownerId||null,...(w.formerOwner?{formerOwner:w.formerOwner}:{}),commitment:!!w.commitment,calculation:!!w.calculation,commitmentAt:w.commitmentAt??null,calculationAt:w.calculationAt??null,calls:(w.calls||[]).map(callSummary),notes:[],callbacks:[]}:w]));
@@ -1078,14 +1080,21 @@ export function createApp(options={}){
  async function body(req,maxBytes=65536){if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'Gebruik een JSON-verzoek.');let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>maxBytes)fail(413,'Dit verzoek is te groot.');chunks.push(chunk);}let parsed;try{parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))||'{}');}catch{fail(400,'Het verzoek bevat ongeldige gegevens.');}if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')fail(400,'Het verzoek bevat ongeldige gegevens.');return parsed;}
  const handler=async(req,res)=>{try{
   const url=new URL(req.url,'http://localhost');
+  // Alleen voor opeenvolgende synchrone controles binnen dit verzoek. Na een
+  // await blijven mutaties de sessie en rechten opnieuw uit de database lezen.
+  let initialSession,initialState;
+  const snapshot=()=>initialState??=readState();
   // Temporary credentials authorize only choosing a permanent password, never app data or integrations.
   if(url.pathname.startsWith('/api/')||url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
-   const pendingSession=cookieSession(req),pending=pendingSession&&temporaryPassword(pendingSession.user.id);
+   const reuse=url.pathname.startsWith('/uren/')||url.pathname==='/uren'||
+     req.method==='GET'&&['/api/session','/api/state','/api/steel/projects','/api/project-overview'].includes(url.pathname);
+   const pendingSession=cookieSession(req,reuse?snapshot:readState),pending=pendingSession&&temporaryPassword(pendingSession.user.id);
+   if(reuse)initialSession=pendingSession;
    if(pending&&!['/api/session','/api/auth/logout','/api/auth/change-password','/api/auth/login'].includes(url.pathname))fail(403,'Kies eerst een eigen wachtwoord.');
   }
   const steelHoursMatch=/^\/uren\/bedrijf\/([a-zA-Z0-9_-]+)\/(.*)$/.exec(url.pathname);
   if(steelHoursMatch){
-    headers(res,true);const session=authorized(req),cid=steelHoursMatch[1],s=readState();
+    headers(res,true);const session=requireSession(initialSession),cid=steelHoursMatch[1],s=snapshot();
     const user=session.user,rights=hoursRights(user,cid);
     if(!s.companies.some(c=>c.id===cid)||!withinCompanyScope(user,cid)||
       (user.rbac?!rights:!hasRouteAccess(user,'uren')||!isAccessOwner(user)&&!user.urenRole||!hasCompanyScope(user)&&user.role!=='hoofdbeheerder'&&user.companyId!==cid))fail(403,'Geen toegang tot deze urenwerkplek.');
@@ -1102,7 +1111,7 @@ export function createApp(options={}){
   }
   if(url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
    headers(res,true);
-   const session=cookieSession(req);
+   const session=initialSession;
    if(!session && req.method==='GET' && ['/uren','/uren/'].includes(url.pathname)){res.writeHead(302,{Location:'/login#uren'});res.end();return;}
    if(!session)fail(401,'Meld je aan om verder te gaan.');
    if(session.user.rbac?!hoursCompany(session.user):!hasRouteAccess(session.user,'uren')||!isAccessOwner(session.user)&&!session.user.urenRole)fail(403,'Je hebt geen toegang tot Uren.');
@@ -1114,7 +1123,7 @@ export function createApp(options={}){
    if(url.pathname==='/uren/'&&req.method==='GET'){
     res.setHeader('Content-Type','text/html; charset=utf-8');res.end(dashboardHTML);return;
    }
-   const directory=readState();
+   const directory=snapshot();
    if(url.pathname==='/uren/api/directory'){
     const owner=isAccessOwner(session.user);
     if(session.user.rbac){
@@ -1372,6 +1381,10 @@ export function createApp(options={}){
     requireSection(authorized(req).user,'dv-products');
     return json(res,200,remove?dvProducts.archive(id,input.version):dvProducts.save(input));
    }
+   if(url.pathname==='/api/steel/projects'&&req.method==='GET'){
+    const session=requireSession(initialSession);
+    return json(res,200,{viewer:session.user.id,csrfToken:session.csrf,...steel.projectList(session.user,snapshot())});
+   }
    if(url.pathname.startsWith('/api/steel/')){
     const session=authorized(req);
     if(url.pathname==='/api/steel/state'&&req.method==='GET'){
@@ -1424,9 +1437,9 @@ export function createApp(options={}){
     fail(404,'Deze functie bestaat niet.');
    }
    if(url.pathname==='/api/project-overview'&&req.method==='GET'){
-    const actor=authorized(req).user;
+    const actor=requireSession(initialSession).user;
     if(!hasRouteAccess(actor,'projects'))fail(403,'Je hebt geen toegang tot projecten.');
-    return json(res,200,{rows:steel.projectOverview(actor,readState()).filter(row=>row.canSeeResult)});
+    return json(res,200,{rows:steel.projectOverview(actor,snapshot()).filter(row=>row.canSeeResult)});
    }
    if(['/api/notifications','/api/notifications/settings','/api/notifications/preview'].includes(url.pathname)){
     const session=authorized(req),settings=url.pathname.endsWith('/settings'),preview=url.pathname.endsWith('/preview');
@@ -1502,7 +1515,7 @@ export function createApp(options={}){
     if(match&&!match[2]&&req.method==='POST'){csrf(req,session);return json(res,200,bugs.update(match[1],actor,await body(req)));}
     fail(404,'Deze functie bestaat niet.');
    }
-   if(req.method==='GET'&&url.pathname==='/api/session'){const session=cookieSession(req);return json(res,200,session?sessionBody(session):{authenticated:false});}
+   if(req.method==='GET'&&url.pathname==='/api/session'){const session=initialSession;return json(res,200,session?sessionBody(session):{authenticated:false});}
    const leadImageRoute=/^\/api\/lead-images\/(lead-[0-9a-f-]{36})$/.exec(url.pathname);
    if(leadImageRoute&&['GET','HEAD'].includes(req.method)){
     const session=authorized(req);requireSection(session.user,'leads');const directory=readState();if(hasCompanyScope(session.user)){if(!directory.companies.some(c=>withinCompanyScope(session.user,c.id)&&leadInScope(directory,session.user,c.id,leadImageRoute[1])&&isLeadVisibleToCompany(directory,leadImageRoute[1],c.id,session.user.id)))fail(404,'Lead niet beschikbaar.');}else requireVisibleLead(directory,leadImageRoute[1],session.user);const image=db.prepare('SELECT mime,bytes,version FROM lead_images WHERE lead_id=?').get(leadImageRoute[1]);
@@ -1539,7 +1552,22 @@ export function createApp(options={}){
     const input=await body(req,32768);
     return json(res,200,saveControlekamer(authorized(req).user,input?.changes));
    }
-   if(req.method==='GET'&&url.pathname==='/api/state'){const session=authorized(req),s=readState();const requested=url.searchParams.get('companyId');if(requested&&!withinCompanyScope(session.user,requested))fail(403,'Dit bedrijf is niet toegewezen.');return json(res,200,scoped(s,session.user,requested||session.user.companyId));}
+   if(req.method==='GET'&&url.pathname==='/api/state'){
+    const {user}=requireSession(initialSession),s=snapshot(),requested=url.searchParams.get('companyId');
+    if(requested&&!withinCompanyScope(user,requested))fail(403,'Dit bedrijf is niet toegewezen.');
+    const cid=requested||user.companyId;
+    // Geen gedeelde gebruikerscache. De sessie, actuele rol en bedrijfskeuze
+    // worden altijd gecontroleerd, ook als de grote leadlijst niet wijzigt.
+    const stamp=company=>digest(JSON.stringify([stateGeneration,db.prepare('PRAGMA data_version').get().data_version,
+      roleManagement.config().revision,user,company]));
+    const since=url.searchParams.get('workspaceRevision');
+    if(since&&since===stamp(cid)){
+     return json(res,200,{unchanged:true,preparationAttention:steel.preparationAttention(user),
+       documentAlerts:userDossiers.alerts(user,s)});
+    }
+    const result=scoped(s,user,cid);
+    return json(res,200,{...result,workspaceRevision:stamp(result.companyId)});
+   }
    if(req.method==='GET'&&url.pathname==='/api/source-logbook'){
     const session=authorized(req);if(!hasRouteAccess(session.user,'logbook'))fail(403,'Je hebt geen toegang tot dit onderdeel.');rate(`source-logbook:${session.user.id}`,120,60000);
     return json(res,200,scraperBroker.logbook({status:url.searchParams.get('status')||'all',sourceId:url.searchParams.get('sourceId')||'',limit:Number(url.searchParams.get('limit')||20),offset:Number(url.searchParams.get('offset')||0)}));

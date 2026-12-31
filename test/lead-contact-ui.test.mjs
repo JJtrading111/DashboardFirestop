@@ -55,7 +55,7 @@ test('company contact details work with the shared lead draft in a real browser'
    if(gate){gate.started();await gate.released;}
    await intercepted.fulfill({status:response.status,headers:response.headers,body:response.bytes});
   });
-  const open=async()=>{const button=page.locator('#main [data-action="open-lead"][data-id="'+lead.id+'"]').first();if(mobile){await button.focus();await page.keyboard.press('Enter');}else await button.click();await page.locator('.workbook-contact-person').waitFor({state:'visible'});};
+  const open=async(companyId='c-noord')=>{const button=page.locator('#main [data-action="open-lead"][data-company-id="'+companyId+'"][data-id="'+lead.id+'"]').first();if(mobile){await button.focus();await page.keyboard.press('Enter');}else await button.click();await page.locator('.workbook-contact-person').waitFor({state:'visible'});};
   await page.goto(origin+'/#leads');await page.locator('#lead-search').waitFor({state:'visible'});await open();
   return{page,lead,other,action,snapshot,actions,errors,open,
    gate(mode='hold'){let start,release,timer;const started=new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('Contact save did not reach the backend')),5000);start=()=>{clearTimeout(timer);resolve();};});
@@ -116,7 +116,7 @@ test('company contact details work with the shared lead draft in a real browser'
  });
  await t.test('a contact stays within the selected company and a different company has its own fields',async t=>{
   const f=await fixture(t,{initialContact:contact});await f.page.getByRole('button',{name:'Lead sluiten',exact:true}).click();
-  await f.page.locator('#company-switch').selectOption(f.other.id);await f.page.waitForFunction(name=>document.querySelector('.page-footer')?.textContent.includes(name),f.other.name);await f.open();
+  await f.open(f.other.id);
   await assertValues(f,{contactName:'',contactEmail:'',contactPhone:''});assert.equal(await f.page.locator('[data-contact-person-links] a').count(),0);
   const own={contactName:'Andere contactpersoon',contactEmail:'',contactPhone:'020 555 0000'};await fill(f,own);await saved(f);
   const state=await f.snapshot();for(const [name,value]of Object.entries(contact))assert.equal(state.workspaces['c-noord'][f.lead.id][name],value);

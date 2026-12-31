@@ -47,7 +47,7 @@ test('a company can select another involved party as the lead contact through th
    const r=gate?.mode==='reject'?{status:503,headers:{'content-type':'application/json'},bytes:Buffer.from(JSON.stringify({error:'Contact tijdelijk niet opgeslagen. Probeer het opnieuw.'}))}:await dispatch(url.pathname+url.search,{method:request.method(),headers:await request.allHeaders(),bytes});
    if(gate){gate.started();await gate.released;}await intercepted.fulfill({status:r.status,headers:r.headers,body:r.bytes});
   });
-  const open=async()=>{const button=page.locator('#main [data-action="open-lead"][data-id="'+lead.id+'"]').first();await button.focus();await page.keyboard.press('Enter');await page.locator('.workbook-drawer').waitFor({state:'visible'});await page.locator('[data-lead-parties]').evaluate(details=>details.open=true);};
+  const open=async(companyId='c-noord')=>{const button=page.locator('#main [data-action="open-lead"][data-company-id="'+companyId+'"][data-id="'+lead.id+'"]').first();await button.focus();await page.keyboard.press('Enter');await page.locator('.workbook-drawer').waitFor({state:'visible'});await page.locator('[data-lead-parties]').evaluate(details=>details.open=true);};
   await page.goto(origin+'/#leads');await page.locator('#lead-search').waitFor({state:'visible'});await open();
   return{page,lead,other,item,action,snapshot,imported,open,requests,errors,
    gate(mode='hold'){let start,release,timer;const started=new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('Selected contact request did not arrive')),5000);start=()=>{clearTimeout(timer);resolve();};}),released=new Promise(resolve=>release=resolve);t.after(()=>{clearTimeout(timer);release();});nextSelection={mode,started:start,released};return{started,release};}};
@@ -93,8 +93,8 @@ test('a company can select another involved party as the lead contact through th
  });
  await t.test('selection remains private to one company and persists across a source refresh',async t=>{
   const f=await fixture(t);await choose(f).click();await confirm(f).click();await selected(f);await f.page.locator('.workbook-drawer [data-action="close-drawer"]').click();
-  await f.page.locator('[data-field="company"]').selectOption(f.other.id);await f.page.waitForFunction(id=>document.querySelector('.page-footer')?.textContent.includes(id),'Ander selectiebedrijf');await f.open();assert.match(await green(f).innerText(),/Oorspronkelijke aannemer/);
-  await f.page.locator('.workbook-drawer [data-action="close-drawer"]').click();await f.page.locator('[data-field="company"]').selectOption('c-noord');await f.page.waitForFunction(()=>document.querySelector('.page-footer')?.textContent.includes('Mijn bedrijf'));
+  await f.open(f.other.id);assert.match(await green(f).innerText(),/Oorspronkelijke aannemer/);
+  await f.page.locator('.workbook-drawer [data-action="close-drawer"]').click();
   await f.imported({...f.item,organization:'Bijgewerkte bronorganisatie',projectDetails:{...f.item.projectDetails,parties:[{...parties[0],name:'Nieuwe bronnaam'},parties[1]]}},'selected-ui-refresh');await f.page.reload();await f.page.locator('#lead-search').waitFor({state:'visible'});await f.open();await selected(f);assert.equal((await f.snapshot(f.other.id)).workspaces[f.other.id]?.[f.lead.id]?.selectedContact,undefined);assert.deepEqual(f.errors,[]);
  });
  await t.test('a stale party snapshot is rejected instead of silently selecting a changed source party',async t=>{

@@ -4,14 +4,14 @@ import {existsSync} from 'node:fs';
 import {createApp} from '../server.mjs';
 let chromium;
 try{({chromium}=await import('../scraper/node_modules/playwright/index.mjs'));}catch{}
-const executable=chromium?.executablePath();
+const executable=process.env.PRESENTATION_TEST_BROWSER_PATH||chromium?.executablePath();
 const skip=!chromium||!existsSync(executable)||!existsSync(new URL('../public/html2canvas.mjs',import.meta.url))?'Install browser and capture dependency':false;
 async function fixture(t){
  const app=createApp({dataDir:':memory:',publicOrigin:'',publicOriginAliases:'',secureCookies:false,adminEmail:'bug-owner@example.test',adminName:'Bugbeheerder',adminPassword:'Bug-report-test-password-2026!',bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:''});
  t.after(()=>app.close());
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+app.server.address().port;
- const browser=await chromium.launch({headless:true,args:['--no-sandbox']});t.after(()=>browser.close());
+ const browser=await chromium.launch({headless:true,executablePath:executable,args:['--no-sandbox']});t.after(()=>browser.close());
  const owner=await browser.newContext({viewport:{width:1100,height:750}}),seller=await browser.newContext({viewport:{width:1100,height:750}});
  const login=await owner.request.post(origin+'/api/auth/login',{data:{email:'bug-owner@example.test',password:'Bug-report-test-password-2026!'}});
  assert.equal(login.status(),200,await login.text());const identity=await login.json();

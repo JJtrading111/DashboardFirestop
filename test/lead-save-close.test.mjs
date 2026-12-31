@@ -17,7 +17,7 @@ const noteText='Onverstuurde gespreksnotitie: offerte telefonisch besproken.';
 
 test('save and close persists the complete lead draft and restores its overview in a real browser', {skip:!chromium||!executablePath?'Install scraper dependencies and a Chromium browser to run the save-and-close DOM checks':false},async t=>{
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
- async function fixture(t,{route='calls',mobile=false}={}){
+ async function fixture(t,{route='leads',mobile=false}={}){
   const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,
    adminEmail:email,adminName:'Testbeheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,
    scraperEncryptionKey:'',scraperWorkerToken:''});
@@ -65,7 +65,7 @@ test('save and close persists the complete lead draft and restores its overview 
   await page.goto(origin+'/#'+route);await page.locator('#lead-search').waitFor({state:'visible'});
   if(route==='kanban'){
    await page.locator('[data-action="admin-open-company"][data-company-id="c-noord"]').click();
-   await page.locator('#company-switch').waitFor({state:'visible'});
+   await page.getByRole('button',{name:'Alle bedrijfsborden'}).waitFor();
   }
   await page.locator('#lead-search').fill('Testproject');await page.waitForTimeout(240);
   await page.locator('[data-field="source"]').selectOption('bouw');
@@ -114,8 +114,8 @@ test('save and close persists the complete lead draft and restores its overview 
   for(const [field,value]of Object.entries({status:'opvolgen',priority:'high',ownerId:f.sellerId,commitment:true,calculation:true}))assert.equal(workspace[field],value,field);
   assert.equal(workspace.notes.filter(note=>note.text===noteText).length,1,'The unsent note must be stored exactly once');
  }
- for(const route of ['calls','leads','kanban'])await t.test(route+': save waits for success, double click stores one note, then restores the exact overview',async t=>{
-  const f=await fixture(t,{route});await fillDraft(f);
+ for(const [route,mobile] of [['leads',false],['leads',true],['kanban',false]])await t.test(route+(mobile?' mobile':'')+': save waits for success, double click stores one note, then restores the exact overview',async t=>{
+  const f=await fixture(t,{route,mobile});await fillDraft(f);
   const popup=f.page.locator('.detail-drawer'),button=popup.locator('[data-action="save-close-lead"]');
   assert.equal((await button.textContent()).trim(),'Opslaan en sluiten');
   const gate=f.gate();
@@ -150,6 +150,7 @@ test('save and close persists the complete lead draft and restores its overview 
   await f.page.locator('#note-form button[type="submit"]').click();
   await f.page.waitForFunction(()=>document.querySelector('#note-form textarea[name="text"]')?.value===''&&!document.querySelector('[data-action="save-close-lead"]')?.disabled);
   assert.equal(await f.page.locator('.detail-drawer').isVisible(),true);await assertSaved(f);
+  await f.page.locator('.toast').filter({hasText:'Notitie opgeslagen'}).getByRole('button',{name:'Melding sluiten'}).click();
   await f.page.locator('[data-action="save-close-lead"]').click();await assertReturned(f);await assertSaved(f);
  });
  await t.test('opening and cancelling a callback dialog preserves the unsaved note and every staged follow-up field',async t=>{

@@ -41,6 +41,26 @@ test('chief company management, deletion safeguards and persistent logo branding
  }
  const remove=(f,id)=>f.card(id).locator('[data-action="delete-company"]');
  async function confirm(f,id){await remove(f,id).click();await f.page.locator('[data-action="confirm-delete-company"]').click();await f.card(id).waitFor({state:'detached'});}
+ const installation=page=>page.locator('.company-installation-dialog');
+ async function finishInstallation(page,png,name){
+  const dialog=installation(page);
+  if(name)await dialog.getByLabel('Naam in het dashboard').fill(name);
+  for(const [key,value] of Object.entries({weergavenaam:'Testbedrijf BV',straatHuisnummer:'Teststraat 1',postcode:'1234 AB',plaats:'Test',email:'test@example.test',kvk:'12345678'})){
+   await dialog.locator('[data-bind="details.'+key+'"]').fill(value);
+  }
+  await dialog.locator('[data-setup="step"][data-index="1"]').click();
+  await dialog.locator('[data-file="logo"]').setInputFiles({name:'logo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await dialog.getByText('Afbeelding opgeslagen.',{exact:true}).waitFor();
+  // This local workspace only uses leads, with no external Calculator connection.
+  await dialog.locator('[data-setup="step"][data-index="2"]').click();
+  for(const key of ['ST','DV'])await dialog.locator('[data-bind="modules.'+key+'"]').uncheck();
+  await dialog.locator('[data-bind="modules.sales"]').check();
+  await dialog.locator('[data-setup="step"][data-index="9"]').click();
+  await dialog.locator('[data-bind="reviewed"]').check();
+  await dialog.locator('[data-setup="activate"]').click();
+  await page.waitForFunction(()=>!document.querySelector('.company-installation-dialog')||!!document.querySelector('.setup-error'));
+  assert.equal(await dialog.count(),0,(await dialog.locator('.setup-error').allTextContents()).join(' '));
+ }
  async function imageLoaded(page,selector){await page.locator(selector).waitFor({state:'attached'});await page.waitForFunction(selector=>{const image=document.querySelector(selector);return image?.complete&&image.naturalWidth>0;},selector);}
 
  await t.test('only companies without any assigned users can be removed and cancel makes no change',async t=>{
@@ -54,7 +74,7 @@ test('chief company management, deletion safeguards and persistent logo branding
   const f=await fixture(t);const invitation=(await f.action('invitation.create',{name:'Later Activeren',email:'pending@example.test',companyId:f.empty.id,role:'verkoper'})).result;
   await f.card(f.empty.id).locator('[data-action="switch-company"]').click();await f.page.reload();await f.card(f.empty.id).waitFor({state:'visible'});
   await remove(f,f.empty.id).click();assert.match(await f.page.locator('.modal').innerText(),/1 openstaande uitnodigingslink wordt ingetrokken/);await f.page.locator('[data-action="confirm-delete-company"]').click();await f.card(f.empty.id).waitFor({state:'detached'});
-  assert.equal(await f.page.locator('#company-switch').inputValue(),'c-noord');assert.equal(await f.page.locator('#company-switch option[value="'+f.empty.id+'"]').count(),0);
+  assert.equal(await f.page.locator('.company-card.selected').getAttribute('data-company-card'),'c-noord');assert.equal(await f.card(f.empty.id).count(),0);
   const preview=await f.dispatch('/api/invitations/preview',{method:'POST',body:{token:invitation.token}});assert.notEqual(preview.status,200);
   await f.page.getByRole('button',{name:'Leads',exact:true}).click();await f.page.locator('[data-route="reports"]').first().click();assert.match(await f.page.locator('[data-call-report-filter="company"] option[value="'+f.empty.id+'"]').innerText(),/verwijderd/);
   await f.page.locator('[data-action="report-view"][data-value="conversion"]').click();assert.match(await f.page.locator('[data-field="reportCompany"] option[value="'+f.empty.id+'"]').innerText(),/verwijderd/);assert.deepEqual(f.errors,[]);
@@ -65,16 +85,15 @@ test('chief company management, deletion safeguards and persistent logo branding
   assert.equal(await f.card(f.empty.id).count(),1);assert.equal(await f.page.locator('[data-action="confirm-delete-company"]').isEnabled(),true);assert.deepEqual(f.errors,[]);
  });
  await t.test('a company removed by another chief recovers from saved preferences and an open company editor',async t=>{
-  const f=await fixture(t);await f.card(f.empty.id).locator('[data-action="switch-company"]').click();await f.page.waitForFunction(id=>document.querySelector('#company-switch')?.value===id,f.empty.id);
-  await f.card(f.empty.id).locator('[data-logo-shortcut]').click();await f.action('company.delete',{companyId:f.empty.id,confirmed:true});
-  await f.page.evaluate(async()=>{await window.__companyTimers.find(timer=>timer.ms===30000).callback();});await f.page.locator('#company-edit-form').waitFor({state:'detached'});assert.equal(await f.page.locator('#company-switch').inputValue(),'c-noord');
-  await f.page.evaluate(id=>localStorage.setItem('bouwberichten-live-preferences-v1',JSON.stringify({companyId:id})),f.empty.id);await f.page.reload();await f.page.locator('.company-grid').waitFor({state:'visible'});assert.equal(await f.page.locator('#login-form').count(),0);assert.equal(await f.page.locator('#company-switch').inputValue(),'c-noord');assert.deepEqual(f.errors,[]);
+  const f=await fixture(t);await f.card(f.empty.id).locator('[data-action="switch-company"]').click();await f.page.locator('.selected[data-company-card="'+f.empty.id+'"]').waitFor();
+  await f.card(f.empty.id).locator('[data-logo-shortcut]').click();await installation(f.page).waitFor();await f.action('company.delete',{companyId:f.empty.id,confirmed:true});
+  await f.page.evaluate(async()=>{await window.__companyTimers.find(timer=>timer.ms===30000).callback();});await installation(f.page).waitFor({state:'detached'});assert.equal(await f.page.locator('.company-card.selected').getAttribute('data-company-card'),'c-noord');
+  await f.page.evaluate(id=>localStorage.setItem('bouwberichten-live-preferences-v1',JSON.stringify({companyId:id})),f.empty.id);await f.page.reload();await f.page.locator('.company-grid').waitFor({state:'visible'});assert.equal(await f.page.locator('#login-form').count(),0);assert.equal(await f.page.locator('.company-card.selected').getAttribute('data-company-card'),'c-noord');assert.deepEqual(f.errors,[]);
  });
  await t.test('a logo uploaded from the company card loads in the top-left brand after switching and signing in again',async t=>{
   const f=await fixture(t);await f.card('c-noord').locator('[data-logo-shortcut]').click();
   const png=await f.page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=120;canvas.height=60;const context=canvas.getContext('2d');context.fillStyle='#086453';context.fillRect(0,0,120,60);context.fillStyle='#fff';context.font='bold 24px sans-serif';context.fillText('NOORD',10,40);return canvas.toDataURL('image/png').split(',')[1];});
-  await f.page.locator('[data-company-logo]').setInputFiles({name:'noord-logo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await f.page.locator('#company-edit-form [type="submit"]').waitFor({state:'visible'});await f.page.waitForFunction(()=>!document.querySelector('#company-edit-form [type=submit]')?.disabled);
-  await f.page.locator('#company-edit-form [type="submit"]').click();await f.page.locator('#company-edit-form').waitFor({state:'detached'});await imageLoaded(f.page,'.sidebar .dashboard-company-logo');
+  await finishInstallation(f.page,png);await imageLoaded(f.page,'.sidebar .dashboard-company-logo');
   const src=await f.page.locator('.sidebar .dashboard-company-logo').getAttribute('src');assert.match(src,/^\/api\/company-logos\/c-noord/);assert.match(await f.card('c-noord').locator('[data-logo-shortcut]').innerText(),/Logo wijzigen/);
   await f.card(f.empty.id).locator('[data-action="switch-company"]').click();await f.page.waitForFunction(()=>!document.querySelector('.sidebar .dashboard-company-logo'));assert.equal(await f.page.locator('.sidebar .dashboard-company-logo').count(),0);
   await f.card('c-noord').locator('[data-action="switch-company"]').click();await imageLoaded(f.page,'.sidebar .dashboard-company-logo');assert.equal(await f.page.locator('.sidebar .dashboard-company-logo').getAttribute('src'),src);
@@ -88,15 +107,22 @@ test('chief company management, deletion safeguards and persistent logo branding
   const f=await fixture(t);await f.action('user.update',{userId:f.current.user.id,role:'hoofdbeheerder',companyId:null});await f.page.reload();await f.page.locator('[data-company-card]').first().waitFor({state:'visible'});
   const ids=await f.page.locator('[data-company-card]').evaluateAll(cards=>cards.map(card=>card.getAttribute('data-company-card')));for(const id of ids)await confirm(f,id);
   await f.page.locator('.company-grid').filter({hasText:'Nog geen bedrijven'}).waitFor({state:'visible'});assert.match(await f.page.locator('.sidebar .brand').innerText(),/Hoofdbeheer/);
+  await f.page.reload();await f.page.locator('.company-grid').waitFor();
   await f.page.goto(origin+'/#all-companies');await f.page.locator('[data-admin-attention-section]').waitFor({state:'visible'});
   await f.page.goto(origin+'/#leads');assert.match(await f.page.locator('#main').innerText(),/Voeg een bedrijf toe/);
-  await f.page.locator('[data-action="new-company"]').click();await f.page.locator('#company-form [name="name"]').fill('Nieuwe werkplek');await f.page.locator('#company-form [type="submit"]').click();await f.page.locator('#company-form').waitFor({state:'detached'});assert.equal(await f.page.locator('#company-switch option').count(),1);assert.deepEqual(f.errors,[]);
+  await f.page.locator('[data-action="new-company"]').click();
+  await installation(f.page).waitFor();
+  await f.page.evaluate(async()=>{await window.__companyTimers.find(timer=>timer.ms===30000).callback();});
+  assert.equal(await installation(f.page).isVisible(),true);
+  await finishInstallation(f.page,'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR5sAAAAASUVORK5CYII=','Nieuwe werkplek');
+  await f.page.goto(origin+'/#team');await f.page.locator('.company-card.selected').filter({hasText:'Nieuwe werkplek'}).waitFor();
+  assert.equal(await f.page.locator('[data-company-card]').count(),1);assert.deepEqual(f.errors,[]);
  });
  await t.test('mobile company controls and logo editor fit the viewport',async t=>{
   const f=await fixture(t,{mobile:true});assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   async function controlsFit(){return f.page.locator('.company-card-actions').evaluateAll(groups=>groups.every(group=>{const area=group.getBoundingClientRect(),buttons=[...group.querySelectorAll('button')];return buttons.every(button=>{const box=button.getBoundingClientRect();return box.left>=area.left-1&&box.right<=area.right+1&&button.scrollWidth<=button.clientWidth+1;})&&buttons.every((a,index)=>buttons.slice(index+1).every(b=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return x.right<=y.left||x.left>=y.right||x.bottom<=y.top||x.top>=y.bottom;}));}));}assert.equal(await controlsFit(),true);
-  await f.card('c-noord').locator('[data-logo-shortcut]').click();assert.equal(await f.page.evaluate(()=>{const modal=document.querySelector('.modal').getBoundingClientRect();return modal.left>=0&&modal.right<=innerWidth&&modal.top>=0&&modal.bottom<=innerHeight;}),true);
-  const png=await f.page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=80;canvas.height=40;const context=canvas.getContext('2d');context.fillStyle='#086453';context.fillRect(0,0,80,40);return canvas.toDataURL('image/png').split(',')[1];});await f.page.locator('[data-company-logo]').setInputFiles({name:'mobile-logo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await f.page.waitForFunction(()=>!document.querySelector('#company-edit-form [type=submit]')?.disabled);await f.page.locator('#company-edit-form [type="submit"]').click();await f.page.locator('#company-edit-form').waitFor({state:'detached'});await imageLoaded(f.page,'.topbar>.mobile-company-logo');assert.equal(await f.page.locator('.topbar>.mobile-company-logo').isVisible(),true);assert.equal(await f.page.evaluate(()=>{const logo=document.querySelector('.topbar>.mobile-company-logo').getBoundingClientRect();return logo.x<100&&logo.y<70&&document.documentElement.scrollWidth<=innerWidth;}),true);
+  await f.card('c-noord').locator('[data-logo-shortcut]').click();await installation(f.page).waitFor();assert.equal(await f.page.evaluate(()=>{const modal=document.querySelector('.company-installation-dialog').getBoundingClientRect();return modal.left>=0&&modal.right<=innerWidth&&modal.top>=0&&modal.bottom<=innerHeight;}),true);
+  const png=await f.page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=80;canvas.height=40;const context=canvas.getContext('2d');context.fillStyle='#086453';context.fillRect(0,0,80,40);return canvas.toDataURL('image/png').split(',')[1];});await finishInstallation(f.page,png);await imageLoaded(f.page,'.topbar>.mobile-company-logo');assert.equal(await f.page.locator('.topbar>.mobile-company-logo').isVisible(),true);assert.equal(await f.page.evaluate(()=>{const logo=document.querySelector('.topbar>.mobile-company-logo').getBoundingClientRect();return logo.x<100&&logo.y<70&&document.documentElement.scrollWidth<=innerWidth;}),true);
   assert.equal(await controlsFit(),true);for(const close of await f.page.locator('.toast-close').all())await close.click();await mkdir(new URL('../work/',import.meta.url),{recursive:true});await f.page.screenshot({path:fileURLToPath(new URL('../work/company-management-mobile.png',import.meta.url)),fullPage:true});assert.deepEqual(f.errors,[]);
  });
 });

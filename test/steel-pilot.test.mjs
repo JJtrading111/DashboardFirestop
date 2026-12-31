@@ -457,6 +457,10 @@ test('Staal van lead naar twee afzonderlijke mails, één opdracht, planning, kl
   assert.equal((await admin.state()).jobs.find(j=>j.id===job).alert,false);
   await worker.request(prefix+'worker/clock',{kind:'stop',id:randomUUID(),registration:startId,device:start+120*60000,queued:true,lat:53,lng:6,accuracy:10});
   const report=(await admin.state()).jobs.find(j=>j.id===job);assert.equal(report.used,120);assert.equal(report.alert,true);
+  const listed=(await admin.request('/api/steel/projects')).jobs.find(j=>j.id===job);
+  for(const field of ['used','minutes','acceptedCents','name','company','street','city','lat','lng'])
+    assert.equal(listed[field],report[field],field);
+  assert.ok(!('contacts' in listed)&&!('events' in listed)&&!('deliveries' in listed));
   const projectDetail=await admin.act(A,'projectDetail',{job});
   assert.equal(projectDetail.hours.minutes,120);
   assert.equal(projectDetail.hours.laborCents,null);

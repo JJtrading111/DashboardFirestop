@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {servePublicAsset} from './public-assets.mjs';
 import {createDemoState} from '../public/model.mjs';
 
 let chromium;
@@ -11,7 +11,6 @@ const executablePath=process.env.PRESENTATION_TEST_BROWSER_PATH||[
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',chromium?.executablePath()
 ].find(value=>value&&existsSync(value));
 const origin='https://lead-search.example.test';
-const files=Object.fromEntries(await Promise.all(['index.html','app.mjs','model.mjs','admin-overview.mjs','controlekamer.mjs','controlekamer-model.mjs','call-report.mjs','selected-contact.mjs','styles.css','bouwberichten-filters.mjs'].map(async name=>['/'+name,await readFile(new URL('../public/'+name,import.meta.url),'utf8')])));
 const targetTitle='Appartementen Parkzicht',otherTitle='Renovatie Dorpshuis',fallbackTitle='Schoolgebouw Waterkant';
 function stateFixture(){
  const state=createDemoState(),date='2026-11-24T12:00:00.000Z';
@@ -29,7 +28,7 @@ test('lead search preserves native typing, selection and filtering in a real bro
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
  async function fixture(t,route){
   const page=await browser.newPage();t.after(()=>page.close());
-  const state=stateFixture(),owner=state.users.find(user=>user.id==='u-admin'),errors=[];
+  const state=stateFixture(),userId=route==='leads'?'u-sanne':'u-admin',viewer=state.users.find(user=>user.id===userId),errors=[];
   let nextHeld=null,stateRequests=0;
   page.on('pageerror',error=>errors.push(error.message));
   // Capture the actual production interval callbacks so polling races can be
@@ -41,21 +40,18 @@ test('lead search preserves native typing, selection and filtering in a real bro
   await page.route('**/*',async intercepted=>{
    const url=new URL(intercepted.request().url());
    if(url.origin!==origin)return intercepted.abort();
-   if(url.pathname==='/api/session')return intercepted.fulfill({json:{authenticated:true,user:owner,csrfToken:'test-only-csrf'}});
+   if(url.pathname==='/api/session')return intercepted.fulfill({json:{authenticated:true,user:viewer,csrfToken:'test-only-csrf'}});
    if(url.pathname==='/api/state'){
     stateRequests++;
-    const response={state:structuredClone(state),userId:owner.id,companyId:owner.companyId};
+    const response={state:structuredClone(state),userId:viewer.id,companyId:viewer.companyId};
     if(nextHeld){const held=nextHeld;nextHeld=null;held.started();await held.released;}
     return intercepted.fulfill({json:response});
    }
-   const path=url.pathname==='/'?'/index.html':url.pathname,body=files[path];
-   if(body===undefined)return intercepted.fulfill({status:404,body:'Not found'});
-   const contentType=path.endsWith('.mjs')?'text/javascript':path.endsWith('.css')?'text/css':'text/html';
-   return intercepted.fulfill({status:200,contentType,body});
+   return servePublicAsset(intercepted,url.pathname);
   });
-  await page.goto(origin+'/#'+route);
+  await page.goto(origin+'/#'+(route==='combined'?'leads':route));
   const input=page.locator('#lead-search');await input.waitFor({state:'visible'});
-  const boardCount=route==='kanban'?state.companies.length:1;
+  const boardCount=route==='leads'?1:state.companies.length;
   assert.equal(await page.locator('#main .lead-title').count(),4*boardCount);
   await page.evaluate(()=>{window.__leadSearchOriginal=document.querySelector('#lead-search');});
   return{page,input,errors,boardCount,get stateRequests(){return stateRequests;},
@@ -70,7 +66,7 @@ test('lead search preserves native typing, selection and filtering in a real bro
   if(selection)assert.deepEqual([actual.start,actual.end,actual.direction],selection);
  }
  async function settle(page){await page.waitForTimeout(260);}
- for(const route of ['calls','leads','kanban'])await t.test(route+': continuous slow and fast typing, paste and mid-query selection',async t=>{
+ for(const route of ['combined','leads','kanban'])await t.test(route+': continuous slow and fast typing, paste and mid-query selection',async t=>{
   const {page,input,errors,boardCount}=await fixture(t,route);
   await input.focus();
   await page.keyboard.type('Park',{delay:260});await settle(page);
@@ -100,7 +96,7 @@ test('lead search preserves native typing, selection and filtering in a real bro
   assert.deepEqual(errors,[]);
  });
  await t.test('a polling response started before typing preserves the live query, focus and selection',async t=>{
-  const f=await fixture(t,'calls'),{page,input}=f;
+  const f=await fixture(t,'leads'),{page,input}=f;
   const held=f.holdNextState();
   await page.evaluate(()=>{const interval=window.__leadSearchIntervals.find(interval=>interval.ms===30000);window.__leadSearchPendingPoll=interval.callback();});
   await held.started;
@@ -128,12 +124,13 @@ test('lead search preserves native typing, selection and filtering in a real bro
   assert.equal(await page.locator('#main .lead-title').count(),4);assert.deepEqual(errors,[]);
  });
  await t.test('reset and route navigation before the debounce expires cannot restore a discarded draft or steal focus',async t=>{
-  const {page,input,errors}=await fixture(t,'calls');await input.focus();await page.keyboard.insertText('232259');
+  const {page,input,errors}=await fixture(t,'leads');await input.focus();await page.keyboard.insertText('232259');
   await page.getByRole('button',{name:'Wis filters',exact:true}).click();await settle(page);
   assert.equal(await input.inputValue(),'');assert.equal(await page.locator('#main .lead-title').count(),4);
   assert.equal(await input.evaluate(input=>document.activeElement===input),false);
   await input.focus();await page.keyboard.insertText('232259');
-  await page.getByRole('button',{name:'Leads',exact:true}).click();await page.locator('.nav-item[data-route="leads"]').click();
+  await page.evaluate(()=>{location.hash='kanban';});
+  await page.locator('.kanban').first().waitFor();
   await page.getByRole('button',{name:'Wis filters',exact:true}).click();await settle(page);
   assert.equal(await input.inputValue(),'');assert.equal(await page.locator('#main .lead-title').count(),4);
   assert.equal(await input.evaluate(input=>document.activeElement===input),false);assert.deepEqual(errors,[]);

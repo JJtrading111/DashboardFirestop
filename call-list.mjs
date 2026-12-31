@@ -1,6 +1,6 @@
 import {can,scopeFor} from './public/permissions.mjs';
 import {randomUUID,createHash} from 'node:crypto';
-import {hasRouteAccess,isNavigationAdmin,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace,latestLeadContact} from './public/model.mjs';
+import {hasRouteAccess,isNavigationAdmin,indexLeadVisibility,isLeadVisibleToCompany,effectiveLeadContact,hasCompanyScope,withinCompanyScope,getWorkspace,latestLeadContact} from './public/model.mjs';
 import {callCategories,defaultCallOrder,callListConfig,callCategoryEnabled,callbackForUser,callbackParticipants,callDay} from './public/call-list-rules.mjs';
 
 const iso=value=>new Date(value).toISOString();
@@ -23,6 +23,7 @@ export function createCallList({db,readState,writeState,transaction,fail,request
   const requireAdmin=user=>{if(!isNavigationAdmin(user)||!hasRouteAccess(user,'settings'))fail(403,'Alleen hoofdbeheer kan de bellijst instellen.');};
   function collect(s,user,prefs=preferences(user),instant=now(),upcoming=false) {
     const companyOverview=upcoming&&['hoofdbeheerder','bedrijfsbeheerder'].includes(user.role);
+    const visible=indexLeadVisibility(s);
     const config=callListConfig(s.settings.callList),today=callDay(instant),rows=[],leadIndex=new Map(s.leads.map(l=>[l.id,l]));
     for(const company of companies(s,user)) {
       const cid=company.id,blocked=new Set(all('SELECT item FROM call_list_closed WHERE company=?',cid).map(x=>x.item));
@@ -53,13 +54,13 @@ export function createCallList({db,readState,writeState,transaction,fail,request
         if(future!==upcoming)continue;
         // An existing company offer remains actionable independently of the
         // central scraper cooldown. Only visible source contacts may be used as fallback.
-        const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&isLeadVisibleToCompany(s,job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
+        const sourceLead=leadIndex.get(job.lead),lead=sourceLead&&visible(job.lead,cid,user.id,instant)?sourceLead:null,w=s.workspaces?.[cid]?.[job.lead]||{},contact=lead?effectiveLeadContact(lead,w):{};
         const custom=job.contactCompany!==null;
         add({key:'offer:'+job.id,kind:'offer',jobId:job.id,leadId:sourceLead?job.lead:null,category:job.upsell&&!job.issued?'upsell':'offers',title:job.name,organization:job.customer||lead?.organization||'',contactCompany:job.contactCompany??(contact.name||job.customer||lead?.organization||''),contactName:custom?(job.contactName||''):job.contactName||w.contactName||contact.contact||'',phone:custom?(job.phone||''):job.phone||w.contactPhone||contact.phone||'',email:custom?(job.email||''):job.email||w.contactEmail||contact.email||'',note:job.note||'',offerNumber:job.official_number||'',offerType:job.kind,city:job.city||lead?.city||'',address:[job.street,job.number,job.zip].filter(Boolean).join(' ')||lead?.projectDetails?.address||'',dueAt:due,dateOnly});
       }
       for(const lead of s.leads) {
         const w=s.workspaces?.[cid]?.[lead.id];
-        if(w?.doNotCall||!companyOverview&&!isLeadVisibleToCompany(s,lead.id,cid,user.id,instant))continue;
+        if(w?.doNotCall||!companyOverview&&!visible(lead.id,cid,user.id,instant))continue;
         const contact=effectiveLeadContact(lead,w||{}),base={kind:'lead',leadId:lead.id,title:lead.title,organization:lead.organization||'',contactCompany:w?.selectedContact?contact.name:contact.name||lead.organization||'',contactName:w?.contactName||contact.contact||'',phone:w?.contactPhone||contact.phone||'',email:w?.contactEmail||contact.email||'',note:w?.notes?.at(-1)?.text||'',city:lead.city||'',address:lead.projectDetails?.address||'',projectNumber:lead.projectDetails?.projectNumber||'',description:lead.description||''};
         const callbacks=(w?.callbacks||[]).filter(cb=>!cb.done);
         for(const cb of callbacks) {

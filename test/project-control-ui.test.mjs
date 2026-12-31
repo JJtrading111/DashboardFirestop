@@ -109,8 +109,7 @@ test('Controlekamer opent de prognose en verwerkt projectformulieren in de shado
   const globals={window,document,customElements:window.customElements,HTMLElement:window.HTMLElement,
     CSS:{escape:String},FormData:window.FormData,fetch:async(url,options)=>{
       const result=await (async()=>{
-        if(url==='/api/session')return {authenticated:true,user:{id:'u'},csrfToken:'csrf'};
-        if(url==='/api/steel/state')return flow.state(actor);
+        if(url==='/api/steel/projects')return {viewer:'u',csrfToken:'csrf',...flow.projectList(actor,org)};
         assert.equal(url,'/api/steel/action');
         assert.equal(options.headers['x-csrf-token'],'csrf');
         const request=JSON.parse(options.body);

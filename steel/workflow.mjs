@@ -118,19 +118,19 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
    * een keuze vastgelegd (calc), dan telt alleen die lijst. Zonder keuze blijft
    * het oude gedrag gelden: het eigen bedrijf plus de extra bedrijven.
    */
-  function calcCompanies(u){
+  function calcCompanies(u,s){
     if(!u)return [];
     if(u.rbac)return Object.keys(u.rbac.byCompany).filter(cid=>can(u,'menu.calculator',cid));
-    const companies=visibleCompanyIds(u,readState().companies);
+    const companies=visibleCompanyIds(u,(s??readState()).companies);
     if(chief(u))return companies;
     const grant=grants(u);
     const ids=Array.isArray(grant.calc)?grant.calc:[...(grant.companies||[]),u.companyId];
     return [...new Set(ids.filter(id=>companies.includes(id)))];
   }
   /** Mag deze gebruiker dit bedrijf zien? Niet toegewezen betekent: geen offertes en calculaties. */
-  const assigned=(u,cid)=>!!u&&!!cid&&(u.rbac?can(u,'menu.offers',cid)||can(u,'menu.calculator',cid):calcCompanies(u).includes(cid));
-  const projectAssigned=(u,cid)=>!!u&&!!cid&&(hasCompanyScope(u)?withinCompanyScope(u,cid):assigned(u,cid));
-  function allowed(u,cid,task){
+  const assigned=(u,cid,s)=>!!u&&!!cid&&(u.rbac?can(u,'menu.offers',cid)||can(u,'menu.calculator',cid):calcCompanies(u,s).includes(cid));
+  const projectAssigned=(u,cid,s)=>!!u&&!!cid&&(hasCompanyScope(u)?withinCompanyScope(u,cid):assigned(u,cid,s));
+  function allowed(u,cid,task,s){
     if(!u||!cid||!withinCompanyScope(u,cid))return false;
     const route={aanvragen:'offers',calculeren:'calculator',verzenden:'offers',gunnen:'offers',plannen:'projects',melding:'dashboard'}[task];
     if(['aanvragen','calculeren'].includes(task)&&!moduleEnabled(cid,'ST')&&!moduleEnabled(cid,'DV'))return false;
@@ -138,12 +138,12 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     if(u.rbac)return taskAllowed(u,cid,task);
     if(!hasRouteAccess(u,route))return false;
     if(chief(u))return true;
-    if(!(task==='plannen'||task==='melding'?projectAssigned(u,cid):assigned(u,cid)))return false;
+    if(!(task==='plannen'||task==='melding'?projectAssigned(u,cid,s):assigned(u,cid,s)))return false;
     const grant=grants(u);
     const roles=grant.roles||[u.role];
     // Is er bij Gebruikers een keuze vastgelegd, dan beslist die over calculeren;
     // anders blijft de oude regel gelden: werkrollen in het eigen bedrijf, en de extra bedrijven.
-    if(task==='calculeren')return calcCompanies(u).includes(cid)&&(Array.isArray(grant.calc)||u.companyId!==cid||roles.some(role=>settings(cid).roles[role]?.includes('calculeren')));
+    if(task==='calculeren')return calcCompanies(u,s).includes(cid)&&(Array.isArray(grant.calc)||u.companyId!==cid||roles.some(role=>settings(cid).roles[role]?.includes('calculeren')));
     if(u.companyId!==cid)return false;
     return roles.some(role=>settings(cid).roles[role]?.includes(task));
   }
@@ -466,7 +466,7 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
   function minutes(cid,jid){return hours(cid).used(jid);}
   // Wie een offertedossier mag zien, mag de gewone dossieracties ook uitvoeren.
   // Menutoegang én de bestaande bedrijfsselectie blijven verplicht.
-  const canWorkOffer=(u,cid)=>u.rbac?can(u,'menu.offers',cid):hasRouteAccess(u,'offers')&&assigned(u,cid)&&(chief(u)||u.companyId===cid||hasCompanyScope(u));
+  const canWorkOffer=(u,cid,s)=>u.rbac?can(u,'menu.offers',cid):hasRouteAccess(u,'offers')&&assigned(u,cid,s)&&(chief(u)||u.companyId===cid||hasCompanyScope(u));
   const needOfferAccess=(u,cid)=>{if(!canWorkOffer(u,cid))fail(403,'Geen toegang tot deze offerte.');};
   const managesOffer=(u,cid)=>canWorkOffer(u,cid)&&(u.rbac?can(u,'offers.edit',cid)&&(can(u,'admin.offers',cid)||can(u,'finance.sale',cid)):chief(u)||u.role==='bedrijfsbeheerder');
   function manualOffer(j){
@@ -512,6 +512,59 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
     }
     return reports;
   }
+  // De lijst heeft geen offertedossiers, mailhistorie of rapportages nodig.
+  // Eén selectie voor alle toegestane bedrijven, met dezelfde rechten als het detail.
+  function projectList(u,s){
+    if(!hasRouteAccess(u,'projects'))fail(403,'Geen toegang tot projecten.');
+    const companies=s.companies.filter(c=>control.canOpen(u,c.id,s)).map(({id,name})=>({
+      id,name,allowed:allowed(u,id,'plannen',s)?['plannen']:[]
+    }));
+    const ids=companies.map(c=>c.id);
+    if(!ids.length)return {companies,jobs:[]};
+    const sales=new Set(ids.filter(id=>canWorkOffer(u,id,s)));
+    const jobs=[],planned=new Map();
+    let leads;
+    const rows=query(`SELECT j.id,j.company,j.lead,j.won,j.winner,j.planned,
+        coalesce(i.name,j.name) AS name,i.customer AS projectCustomer,
+        ps.status AS projectStatus,a.cents AS acceptedCents,
+        coalesce(json_extract(pc.data,'$.baseline.minutes'),v.minutes) AS minutes,
+        site.street,site.number,site.zip,site.city,site.lat,site.lng,
+        o.customer_ref AS customerRef,o.customer AS offerCustomer,x.customer AS sentCustomer
+      FROM steel_jobs j
+      LEFT JOIN steel_project_info i ON i.job=j.id
+      LEFT JOIN steel_project_status ps ON ps.job=j.id
+      LEFT JOIN steel_accepted_offers a ON a.job=j.id
+      LEFT JOIN steel_project_control pc ON pc.job=j.id
+      LEFT JOIN steel_versions v ON v.job=j.id AND v.v=j.version
+      LEFT JOIN steel_project_sites site ON site.job=j.id
+      LEFT JOIN steel_offer_details o ON o.job=j.id
+      LEFT JOIN steel_sent_offers x ON x.job=j.id
+      WHERE j.won IS NOT NULL AND j.won<>0 AND ps.status IS NOT 'Wachten op order'
+        AND j.company IN (SELECT value FROM json_each(?))
+      ORDER BY j.created DESC`,JSON.stringify(ids));
+    for(const row of rows){
+      if(!access.visible(u,row,s,'projects'))continue;
+      const {lead,projectCustomer,customerRef,offerCustomer,sentCustomer,...job}=row;
+      if(projectCustomer!=null)job.customer=projectCustomer;
+      else if(sales.has(job.company)&&access.visible(u,row,s,'offers')){
+        job.customer=customerStore.linkedName(customerRef)||offerCustomer||sentCustomer||
+          (lead&&(leads??=new Map(s.leads.map(l=>[l.id,l.organization]))).get(lead))||'';
+      }
+      job.used=0;
+      restrictJob(access.financialUser(u,row,s),job);
+      if(job.planned&&Object.hasOwn(job,'used')){
+        if(!planned.has(job.company))planned.set(job.company,[]);
+        planned.get(job.company).push(job);
+      }
+      jobs.push(job);
+    }
+    for(const [cid,list] of planned){
+      const store=hours(cid),totals=store.usedByProject?.(list.map(j=>j.id));
+      for(const job of list)job.used=totals?(totals.get(job.id)??0):store.used(job.id);
+    }
+    return {companies,jobs};
+  }
+
   function state(u,view=''){
     const s=readState(),admin=!u.rbac&&isNavigationAdmin(u)&&hasRouteAccess(u,'settings');
     // Alleen bedrijven waarvoor deze gebruiker mag calculeren; de rest blijft verborgen.
@@ -1706,6 +1759,6 @@ export function steelWorkflow({db,readState,transaction,fail,requireVisibleLead,
       }
     }
   };
-  return {state,act,canNotify,projectOverview:control.projectOverview,projectSignals:control.projectSignals,projectPlanning:control.projectPlanning,captureProjectWeek:control.captureProjectWeek,previewRecords,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,pruneCalcCompanies,calculatorMail,offerMonitor,controlekamerOfferNotes,steelReports,preparationFollowUps,installation,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail};
+  return {state,act,canNotify,projectList,projectOverview:control.projectOverview,projectSignals:control.projectSignals,projectPlanning:control.projectPlanning,captureProjectWeek:control.captureProjectWeek,previewRecords,identity,attachment,drawingAttachment,purchaseOrderFile:purchaseOrders.attachment,projectFile,tick,settings,allowed,sentOffers,calcCompanies,setCalcCompanies,pruneCalcCompanies,calculatorMail,offerMonitor,controlekamerOfferNotes,steelReports,preparationFollowUps,installation,requestCallOffer,requestCallCommitment,preparationAttention:attention.list,emailAdministration,emailSettings,sendMaintenanceEmail};
 }
 

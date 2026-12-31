@@ -407,11 +407,25 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
     const result=await r.json();if(!r.ok)throw Object.assign(Error(result.error||'Verzoek mislukt.'),{status:r.status,details:result});return result;
   }
   msg(s){(this.shadowRoot.querySelector('dialog[open] [data-offers-message]')||this.shadowRoot.querySelector('#message')).textContent=s;}
-  async load(){
+  async load({background=false}={}){
+    const projects=this.view==='projects';
+    if(projects&&background&&(this.projectLoading||this.busy||this.openProjectId||this.shadowRoot.querySelector('dialog[open]')))return;
+    const request=projects?Symbol():null;
+    if(projects)this.projectLoading=request;
     try{
-      const [session,state]=await Promise.all([this.api('session'),this.api(this.isOfferPage?'steel/state?view=offers':'steel/state')]);if(!this.isConnected)return;
+      let session,state;
+      if(projects){
+        const {viewer,csrfToken,...list}=await this.api('steel/projects');
+        if(!this.isConnected||this.projectLoading!==request)return;
+        session={authenticated:true,user:{id:viewer},csrfToken};
+        state=list;
+      }else [session,state]=await Promise.all([this.api('session'),this.api(this.isOfferPage?'steel/state?view=offers':'steel/state')]);
+      if(!this.isConnected)return;
       if(!session.authenticated||session.user.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan.');
-      this.csrf=session.csrfToken;this.data=state;
+      this.csrf=session.csrfToken;
+      if(projects&&background&&(this.busy||this.openProjectId||this.shadowRoot.querySelector('dialog[open]')||
+        JSON.stringify(state)===JSON.stringify(this.data)))return;
+      this.data=state;
       const d=!this.hasAttribute('popup-only')&&draft?.key===this.key&&Date.now()-draft.at<60000?draft:null;
       if(d){this.cid=d.cid;this.pickedUser=d.user;this.reminderCompany=d.reminderCompany;if(d.projectFilters)this.projectFilters=d.projectFilters;}
       this.draw();if(!this.isConnected)return;
@@ -424,11 +438,12 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       }
       if(this.hasAttribute('popup-only')&&!this.shadowRoot.querySelector('dialog[open]'))throw Error('Deze offerte is niet meer beschikbaar voor dit bedrijf.');
       if(d){const controls=[...this.shadowRoot.querySelectorAll('input:not([type=hidden]),textarea,select')];controls.forEach((c,i)=>{const a=d.values[i];if(c.name===a?.[0]){c.value=a[1];c.checked=a[2];}});this.shadowRoot.querySelectorAll('details').forEach((el,i)=>el.open=!!d.open[i]);this.editing=true;draft=null;}
-    }catch(e){if(this.isConnected){this.msg(e.message);if(this.hasAttribute('popup-only'))this.dispatchEvent(new CustomEvent('offer-popup-error',{detail:e}));}}
+    }catch(e){if(this.isConnected&&(!projects||this.projectLoading===request)){this.msg(e.message);if(this.hasAttribute('popup-only'))this.dispatchEvent(new CustomEvent('offer-popup-error',{detail:e}));}}
+    finally{if(projects&&this.projectLoading===request)this.projectLoading=null;}
   }
   draw(){
     const d=this.data,view=this.view;
-    const companies=d.companies.filter(c=>view==='settings'?d.admin:view==='hours'||view==='dashboard'||view==='lead'||Object.hasOwn(c,'threshold'));
+    const companies=view==='projects'?d.companies:d.companies.filter(c=>view==='settings'?d.admin:view==='dashboard'||view==='lead'||Object.hasOwn(c,'threshold'));
     if(!companies.some(c=>c.id===this.cid))this.cid=companies[0]?.id||'';
     const co=companies.find(c=>c.id===this.cid);
     this.co=co;let html='';
@@ -455,7 +470,6 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
       this.drawProjects(companies);
       return;
     }
-    if(view==='hours'&&co)html=choose+'<a class="button secondary" href="/uren/bedrijf/'+encodeURIComponent(co.id)+'/index.html" target="_blank" rel="noopener">Open Uren voor staalprojecten</a>';
     if(view==='offer-settings'&&d.firstFollowup){
       this.closest('main')?.classList.add('main-full-width');
       const previous=this.previousSettings;this.previousSettings=null;

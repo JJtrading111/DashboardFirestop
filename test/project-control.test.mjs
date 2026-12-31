@@ -36,6 +36,33 @@ function fixture(t){
   return {db,org,admin,hours,act,flow,requests,add};
 }
 
+test('Compacte projectenlijst behoudt de zichtbaarheid per bedrijf, eigenaar en financieel recht',t=>{
+  const {db,org,admin,flow,add}=fixture(t);
+  add('andere','b');add('wacht');add('offerte');add('collega');
+  db.prepare('UPDATE steel_jobs SET won=NULL WHERE id=?').run('offerte');
+  db.prepare('INSERT INTO steel_project_status VALUES(?,?)').run('wacht','Wachten op order');
+  db.prepare('INSERT INTO steel_job_owner VALUES(?,?)').run('p','eigen');
+  db.prepare('INSERT INTO steel_project_info VALUES(?,?,?,?,?)').run('p','Herbenoemd','1','Detail','Opdrachtgever');
+  const all=flow.projectList(admin,org);
+  assert.deepEqual(all.jobs.map(j=>j.id).sort(),['andere','collega','p']);
+  assert.deepEqual(Object.keys(all).sort(),['companies','jobs']);
+  const only=user('eigen',['finance.sale'],{projects:'own',finance:'own'});
+  const data=flow.projectList(only,org);
+  assert.deepEqual(data.companies,[{id:'a',name:'a',allowed:[]}]);
+  assert.equal(data.jobs.length,1);
+  const [p]=data.jobs;
+  assert.equal(p.id,'p');assert.equal(p.name,'Herbenoemd');assert.equal(p.customer,'Opdrachtgever');
+  assert.equal(p.acceptedCents,100000);
+  for(const field of ['used','minutes','events','lead','contacts','deliveries','projectDescription'])
+    assert.ok(!(field in p),field);
+  const limited=flow.projectList(user('eigen',['finance.sale'],{finance:'own'}),org);
+  assert.equal(limited.jobs.length,2);
+  assert.ok(!('acceptedCents' in limited.jobs.find(j=>j.id==='collega')));
+  assert.deepEqual(flow.projectList(user('geen',[],{projects:'none'}),org).jobs,[]);
+  const denied=user('geen',[]);denied.rbac.byCompany.a.permissions=[];
+  assert.throws(()=>flow.projectList(denied,org),{status:403});
+});
+
 test('Bevroren start, goedkeuring, planning en recente stand blijven los van de geactualiseerde raming',async t=>{
   const {db,org,admin,act,flow,requests,hours}=fixture(t);
   const initial=await act('projectDetail');

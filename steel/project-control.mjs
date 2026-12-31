@@ -148,10 +148,10 @@ export function projectControl({db,transaction,fail,settings,projectHours,allowe
     event(job,user,description.split(' · ')[0]);
   }
   const eligible=(user,cid)=>user.status==='actief'&&canOpen(user,cid);
-  function canOpen(u,cid){
+  function canOpen(u,cid,s){
     if(!withinCompanyScope(u,cid)||!hasRouteAccess(u,'projects'))return false;
     return u.rbac?can(u,'menu.projects',cid)&&scopeFor(u,'projects',cid)!=='none':senior(u,cid)||
-      projectAssigned(u,cid)&&(u.companyId===cid||hasCompanyScope(u));
+      projectAssigned(u,cid,s)&&(u.companyId===cid||hasCompanyScope(u));
   }
   const owners=(s,cid)=>s.users.filter(user=>eligible(user,cid)).map(({id,name})=>({id,name}));
   const statusOf=j=>one('SELECT status FROM steel_project_status WHERE job=?',j.id)?.status||(j.planned?'Ingepland':'Aan te maken');
@@ -196,7 +196,7 @@ export function projectControl({db,transaction,fail,settings,projectHours,allowe
   function overview(s,user){
     const rows=[],now=Date.now();
     for(const j of records(s)){
-      if(user&&(!canOpen(user,j.company)||!visible(user,j,s,'projects')))continue;
+      if(user&&(!canOpen(user,j.company,s)||!visible(user,j,s,'projects')))continue;
       const data=read(j,s,now);
       if(data.forecast.closedAt&&data.forecast.paid&&!data.control.hoursChanged)continue;
       const f=user?visibleForecast(data.forecast,projectAccess(financial(user,j,s),j.company)):data.forecast;
@@ -465,6 +465,6 @@ export function projectControl({db,transaction,fail,settings,projectHours,allowe
     detail:(j,s)=>read(j,s,Date.now(),true),
     change:(j,s,u,p)=>transaction(()=>accountingActions.includes(p.action)?account(j,s,u,p):apply(j,s,u,p)),
     ensureOpen,setStatus,projectPlanning,captureProjectWeek,
-    projectOverview:(user,s)=>user?overview(s,user):[],projectSignals:s=>overview(s,null)
+    canOpen,projectOverview:(user,s)=>user?overview(s,user):[],projectSignals:s=>overview(s,null)
   };
 }

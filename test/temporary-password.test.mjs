@@ -127,9 +127,9 @@ test('password resets survive server restarts and deleting an account removes th
  // A second app instance reads the same persisted database, including the pending reset.
  const dataDir=sql(db=>db.prepare('PRAGMA database_list').all().find(row=>row.name==='main').file);
  const reopened=createApp({dataDir:path.dirname(dataDir),publicOrigin:origin,publicOriginAliases:'',secureCookies:true,adminEmail:ownerEmail,adminName:'Testbeheerder',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false});
- t.after(()=>reopened.close());
  const req=Object.assign(Readable.from([Buffer.from(JSON.stringify({email,password:issued.password}))]),{url:'/api/auth/login',method:'POST',socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,'content-type':'application/json'}});
  const res={headers:{},setHeader(k,v){this.headers[k]=v;},writeHead(status){this.status=status;this.headersSent=true;},end(bytes){this.data=JSON.parse(bytes.toString());}};
- await reopened.handler(req,res);assert.equal(res.status,200);assert.equal(res.data.passwordChangeRequired,true);
+ try{await reopened.handler(req,res);}finally{await reopened.close();}
+ assert.equal(res.status,200);assert.equal(res.data.passwordChangeRequired,true);
  ok(await owner.action('user.delete',{userId,confirmed:true}));assert.equal(sql(db=>db.prepare('SELECT * FROM temporary_passwords WHERE user_id=?').get(userId)),undefined);
 });

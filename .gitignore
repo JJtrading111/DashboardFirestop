@@ -9,3 +9,6 @@ data/
 *.log
 .railway/
 work/
+
+# Generated from html2canvas by the Dockerfile and for local browser tests.
+/public/html2canvas.mjs
