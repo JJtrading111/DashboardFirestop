@@ -61,7 +61,7 @@ test('the chief can review deleted lead audit history in Chrome without reopenin
 
  await t.test('the audit lists saved project identity, original maker, Amsterdam timestamp and complete literal reasons',async t=>{
   const f=await fixture(t,{renameUser:true});assert.equal(await rows(f).count(),3);
-  await f.page.getByRole('button',{name:'Beheer',exact:true}).click();
+  assert.equal(await f.page.getByRole('button',{name:'Beheer',exact:true}).getAttribute('aria-expanded'),'true');
   assert.equal(await f.page.locator('[data-route="deleted-leads"]').first().isVisible(),true);
   await f.page.keyboard.press('Escape');
   const dates=[];

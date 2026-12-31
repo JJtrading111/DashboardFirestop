@@ -982,7 +982,7 @@ async function refreshState(companyId=ui.companyId,{renderPage=true,force=false,
  if(closeUnavailableLead())return result;
  if(ui.modal&&['callback','call-outcome','project-photo','select-party-contact','delete-lead'].includes(ui.modal.type)&&ui.modal.id&&!workspaceLeadAvailable(ui.modal.id)){ui.modal=null;render();return result;}
  // Offer settings owns its draft, focus and dialogs throughout background synchronization.
- const editing=notificationRules.isEditing()||(ui.route==='roles'&&rolesEditor.isEditing())||emailSettingsView?.isEditing()||preparationSettingsView?.isEditing()||maintenanceSettingsView?.isEditing()||(['maintenance','maintenance-inspect'].includes(ui.route)&&directoryView?.isEditing?.())||callListView?.isEditing()||callSettingsView?.isEditing()||updates.open||ui.route==='bug-reports'||!!document.getElementById?.('bug-report-dialog')||ui.route==='offer-settings'||navigationEditing()||(ui.route==='users'&&usersEditor.isEditing())||ui.modal||ui.drawer||ui.mobile||$('.nav-panel:popover-open')||document.activeElement?.matches('input,select,textarea');
+ const editing=notificationRules.isEditing()||(ui.route==='roles'&&rolesEditor.isEditing())||emailSettingsView?.isEditing()||preparationSettingsView?.isEditing()||maintenanceSettingsView?.isEditing()||(['maintenance','maintenance-inspect'].includes(ui.route)&&directoryView?.isEditing?.())||callListView?.isEditing()||callSettingsView?.isEditing()||updates.open||ui.route==='bug-reports'||!!document.getElementById?.('bug-report-dialog')||ui.route==='offer-settings'||navigationEditing()||(ui.route==='users'&&usersEditor.isEditing())||ui.modal||ui.drawer||ui.mobile||document.activeElement?.matches('input,select,textarea');
  if(recoveredCompany||renderPage&&!(preserveEditing&&editing))render();else{if(ui.route==='deleted-leads')renderDeletedLeadResults();if(preserveEditing&&(!popup||popup===ui.modal)&&['source-scraper','document-alerts'].includes(ui.modal?.type))renderOverlay();const notifications=$('[data-document-notifications]');if(notifications){const markup=documentNotificationButton();if(notifications.innerHTML!==markup)notifications.innerHTML=markup;}renderToasts();mountMonitoring();}
  return result;
 }
@@ -1077,7 +1077,7 @@ async function logout(){
   const result=await api('/api/auth/logout',{method:'POST',body:{},publicRequest:true,csrfToken:latest.authenticated?latest.csrfToken:null,signal});
   if(result.authenticated!==false)throw Error('Uitloggen is niet bevestigd. Probeer het opnieuw.');
   session=null;state=null;refreshVersion++;authGeneration++;activation=null;activationToken=null;activationInvalid=false;authError='';authBusy=false;authRemember=false;
-  ui.route='dashboard';ui.userId=null;ui.companyId=null;ui.drawer=null;ui.modal=null;ui.mobile=false;ui.dismissed=[];Object.assign(ui,{callbackCompany:'all',adminCompany:'all',adminPeriod:'7d',adminType:'notes-status',adminActivityLimit:30,adminAttentionLimit:6,adminReturn:null,adminCallsPeriod:'today',adminCompanyDetails:false,deletedLeadQuery:''});resetFilters();
+  ui.route='dashboard';ui.railSection=null;ui.userId=null;ui.companyId=null;ui.drawer=null;ui.modal=null;ui.mobile=false;ui.dismissed=[];Object.assign(ui,{callbackCompany:'all',adminCompany:'all',adminPeriod:'7d',adminType:'notes-status',adminActivityLimit:30,adminAttentionLimit:6,adminReturn:null,adminCallsPeriod:'today',adminCompanyDetails:false,deletedLeadQuery:''});resetFilters();
   transient=[];leadDraft=null;leadReturn=null;lastFocus=null;lastSync=null;clearSourceLogbook();
   try{localStorage.removeItem(PREF);}catch{}
   renderAuth();location.replace('/');
@@ -1205,7 +1205,7 @@ function filteredLeads(c=company(),candidates=workspaceLeads()){
  });
  return sortLeadRows(leads,sort,workspace,c,permission);
 }
-function navTo(route,{scopedKanban=false}={}){if(ui.route==='notifications'&&route!=='notifications'&&!notificationRules.mayLeave())return false;closeRailPanel();adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
+function navTo(route,{scopedKanban=false}={}){if(ui.route==='notifications'&&route!=='notifications'&&!notificationRules.mayLeave())return false;ui.railSection=null;adminNavigationVersion++;ui.route=route;ui.kanbanScoped=route==='kanban'&&scopedKanban;ui.drawer=null;ui.modal=null;ui.mobile=false;location.hash=route;render();}
 function btn(text,action,style='secondary',extra=''){return `<button type="button" class="button ${style}" data-action="${action}" ${extra}>${text}</button>`;}
 const activeSources=()=>state.sources.filter(s=>!s.deleted);
 const leadSources=()=>activeSources().filter(s=>s.id!=='outlook'&&s.kind!=='mail');
@@ -1456,50 +1456,49 @@ function sidebarSection(key,title,shape,items,due=0,directRoute){
   return `<div class="rail-section"><button type="button" class="rail-trigger${active?' is-current':''}" data-nav-section="${key}" data-route="${directRoute}" aria-label="${title}" ${ui.route===directRoute?'aria-current="page"':''}>${icon(shape)}<span>${key==='home'?'Controle<wbr>kamer':title}</span>${key==='nieuw'&&state.preparationAttention?.count?'<span class="nav-count">'+state.preparationAttention.count+'</span>':''}</button></div>`;
  }
  const panelId='nav-panel-'+key;
- const links=items.map(([id,label,linkIcon])=>`<button type="button" class="nav-item ${ui.route===id?'active':''}" data-route="${id}" ${ui.route===id?'aria-current="page"':''}>${icon(linkIcon)}<span>${label}</span>${key==='projects'?'<span class="nav-count" hidden data-project-badge="'+id+'"></span>':''}${id==='callbacks'&&due?`<span class="nav-count">${due}</span>`:''}</button>`).join('');
- if(key==='projects'&&active)return `<div class="rail-section rail-projects"><button type="button" class="rail-trigger is-current" data-action="project-links" data-nav-section="projects" aria-controls="${panelId}" aria-expanded="true">${icon(shape)}<span>${title}</span><span class="rail-chevron" aria-hidden="true">${icon('chevron')}</span></button><nav id="${panelId}" class="rail-project-links" aria-label="Projecten">${links}</nav></div>`;
- return `<div class="rail-section"><button type="button" class="rail-trigger${active?' is-current':''}" data-action="rail-panel" data-nav-section="${key}" aria-controls="${panelId}" aria-expanded="false" ${active?'aria-current="page"':''}>${icon(shape)}<span>${title}</span><span class="rail-chevron" aria-hidden="true">${icon('chevron')}</span></button><nav class="nav-panel" id="${panelId}" popover="manual" aria-label="${title}"><h2>${title}</h2><div class="nav-panel-links">${links}</div></nav></div>`;
+ // null volgt de actieve pagina, een lege sleutel houdt de lijst ingeklapt.
+ const expanded=ui.railSection==null?active:ui.railSection===key;
+ const links=items.map(([id,label])=>{
+  const current=ui.route===id;
+  const count=key==='projects'?`<span class="nav-count" hidden data-project-badge="${id}"></span>`:
+   id==='callbacks'&&due?`<span class="nav-count">${due}</span>`:'';
+  return `<button type="button" class="nav-item${current?' active':''}" data-route="${id}" ${current?'aria-current="page"':''}><span>${label}</span>${count}</button>`;
+ }).join('');
+ return `<div class="rail-section">
+  <button type="button" class="rail-trigger${active?' is-current':''}" data-action="rail-panel" data-nav-section="${key}" aria-controls="${panelId}" aria-expanded="${expanded}">${icon(shape)}<span>${title}</span><span class="rail-chevron" aria-hidden="true">${icon('chevron')}</span></button>
+  <nav class="nav-panel" id="${panelId}" aria-label="${title}" ${expanded?'':'hidden'}>${links}</nav>
+ </div>`;
 }
-function positionRailPanel(panel=$('.nav-panel:popover-open')){
- if(!panel)return;
- const triggerTop=panel.previousElementSibling.getBoundingClientRect().top;
- const top=Number.parseInt(getComputedStyle(panel).getPropertyValue('--rail-panel-top'),10)||12;
- const bottom=document.documentElement.clientHeight-panel.offsetHeight-12;
- panel.style.top=Math.max(top,Math.min(triggerTop,bottom))+'px';
+function revealRailItem(item){
+ const rail=item?.closest('.rail-links');
+ if(!rail)return;
+ const bounds=rail.getBoundingClientRect(),box=item.getBoundingClientRect();
+ if(box.top<bounds.top)rail.scrollTop-=bounds.top-box.top;
+ else if(box.bottom>bounds.bottom)rail.scrollTop+=box.bottom-bounds.bottom;
 }
-function closeRailPanel(restoreFocus=false){
- const panel=$('.nav-panel:popover-open');
- if(!panel)return false;
- const trigger=panel.previousElementSibling;
- panel.hidePopover();
- trigger.setAttribute('aria-expanded','false');
- if(restoreFocus)trigger.focus({preventScroll:true});
- return true;
-}
-function openRailPanel(trigger,route){
+function toggleRailSection(trigger,keyboard=false){
+ const expand=trigger.getAttribute('aria-expanded')!=='true';
+ ui.railSection=expand?trigger.dataset.navSection:'';
+ for(const button of document.querySelectorAll('.rail-trigger[aria-controls]')){
+  const open=expand&&button===trigger;
+  button.setAttribute('aria-expanded',String(open));
+  document.getElementById(button.getAttribute('aria-controls')).hidden=!open;
+ }
  const panel=document.getElementById(trigger.getAttribute('aria-controls'));
- panel.showPopover();
- trigger.setAttribute('aria-expanded','true');
- positionRailPanel(panel);
- if(route===null)return;
- const links=[...panel.querySelectorAll('.nav-item')];
- (links.find(link=>link.dataset.route===route)||links[0])?.focus();
+ const link=expand&&(panel.querySelector('.active')||panel.querySelector('.nav-item'));
+ (keyboard&&link||trigger).focus({preventScroll:true});
+ revealRailItem(trigger);
+ if(link)revealRailItem(link);
 }
-window.addEventListener('resize',()=>positionRailPanel());
-window.addEventListener('blur',()=>setTimeout(()=>{
- if(document.activeElement?.matches?.('iframe'))closeRailPanel();
-},0));
-document.addEventListener('scroll',event=>{
- if(event.target.matches?.('.rail-links'))positionRailPanel();
-},true);
 function setMobileMenu(open){
  const sidebar=$('.rail-sidebar'),toggle=$('.menu-toggle');if(!sidebar||!toggle)return;
  ui.mobile=open;sidebar.classList.toggle('open',open);toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-label',open?'Menu sluiten':'Menu openen');
- if(open)(sidebar.querySelector('.rail-trigger.is-current')||sidebar.querySelector('.rail-trigger'))?.focus({preventScroll:true});
- else{
-  closeRailPanel();
-  toggle.focus({preventScroll:true});
- }
+ if(open){
+  const button=sidebar.querySelector('.rail-trigger[aria-expanded="true"]')||sidebar.querySelector('.rail-trigger.is-current')||sidebar.querySelector('.rail-trigger');
+  button?.focus({preventScroll:true});
+  revealRailItem(button);
+  revealRailItem(sidebar.querySelector('.nav-panel:not([hidden]) .active'));
+ }else toggle.focus({preventScroll:true});
 }
 function hideUnavailableRouteLinks(){
  for(const link of document.querySelectorAll?.('[data-route]')||[])if(!canOpenRoute(link.dataset.route)&&!link.classList.contains('brand'))link.remove();
@@ -1558,10 +1557,10 @@ function render(){
  if(!state||!session?.authenticated){renderAuth();return;}
  const home=routes.find(([id])=>canOpenRoute(id))?.[0]??'dashboard';
  if(!requestedRoute())ui.route=home;
- const railScroll=$('.rail-links')?.scrollTop||0;
- const openPanel=$('.nav-panel:popover-open');
- const openSection=openPanel?.previousElementSibling.dataset.navSection;
- const focusedMenuRoute=openPanel?.contains(document.activeElement)?document.activeElement.dataset.route:null;
+ const oldRail=$('.rail-links');
+ const railScroll=oldRail?.scrollTop||0;
+ const sameRoute=oldRail?.querySelector('[aria-current="page"]')?.dataset.route===ui.route;
+ const focusedMenu=sameRoute&&oldRail.contains(document.activeElement)?document.activeElement.dataset:null;
  if(!isControlekamer()&&document.body.classList.contains('ck-dashboard'))resetControlekamerRuntime();
  disposeControlekamerView();document.body.classList.toggle('ck-dashboard',isControlekamer());
  if(!isChief()&&!currentUser().rbac)ui.companyId=currentUser().companyId;if(!state.companies.some(c=>c.id===ui.companyId))ui.companyId=state.companies[0]?.id||null;
@@ -1644,11 +1643,13 @@ function render(){
   if(retainedCallSettings?.dataset.viewer===ui.userId&&callSettingsView){if(settingsSlot!==retainedCallSettings)settingsSlot.replaceWith(retainedCallSettings);void callSettingsView.refresh();}
   else{callSettingsView?.destroy();callSettingsView=mountCallListSettings(settingsSlot,callOptions);}
  }else{callSettingsView?.destroy();callSettingsView=null;}
- $('.rail-links').scrollTop=railScroll;
- if(openSection){
-  const trigger=$('[data-action="rail-panel"][data-nav-section="'+openSection+'"]');
-  if(trigger)openRailPanel(trigger,focusedMenuRoute);
+ const rail=$('.rail-links');
+ rail.scrollTop=railScroll;
+ if(focusedMenu){
+  const focus=focusedMenu.navSection?rail.querySelector('[data-nav-section="'+focusedMenu.navSection+'"]'):rail.querySelector('[data-route="'+focusedMenu.route+'"]');
+  focus?.focus({preventScroll:true});
  }
+ if(!sameRoute)revealRailItem(rail.querySelector('[aria-current="page"]'));
  if(ui.route==='roles'&&canOpenRoute('roles')){
   rolesEditor.bind($('#app'));
   if(rolesViewer!==ui.userId){rolesViewer=ui.userId;void rolesEditor.load();}
@@ -2669,7 +2670,6 @@ function renderToasts(){
 }
 
 document.addEventListener('click',async e=>{
- if(!e.target.closest('.rail-sidebar')||e.target.closest('.profile-button'))closeRailPanel();
  const pager=e.target.closest('[data-page-to]');
  if(pager&&!pager.disabled&&!loggingOut&&state&&!pager.closest('[data-call-list]')){
   const key=pager.dataset.pageKey;
@@ -2684,7 +2684,7 @@ document.addEventListener('click',async e=>{
  const a=target.dataset.action,id=target.dataset.id;
  if(a?.startsWith('navigation-')){e.preventDefault();handleNavigationAction(target);return;}if(target.matches('.kanban-card')&&Date.now()<suppressCardClickUntil){e.preventDefault();return;}
  if((leadDraft?.saving||leadDraft?.contactSelectionSaving)&&(target.closest('.workbook-drawer')||a==='open-lead'||a==='close-drawer'||target.dataset.route)){e.preventDefault();return;}
- if(target.dataset.route){e.preventDefault();if(!state)return;const fromMenu=!!target.closest('.nav-panel,.rail-project-links,.rail-trigger[data-route]');if(['leads','calls','kanban'].includes(target.dataset.route))resetFilters();navTo(target.dataset.route);if(fromMenu)$('#main')?.focus({preventScroll:true});return;}
+ if(target.dataset.route){e.preventDefault();if(!state)return;const fromMenu=!!target.closest('.rail-links');if(['leads','calls','kanban'].includes(target.dataset.route))resetFilters();navTo(target.dataset.route);if(fromMenu)$('#main')?.focus({preventScroll:true});return;}
  e.preventDefault();
  try{
   if(a==='reset-logout'){await api('/api/auth/logout',{method:'POST',body:{}});session=null;state=null;authError='';renderAuth();return;}
@@ -2693,18 +2693,7 @@ document.addEventListener('click',async e=>{
   if(!state)return;
   switch(a){
    case'open-notification-center':noticeCenter.showList();break;
-   case'project-links':{
-    const panel=document.getElementById(target.getAttribute('aria-controls'));
-    panel.hidden=!panel.hidden;
-    target.setAttribute('aria-expanded',String(!panel.hidden));
-    break;
-   }
-   case'rail-panel':{
-    const expanded=target.getAttribute('aria-expanded')==='true';
-    closeRailPanel(expanded);
-    if(!expanded)openRailPanel(target);
-    break;
-   }
+   case'rail-panel':toggleRailSection(target,e.detail===0);break;
    case'temporary-password':{const u=state.users.find(u=>u.id===id);if(!u||!canResetPassword(u))throw Error('Je kunt voor deze gebruiker geen tijdelijk wachtwoord genereren.');openModal(a,id);break;}
    case'generate-temporary-password':{
     const m=ui.modal;if(m?.type!=='temporary-password'||m.busy||m.password)break;m.busy=true;target.disabled=true;
@@ -2944,7 +2933,7 @@ document.addEventListener('toggle',event=>{
  if(isAdminOverview()&&target.matches?.('.admin-company-details'))ui.adminCompanyDetails=target.open;
 },true);
 document.addEventListener('keydown',event=>{
- const panel=event.target.closest?.('.nav-panel:popover-open');
+ const panel=event.target.closest?.('.nav-panel');
  if(panel&&['ArrowUp','ArrowDown'].includes(event.key)){
   event.preventDefault();
   const links=[...panel.querySelectorAll('.nav-item')];
@@ -3050,8 +3039,8 @@ document.addEventListener('drop',async e=>{
  catch(error){if(state){render();toast(error.message,'amber');}}
 });
 document.addEventListener('dragend',()=>{suppressCardClickUntil=Date.now()+250;dragged=null;document.querySelectorAll('[data-drag-over]').forEach(e=>delete e.dataset.dragOver);});
-document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){if(closeRailPanel(true)){e.preventDefault();return;}if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea'),...document.querySelectorAll('#toast-root .toast-close')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
-window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){if(ui.route==='notifications'&&!notificationRules.mayLeave()){location.hash=ui.route;return;}closeRailPanel();adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
+document.addEventListener('keydown',e=>{const card=e.target.closest('.kanban-card[role=button]');if(card&&e.target===card&&(e.key==='Enter'||e.key===' ')){e.preventDefault();card.click();return;}if(e.key==='Escape'){const trigger=e.target.closest('.rail-section')?.querySelector('.rail-trigger[aria-expanded="true"]');if(ui.modal)closeModal();else if(ui.drawer)closeLeadDrawer();else if(trigger){e.preventDefault();toggleRailSection(trigger);}else if(ui.mobile)setMobileMenu(false);}if(e.key==='Tab'&&(ui.modal||ui.drawer)){const root=$('.modal')||$('.detail-drawer'),items=[...root.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea'),...document.querySelectorAll('#toast-root .toast-close')].filter(x=>x.offsetParent!==null),first=items[0],last=items.at(-1);if(!items.length){e.preventDefault();return;}if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
+window.addEventListener('hashchange',()=>{if(loggingOut)return;const route=requestedRoute();if(!route||route!==ui.route){if(ui.route==='notifications'&&!notificationRules.mayLeave()){location.hash=ui.route;return;}ui.railSection=null;adminNavigationVersion++;ui.route=route??'dashboard';ui.kanbanScoped=false;ui.drawer=null;ui.modal=null;ui.mobile=false;render();}});
 window.addEventListener('pageshow',event=>{
  if(!event.persisted)return;
  loggingOut=false;authGeneration++;refreshVersion++;session=null;state=null;ui.modal=null;ui.drawer=null;leadDraft=null;leadReturn=null;transient=[];

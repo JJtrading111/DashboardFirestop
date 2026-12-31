@@ -259,14 +259,14 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
  });
 
- await t.test('Menu A opens on activation, keeps the current page marked and supports keyboard navigation',async t=>{
+ await t.test('Inline submenus follow the active page and support keyboard navigation',async t=>{
   const f=await fixture(t),rail=f.page.getByRole('navigation',{name:'Hoofdmenu',exact:true}),sales=rail.getByRole('button',{name:'Leads',exact:true}),management=rail.getByRole('button',{name:'Beheer',exact:true});
   const salesPanel=rail.locator('#nav-panel-sales'),managementPanel=rail.locator('#nav-panel-management');
   const home=rail.getByRole('button',{name:'Controlekamer',exact:true});
   await f.page.goto(origin+'/');await f.page.reload();await f.page.locator('.controlekamer').waitFor();
   assert.equal(await rail.locator('.rail-trigger').first().getAttribute('data-route'),'dashboard');
   assert.equal(await home.getAttribute('aria-current'),'page');
-  assert.equal((await rail.boundingBox()).width,92);
+  assert.equal((await rail.boundingBox()).width,224);
   assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
   assert.equal(await rail.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(255, 255, 255)');
   assert.equal(await salesPanel.isVisible(),false);assert.equal(await managementPanel.isVisible(),false);
@@ -284,10 +284,11 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await sales.getAttribute('aria-expanded'),'true');
   assert.equal(await salesPanel.locator('[data-route="dashboard"]').count(),0);
   const panelBox=await salesPanel.boundingBox(),railBox=await rail.boundingBox();
-  assert.equal(panelBox.x,railBox.x+railBox.width+8);
-  assert.equal(panelBox.width,248);
-  assert.equal(panelBox.y,(await sales.boundingBox()).y);
-  assert.equal(await salesPanel.evaluate(node=>getComputedStyle(node).animationName),'none');
+  assert.ok(panelBox.x>railBox.x&&panelBox.x+panelBox.width<=railBox.x+railBox.width);
+  const salesBox=await sales.boundingBox();
+  assert.ok(panelBox.y>=salesBox.y+salesBox.height);
+  assert.ok((await rail.locator('[data-nav-section="nieuw"]').boundingBox()).y>=panelBox.y+panelBox.height);
+  assert.equal(await rail.locator('[popover]').count(),0);
   assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'leads');
   await f.page.keyboard.press('ArrowDown');
   assert.equal(await f.page.evaluate(()=>document.activeElement?.dataset.route),'kanban');
@@ -303,24 +304,26 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.equal(await home.getAttribute('aria-current'),'page');
   await f.page.keyboard.press('Escape');await managementPanel.waitFor({state:'hidden'});
   assert.equal(await management.evaluate(button=>button===document.activeElement),true);
-  await sales.click();await f.page.locator('.topbar').click();await salesPanel.waitFor({state:'hidden'});
+  await sales.click();await f.page.locator('.topbar').click();assert.ok(await salesPanel.isVisible());
   await f.page.waitForURL('**/#dashboard');
   await management.click();await managementPanel.locator('[data-route="team"]').click();
-  await f.page.waitForURL('**/#team');assert.equal(await managementPanel.isVisible(),false);
+  await f.page.waitForURL('**/#team');assert.ok(await managementPanel.isVisible());
   assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Beheer');
   assert.equal(await f.page.evaluate(()=>document.activeElement?.id),'main');
-  assert.equal(await management.getAttribute('aria-current'),'page');
-  await management.click();
+  assert.equal(await management.getAttribute('aria-expanded'),'true');
+  assert.equal(await rail.locator('[aria-current="page"]').count(),1);
+  assert.equal(await management.evaluate(button=>getComputedStyle(button).backgroundColor),'rgb(233, 238, 253)');
+  assert.equal(await managementPanel.locator('.active').evaluate(button=>getComputedStyle(button).color),'rgb(22, 58, 158)');
   assert.equal(await managementPanel.locator('[data-route="team"]').getAttribute('aria-current'),'page');
   await sales.click();
-  assert.equal(await management.getAttribute('aria-current'),'page');
+  assert.equal(await management.getAttribute('aria-expanded'),'false');
   assert.notEqual(await management.evaluate(button=>getComputedStyle(button).backgroundColor),await sales.evaluate(button=>getComputedStyle(button).backgroundColor));
   await rail.getByRole('button',{name:'Projecten',exact:true}).click();
   await rail.getByRole('navigation',{name:'Projecten',exact:true}).getByRole('button',{name:'Projecten',exact:true}).click();
   await f.page.waitForURL('**/#projects');
   assert.equal(await f.page.locator('.breadcrumbs span').innerText(),'Projecten');
   assert.equal(await f.page.locator('.breadcrumbs strong').innerText(),'Overzicht');
-  assert.ok(await rail.locator('.rail-project-links [data-route="projects"]').isVisible());
+  assert.ok(await rail.locator('#nav-panel-projects [data-route="projects"]').isVisible());
   await home.click();
   await f.page.locator('.controlekamer').waitFor();
   assert.equal(await f.page.locator('.breadcrumbs').innerText(),'Controlekamer');
@@ -375,7 +378,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   assert.deepEqual(f.errors,[]);
  });
 
- await t.test('the rail and its long Beheer panel scroll independently on a short viewport',async t=>{
+ await t.test('A long Beheer list scrolls within the sidebar without moving the page or footer',async t=>{
   const f=await fixture(t);
   await f.page.setViewportSize({width:1100,height:420});
   const rail=f.page.locator('.rail-links');
@@ -385,12 +388,19 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await rail.getByRole('button',{name:'Beheer',exact:true}).click();
   const panel=rail.getByRole('navigation',{name:'Beheer',exact:true});
   await panel.waitFor({state:'visible'});
-  const bounds=await panel.boundingBox();
-  assert.equal(bounds.y+bounds.height,408);
-  const list=panel.locator('.nav-panel-links');
-  assert.ok(await list.evaluate(node=>node.scrollHeight>node.clientHeight));
-  await list.hover();await f.page.mouse.wheel(0,800);
-  await f.page.waitForFunction(()=>document.querySelector('#nav-panel-management .nav-panel-links').scrollTop>0);
+  const before=await f.page.evaluate(()=>scrollY);
+  const last=panel.locator('.nav-item').last();
+  await rail.hover();await f.page.mouse.wheel(0,2000);
+  await f.page.waitForFunction(()=>{
+   const rail=document.querySelector('.rail-links');
+   return rail.scrollTop+rail.clientHeight>=rail.scrollHeight-1;
+  });
+  const bounds=await last.boundingBox(),box=await rail.boundingBox();
+  assert.ok(bounds.y>=box.y&&bounds.y+bounds.height<=box.y+box.height+1);
+  assert.equal(await f.page.evaluate(()=>scrollY),before);
+  await last.click();
+  assert.equal(await last.getAttribute('aria-current'),'page');
+  assert.ok((await last.boundingBox()).y>=box.y);
   assert.equal(await f.page.locator('.sidebar-footer').isVisible(),true);
  });
 
@@ -402,10 +412,26 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await sales.click();
   const panel=rail.getByRole('navigation',{name:'Leads',exact:true});
   await panel.waitFor();
-  assert.equal(await panel.evaluate(node=>getComputedStyle(node).animationDuration),'0.16s');
+  assert.equal(await f.page.locator('.callback-toast:visible').count(),0);
+  assert.equal((await rail.boundingBox()).width,224);
+  assert.ok((await panel.boundingBox()).width<(await rail.boundingBox()).width);
+  assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);
   await f.page.getByRole('button',{name:'Menu sluiten',exact:true}).click();
   await panel.waitFor({state:'hidden'});
   assert.equal(await rail.isVisible(),false);
+  assert.ok(await f.page.locator('.callback-toast').first().isVisible());
+  await f.page.goto(origin+'/#seller-overview');await f.page.locator('.content-grid .table-wrap').first().waitFor();
+  assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await f.page.getByRole('button',{name:'Menu openen',exact:true}).click();
+  assert.ok(await rail.locator('#nav-panel-management [aria-current="page"]').isVisible());
+  await rail.locator('[data-nav-section="onderhoud"]').click();
+  const maintenance=rail.locator('#nav-panel-onderhoud');
+  assert.equal(await rail.locator('.nav-panel:visible').count(),1);
+  await maintenance.locator('[data-route="maintenance"]').click();
+  await f.page.waitForURL('**/#maintenance');
+  assert.equal(await rail.isVisible(),false);
+  await f.page.getByRole('button',{name:'Menu openen',exact:true}).click();
+  assert.ok(await maintenance.locator('[aria-current="page"]').isVisible());
   assert.deepEqual(f.errors,[]);
  });
 

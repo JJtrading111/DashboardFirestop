@@ -163,11 +163,11 @@ try{
   await page.locator('[data-company="bedrijf-1"].mt-chip').click();
   assert.equal(await page.locator('[data-project-status="all"]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('[data-project-open]').count(),1);
-  await page.locator('.rail-project-links [data-route="waiting-orders"]').click();
+  await page.locator('#nav-panel-projects [data-route="waiting-orders"]').click();
   await page.locator('[data-orders-list]').waitFor();
   assert.equal(await page.locator('[data-company="bedrijf-1"].mt-chip').getAttribute('aria-pressed'),'true');
   await capture('orders');
-  await page.locator('.rail-project-links [data-route="projects"]').click();
+  await page.locator('#nav-panel-projects [data-route="projects"]').click();
   await page.locator('[data-company="alle"].mt-chip').click();
   assert.equal(await page.locator('[data-project-open]').count(),4);
   await page.locator('[data-project-view="planning"]').click();

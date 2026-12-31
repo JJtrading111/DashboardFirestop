@@ -176,12 +176,12 @@ test('Mijn bellijst werkt in twee browsers, met beheer, eigen filters, teller, n
  assert.equal(await pa.evaluate(()=>document.documentElement.scrollWidth),390);
  assert.deepEqual(ok(await request(a,'/api/call-list')).counts,countsBefore);
  await pa.locator('.menu-toggle').click();
- await pa.getByRole('button',{name:'Bellijst',exact:true}).click();
+ assert.equal(await pa.getByRole('button',{name:'Bellijst',exact:true}).getAttribute('aria-expanded'),'true');
  await pa.locator('#nav-panel-calls [data-route="calls"]').click();
  await pa.getByRole('heading',{name:'Mijn bellijst',exact:true}).waitFor();
  assert.equal(await pa.locator('.cl-row').filter({hasText:'Eerste aankomende belactie'}).count(),0);
  await pa.locator('.menu-toggle').click();
- await pa.getByRole('button',{name:'Bellijst',exact:true}).click();
+ assert.equal(await pa.getByRole('button',{name:'Bellijst',exact:true}).getAttribute('aria-expanded'),'true');
  await pa.locator('#nav-panel-calls [data-route="upcoming-calls"]').click();
  await pa.getByRole('heading',{name:'Aankomende acties',exact:true}).waitFor();await pa.locator('.cl-row').first().waitFor();
  await pa.locator('.cl-filters summary').click();await pa.locator('input[data-category=own]').uncheck();

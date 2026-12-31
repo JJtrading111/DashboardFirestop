@@ -56,7 +56,7 @@ test('menu order and per-user section visibility work through the real browser a
   for(const [route,name] of [['customers','Klantenbestand'],['dv-products','Producten DV'],['archive','Archief']]){
    const sidebar=f.page.locator('#dashboard-sidebar');
    assert.equal(await sidebar.locator('[data-route="'+route+'"]').count(),1);
-   await sidebar.locator('[data-nav-section="management"]').click();
+   assert.equal(await sidebar.locator('[data-nav-section="management"]').getAttribute('aria-expanded'),'true');
    await sidebar.locator('#nav-panel-management').getByRole('button',{name,exact:true}).click();
    await f.page.waitForFunction(id=>location.hash==='#'+id,route);
    await sidebar.locator('[data-nav-section="management"].is-current').waitFor();
