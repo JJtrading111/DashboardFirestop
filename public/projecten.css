@@ -1,5 +1,5 @@
 /* Projecten, Wachten op order en het projectdossier delen de huisstijl van Offertes. */
-.pj.offers-page{max-width:1424px;min-width:0;margin:0;color:#14181f;background:#f2f4f7;font:14px/1.45 Inter,system-ui,sans-serif;--line:#e1e5eb;--muted:#56606e;--accent:#1f4fd8;--panel:#f5f6f8;--pc-ink:#14181f;--pc-line:#e1e5eb;--pc-muted:#56606e}
+.pj.offers-page{min-width:0;margin:0;color:#14181f;background:#f2f4f7;font:14px/1.45 Inter,system-ui,sans-serif;--line:#e1e5eb;--muted:#56606e;--accent:#1f4fd8;--panel:#f5f6f8;--pc-ink:#14181f;--pc-line:#e1e5eb;--pc-muted:#56606e}
 .pj :is(button,summary){cursor:pointer}
 .pj :is(a,button,summary,input:not([type=checkbox],[type=hidden]),select){min-height:44px}
 .pj a{text-decoration:none}

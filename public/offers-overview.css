@@ -359,7 +359,7 @@
 .preparation-type input[type=radio] { width: 16px; height: 16px; margin: 0; accent-color: #1f4fd8; }
 
 /* Beheer / Offertes */
-.os {color:#182538;font:14px/1.5 Inter,system-ui,sans-serif;max-width:1560px;margin:0 auto}
+.os {color:#182538;font:14px/1.5 Inter,system-ui,sans-serif;margin:0}
 .os * {box-sizing:border-box}
 .os header,.os footer,.os-title,.os-bar,.os-alert,.os-tools,.os-row,.os-tabs {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .os header,.os-alert,.os-title,.os-tools {justify-content:space-between}

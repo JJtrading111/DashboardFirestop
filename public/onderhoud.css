@@ -68,10 +68,14 @@
 .mt-dialog form{display:flex;flex-direction:column;gap:4px;padding:22px}
 .mt-dialog h2{margin:0 0 8px;font-family:"Space Grotesk",Inter,sans-serif}
 .mt-dialog::backdrop{background:#10243d70}
-.mt-picklist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:10px}
+.mt-picklist{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:10px}
 .mt-pick{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:16px;border:1px solid #e1e5eb;border-radius:10px;background:#fff;text-align:left;color:#14181f}
 .mt-pick:hover{border-color:#14181f}
-.mt-inspect{max-width:560px;display:flex;flex-direction:column;gap:14px}
+.mt-inspect{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+@media(min-width:1200px){
+  .mt-inspect{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .mt-inspect-head,.mt-inspect>.mt-error,.mt-inspect>.mt-finish{grid-column:1/-1}
+}
 .mt-inspect-head h1{margin:6px 0 2px;font-size:26px}.mt-inspect-head p{margin:2px 0}
 .mt-capture{display:flex;flex-direction:column;gap:10px;padding:16px}
 .mt-capture h2{margin:0;font-family:"Space Grotesk",Inter,sans-serif;font-size:18px}
@@ -100,7 +104,7 @@
 
 /* ── Klantpagina ─────────────────────────────────────────────────────────── */
 body.klant{margin:0;background:#f2f4f7;color:#14181f;font:15px/1.5 Inter,"Segoe UI",Arial,sans-serif}
-.klant-main{max-width:840px;margin:0 auto;padding:24px 20px 56px;display:flex;flex-direction:column;gap:14px}
+.klant-main{padding:24px 20px 56px;display:flex;flex-direction:column;gap:14px}
 .klant-main h1{margin:8px 0 0;font-family:"Space Grotesk",Inter,sans-serif;font-size:clamp(26px,5vw,34px);letter-spacing:-.02em;line-height:1.15}
 .klant-main h2{margin:0 0 6px;font-family:"Space Grotesk",Inter,sans-serif;font-size:19px}
 .klant-main p{margin:0}
@@ -133,8 +137,8 @@ body.klant{margin:0;background:#f2f4f7;color:#14181f;font:15px/1.5 Inter,"Segoe 
 .klant-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px 12px}
 .klant-fields label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
 .klant-fields input{min-height:44px;padding:0 12px;border:1px solid #cdd3db;border-radius:8px;font:inherit}
-.klant-sig-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-size:13px;font-weight:600}
-.klant-sig{position:relative;border:1px dashed #8a93a0;border-radius:8px;background:#f7f8fa}
+.klant-sig-head{max-width:800px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-size:13px;font-weight:600}
+.klant-sig{max-width:800px;position:relative;border:1px dashed #8a93a0;border-radius:8px;background:#f7f8fa}
 .klant-sig.has-ink{border-style:solid;border-color:#14181f}
 .klant-sig canvas{display:block;width:100%;height:auto;aspect-ratio:600/170;touch-action:none;cursor:crosshair}
 .klant-sig-hint{position:absolute;left:20px;bottom:24px;color:#56606e;pointer-events:none}

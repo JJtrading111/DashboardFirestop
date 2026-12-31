@@ -62,7 +62,7 @@
 .pb button.pb-more,.pb-empty{width:100%;padding:14px 22px;border-top:1px solid var(--line);text-align:left}
 .pb-empty{font-size:14px;color:#536378;background:#fff}
 /* Meldingsregels */
-.nr{max-width:1190px;margin:0 auto}
+.nr{min-width:0}
 .nr-head{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-block:4px 24px}
 .nr-head h1{font-size:33px;letter-spacing:-.04em}
 .nr-head p,.nr-form p{color:var(--muted);margin-top:5px}

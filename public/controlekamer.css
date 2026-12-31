@@ -199,7 +199,6 @@ body.ck-dashboard, body.ck-dashboard .workspace { background: #F2F4F7; }
   body.ck-dashboard .app-shell { display: block; }
   body.ck-dashboard .topbar { height: auto; min-height: 66px; padding: 12px 16px; gap: 10px; flex-wrap: wrap; }
   body.ck-dashboard .top-actions { gap: 9px; }
-  body.ck-dashboard .main { padding: 23px 15px; }
 }
 @media (max-width: 650px) {
   .controlekamer { gap: 13px; }
@@ -217,8 +216,8 @@ body.ck-dashboard, body.ck-dashboard .workspace { background: #F2F4F7; }
   .ck-kpi:hover,.ck-pipeline-column:hover,.ck-cta:hover .ck-icon,.ck-refresh:hover .ck-icon { transform: none; }
 }
 
-body.ck-dashboard .main { padding: 32px 24px; }
-.controlekamer { max-width: 1480px; margin-inline: auto; gap: 16px; }
+body.ck-dashboard .main { padding-block: 32px; }
+.controlekamer { gap: 16px; }
 .controlekamer h1 { font-size: 34px; }
 .controlekamer h2 { font-size: 17px; }
 .controlekamer .ck-intro { margin-top: 6px; }
@@ -317,7 +316,6 @@ body.ck-dashboard .main { padding: 32px 24px; }
 .ck-contact-tile strong { font: 700 24px "Space Grotesk", Inter, sans-serif; }
 .ck-contact-tile small { color: var(--ck-muted); }
 @media (max-width: 940px) { .ck-presentation,.ck-editing-bar { grid-template-columns: 1fr; } }
-@media (max-width: 700px) { body.ck-dashboard .main { padding-inline: 12px; } }
 @media (max-width: 570px) {
  .ck-stage > .ck-card { padding: 13px; }
  .ck-stage-kpis .ck-kpis,.ck-contact-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); }

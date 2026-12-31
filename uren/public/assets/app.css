@@ -134,7 +134,7 @@ small { font-size: .8125rem; }
 .mobile-nav { display: none; }
 
 /* Panels and controls */
-.content { max-width: 1668px; margin: auto; padding: 30px clamp(17px, 3vw, 34px) 46px; }
+.content { min-width: 0; padding: 30px clamp(17px, 3vw, 34px) 46px; }
 .heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 0 0 24px; }
 .heading p { margin-top: 6px; color: var(--muted); font-size: .9375rem; }
 .alert-strip { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; padding: 10px 14px; border: 1px solid #ecd6ab; border-radius: 10px; background: #fff4df; color: #78551a; font-weight: 600; font-size: .875rem; }
@@ -254,7 +254,6 @@ small { font-size: .8125rem; }
 
 .worker-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px max(14px, calc((100vw - 690px) / 2)); }
 .worker-bar .actions { flex-wrap: nowrap; }
-.worker-main { max-width: 720px; margin: auto; padding: 0 15px 32px; }
 .worker-tabs { display: flex; gap: 5px; margin: 12px 0 0; padding: 3px; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: #eaf0f7; }
 .worker-tabs .btn { flex: 1; white-space: nowrap; }
 .worker-tabs .btn[aria-current] { background: var(--surface); border-color: var(--line); color: var(--blue-dark); box-shadow: 0 1px 4px #142e4c13; }
@@ -456,7 +455,7 @@ button.plan-shift:hover{border-color:#8b9bae;background:#f9fbfe}
 .hours-tabs [aria-current=page],.worker-tabs .btn[aria-current]{background:var(--blue-pale);color:var(--blue-dark);border-color:#d6e3ff}
 .worker-bar .brand-icon,.login>.brand{display:none}
 .worker-bar{justify-content:space-between;padding:12px clamp(14px,3vw,34px);background:var(--bg);border-bottom:0}
-.worker-main{max-width:1000px;margin:0;padding:12px clamp(14px,3vw,34px) 32px}
+.worker-main{min-width:0;padding:12px clamp(14px,3vw,34px) 32px}
 @media(max-width:650px){body{min-width:0}.hours-tabs,.worker-tabs{flex-wrap:nowrap;overflow-x:auto}.hours-tabs .btn,.worker-tabs .btn{flex:none}.login-inner{width:min(460px,100%)}}
 
 

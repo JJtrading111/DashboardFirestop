@@ -22,7 +22,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
  async function fixture(t,{role='hoofdbeheerder',mobile=false,empty=false,extraNotes=0,reducedMotion='reduce',scraper=false}={}){
   const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Hoofdbeheer Controlekamer',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:scraper?Buffer.alloc(32,7).toString('base64url'):'',scraperWorkerToken:scraper?'w'.repeat(43):'',
-   steelCalculator:({purpose})=>{assert.equal(purpose,'sent-list');return [];}});t.after(()=>app.close());
+   steelCalculator:({purpose})=>{if(purpose==='catalog')return [{id:15,name:'Noord'},{id:16,name:'Zuid'}];assert.equal(purpose,'sent-list');return [];}});t.after(()=>app.close());
   async function dispatch(path,{method='GET',headers={},body,bytes}={}){
    const req=Object.assign(Readable.from(bytes?[bytes]:body?[Buffer.from(JSON.stringify(body))]:[]),{url:path,method,socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,'content-type':'application/json',...headers}});
    const res={headers:{},setHeader(name,value){this.headers[name.toLowerCase()]=String(value);},writeHead(status,headers={}){this.status=status;this.headersSent=true;for(const[name,value]of Object.entries(headers))this.setHeader(name,value);},end(value){this.bytes=value===undefined?Buffer.alloc(0):Buffer.from(value);}};
@@ -257,6 +257,38 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await f.page.locator('[data-ck-event-id]').filter({hasText:text}).waitFor();
   assert.equal(await f.page.evaluate(()=>window.ckXss),undefined);
   assert.equal(await section(f,'timeline').locator('img,script').count(),0);assert.deepEqual(f.errors,[]);
+ });
+
+ await t.test('Pages, embedded workspaces and footers use all available space beside the menu on wide screens',async t=>{
+  const {page,errors}=await fixture(t);
+  await page.setViewportSize({width:2560,height:1200});
+  const routes=await page.locator('#dashboard-sidebar .rail-links [data-route]').evaluateAll(links=>links.map(el=>el.dataset.route));
+  const content={dashboard:'.controlekamer',projects:'.pj-frame','waiting-orders':'.pj-frame',users:'.up-page',roles:'.rp-page',notifications:'.nr','offer-settings':'.os',offers:'.offers-page',calculator:'ms-calculator'};
+  for(const route of routes){
+   await page.goto(origin+'/#'+route);
+   await page.locator('#dashboard-sidebar .rail-links [data-route="'+route+'"][aria-current="page"]').waitFor();
+   const main=page.locator('#main');
+   const sizes=await main.evaluate(el=>{
+    const css=getComputedStyle(el);
+    return {available:document.documentElement.clientWidth-document.querySelector('#dashboard-sidebar').offsetWidth,
+     main:el.offsetWidth,footer:document.querySelector('.page-footer-wrap').offsetWidth,
+     inner:el.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)};
+   });
+   assert.equal(sizes.main,sizes.available,route);
+   assert.equal(sizes.footer,sizes.available,route+' footer');
+   if(content[route]){
+    const panel=main.locator(content[route]).first();
+    await panel.waitFor();
+    assert.ok(Math.abs((await panel.boundingBox()).width-sizes.inner)<=1,route+' page content');
+   }
+   if(route==='uren'){
+    const hours=page.frameLocator('.hours-frame').locator('main.content');
+    await hours.waitFor();
+    assert.ok(await hours.evaluate(el=>el.offsetWidth===document.documentElement.clientWidth));
+   }
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),route);
+  }
+  assert.deepEqual(errors,[]);
  });
 
  await t.test('Inline submenus follow the active page and support keyboard navigation',async t=>{
