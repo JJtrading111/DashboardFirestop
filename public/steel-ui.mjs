@@ -454,7 +454,12 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
         if(!this.isConnected||this.projectLoading!==request)return;
         session={authenticated:true,user:{id:viewer},csrfToken};
         state=list;
-      }else [session,state]=await Promise.all([this.api('session'),this.api(this.isOfferPage?'steel/state?view=offers':'steel/state')]);
+      }else if(this.isOfferPage||['waiting-orders','settings','offer-settings'].includes(this.view)){
+        const url='steel/state?'+(this.isOfferPage?'view=offers&':'')+'panel='+this.view;
+        const {viewer,csrfToken,...panel}=await this.api(url);
+        session={authenticated:true,user:{id:viewer},csrfToken};
+        state=panel;
+      }else [session,state]=await Promise.all([this.api('session'),this.api('steel/state')]);
       if(!this.isConnected)return;
       if(!session.authenticated||session.user.id!==this.getAttribute('viewer'))throw Error('Meld je opnieuw aan.');
       this.csrf=session.csrfToken;
@@ -1068,7 +1073,7 @@ if(e.target.closest('[data-project-info-edit]')){this.shadowRoot.querySelector('
   updateProjectBadges(){
     if(!this.data||!['projects','waiting-orders'].includes(this.view))return;
     const jobs=this.data.jobs.filter(j=>j.won&&j.canViewProject!==false);
-    const counts={projects:jobs.filter(j=>!isWaitingOrder(j)).length,'waiting-orders':this.data.counts?.waiting??jobs.filter(isWaitingOrder).length};
+    const counts={projects:this.data.counts?.projects??jobs.filter(j=>!isWaitingOrder(j)).length,'waiting-orders':this.data.counts?.waiting??jobs.filter(isWaitingOrder).length};
     for(const node of document.querySelectorAll('[data-project-badge]')){
       node.textContent=counts[node.dataset.projectBadge];node.hidden=false;
     }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {indexLeadVisibility,isLeadVisibleToCompany,reportRows,callEligibility} from '../public/model.mjs';
+import {indexCallEligibility,indexLeadVisibility,isLeadVisibleToCompany,reportRows,callEligibility} from '../public/model.mjs';
 import {buildCallReport} from '../public/call-report.mjs';
 
 const HOUR=3600000,NOW=Date.parse('2026-11-26T10:00:00.000Z');
@@ -94,4 +94,19 @@ test('active records override stale report metadata and repeated metadata never 
  assert.deepEqual(reportRows(state),previous);
  state.archivedLeads=[{id:'archive',source:'filter-b',createdAt:'2026-01-01T10:00:00Z'}];state.workspaces.a.archive=workspace({ownerId:'a1',calls:[],calculation:true});
  const withArchive=reportRows(state);state.reportLeads.push({id:'archive',source:'stale-source',createdAt:'2020-01-01T10:00:00Z'});assert.deepEqual(reportRows(state),withArchive);
+});
+
+test('Belbaarheid voor een lijst gebruikt dezelfde rechten en maakt geen werkbladen aan',()=>{
+ const s=fixture();
+ s.leadPickups=[{leadId:'other',companyId:'b',at:new Date(NOW-5000).toISOString()}];
+ s.workspaces.b={lead:workspace({callbacks:[{assigneeId:'b1',dueAt:new Date(NOW).toISOString()}]})};
+ const before=structuredClone(s);
+ for(const [cid,user] of [['a','a1'],['b','b1'],['b','b2'],['a','chief']]){
+  for(const time of [NOW,NOW+48*HOUR]){
+   const check=indexCallEligibility(s,cid,user,time);
+   for(const {id} of s.leads)assert.deepEqual(check(id),callEligibility(structuredClone(s),id,cid,user,time));
+  }
+ }
+ assert.throws(()=>indexCallEligibility(s,'b','a1',NOW));
+ assert.deepEqual(s,before);
 });

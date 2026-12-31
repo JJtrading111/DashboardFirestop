@@ -844,3 +844,9 @@ ms-calculator p,ms-calculator button{margin:1rem}
  .rail-project-links{margin-left:19px;border-left:1px solid #e1e5eb;padding-left:9px}
  .rail-project-links .nav-item{flex-direction:row;text-align:left;justify-content:space-between;font-size:13px;padding:7px 10px}
 }
+
+.list-pages{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;scroll-margin-top:94px;font-variant-numeric:tabular-nums}
+.list-pages [role=status]{margin-right:auto;font-size:13px;color:var(--muted)}
+.list-pages strong{font-size:13px;white-space:nowrap}
+.list-pages button:disabled{opacity:.5;cursor:default}
+@media(max-width:620px){.list-pages{gap:5px;padding:10px 6px;justify-content:center}.list-pages [role=status]{width:100%;text-align:center}.list-pages button.button.small{padding:7px 6px;font-size:12px}}

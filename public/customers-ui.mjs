@@ -1,3 +1,4 @@
+import {listPage,pageControls,focusPage} from './list-pages.mjs';
 const escape = value => String(value ?? '').replace(/[<>&"']/g, char => ({'<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&#39;'}[char]));
 const ordered = new Intl.Collator('nl-NL', {sensitivity:'base', numeric:true});
 const addressKeys = ['streetAndNumber', 'postalCode', 'city', 'country'];
@@ -108,7 +109,7 @@ function openOfferDirectoryDialog(parent,{fields,name,customer,api,onSelect}){
 }
 
 export function mountCustomers(root, {api,editable=true}) {
-  let data, selected, editingContact, busy = false, loading = false;
+  let data, selected, editingContact, busy = false, loading = false, pageNumber = 0;
   root.innerHTML = `<div class="page-heading customer-heading"><div><h1>Klantenbestand</h1><p>${editable?'Beheer klantbedrijven en hun contactpersonen.':'Bekijk klantbedrijven en hun contactpersonen.'}</p></div>
     <button class="button primary" type="button" data-customer-new hidden>Nieuwe klant</button></div>
     <section class="panel customer-list">
@@ -129,11 +130,14 @@ export function mountCustomers(root, {api,editable=true}) {
     newButton.hidden = !editable;
     message.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? 'klant' : 'klanten'}` :
       (query ? 'Geen klanten gevonden.' : 'Er zijn nog geen klanten toegevoegd.');
-    table.innerHTML = rows.length ? `<table><thead><tr>${columns.map(column => `<th scope="col">${escape(column.label)}</th>`).join('')}<th scope="col">Contactpersonen</th></tr></thead><tbody>
-      ${rows.map(customer => `<tr>${columns.map(column => {
+    const page=listPage(rows,pageNumber,18);
+    pageNumber=page.number;
+    const controls=pageControls(page,'customers','Klanten');
+    table.innerHTML = rows.length ? controls + `<table><thead><tr>${columns.map(column => `<th scope="col">${escape(column.label)}</th>`).join('')}<th scope="col">Contactpersonen</th></tr></thead><tbody>
+      ${page.rows.map(customer => `<tr>${columns.map(column => {
         const value = column.render ? column.render(customer.values) : valueOf(column, customer.values);
         return `<td>${column.key === 'name' ? `<button type="button" class="text-link" data-customer-open="${escape(customer.id)}">${escape(value)}</button>` : value ? escape(value) : empty}</td>`;
-      }).join('')}<td>${customer.contactCount}</td></tr>`).join('')}</tbody></table>` : '';
+      }).join('')}<td>${customer.contactCount}</td></tr>`).join('')}</tbody></table>` + controls : '';
   }
 
   async function refresh() {
@@ -271,7 +275,7 @@ export function mountCustomers(root, {api,editable=true}) {
     } finally { busy = false; control.disabled = false; }
   }
 
-  search.addEventListener('input', () => { if (data) drawTable(); });
+  search.addEventListener('input', () => { pageNumber=0; if (data) drawTable(); });
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('input',event=>{
     const form=event.target.closest('form'), notice=form?.querySelector('[data-duplicate-notice]');
@@ -287,6 +291,13 @@ export function mountCustomers(root, {api,editable=true}) {
   root.addEventListener('click', async event => {
     const control = event.target.closest('button');
     if (!control || busy || !data) return;
+    if (control.dataset.pageKey==='customers') {
+      pageNumber=Number(control.dataset.pageTo);
+      drawTable();
+      table.scrollLeft=0;
+      focusPage(table);
+      return;
+    }
     if (control.hasAttribute('data-customer-close')) { dialog.close(); return; }
     if (!editable && !control.dataset.customerOpen) return;
     if (control.dataset.duplicateOpen) { void openMatchedRecord(control); return; }

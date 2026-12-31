@@ -132,7 +132,7 @@ export function createRoleManagement({db,fail}){
   if(u.roleBinding)return structuredClone(u.roleBinding);
   const binding=directRoles(u,s.companies),role=lookup(roles,u.role);
   if(!role||role.protected)return binding;
-  const calcIds=steel.calcCompanies(u);
+  const calcIds=steel.calcCompanies(u,s);
   for(const cid of Object.keys(binding.assignments)){
    const granted=new Set(menuFor(u));
    const has=route=>granted.has('menu.'+route);
@@ -148,9 +148,9 @@ export function createRoleManagement({db,fail}){
    if(has('offers'))grant([...commonOffers,'offers.convert','finance.sale']);
    if(has('projects'))grant(financially);
    if(has('projects')&&u.role==='bedrijfsbeheerder'&&u.companyId===cid)grant(['projects.approveBudget','projects.close']);
-   if(steel.allowed(u,cid,'calculeren'))grant([...calculator,...prices]);
+   if(steel.allowed(u,cid,'calculeren',s))grant([...calculator,...prices]);
    for(const [task,rights] of Object.entries({aanvragen:['offers.request'],verzenden:['offers.send'],gunnen:['offers.convert','projects.create'],plannen:[...planner,'projects.complete','projects.editBudget','projects.purchase'],melding:['projects.alerts']})){
-    if(steel.allowed(u,cid,task))grant(rights);
+    if(steel.allowed(u,cid,task,s))grant(rights);
    }
    const overrides=Object.fromEntries(keys.filter(k=>granted.has(k)!==role.permissions.includes(k)).map(k=>[k,granted.has(k)]));
    for(const [id,value] of Object.entries(u.menuAccess||{}))if(catalog.has('menu.'+id))overrides['menu.'+id]=granted.has('menu.'+id)&&value;

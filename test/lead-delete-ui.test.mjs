@@ -55,7 +55,14 @@ test('global lead deletion is confirmed, preserves reporting and restores the ov
   });
   await page.goto(origin+'/#'+route);await page.locator('#lead-search').waitFor({state:'visible'});
   await page.locator('#lead-search').fill('Testproject');await page.locator('[data-field="source"]').selectOption('bouw');
-  const opener=page.locator('#main [data-action="open-lead"][data-id="'+lead.id+'"]').first();await opener.evaluate(node=>node.scrollIntoView({block:'center'}));
+  const opener=page.locator('#main [data-action="open-lead"][data-id="'+lead.id+'"]').first();
+  // De fixture heeft 40 leads. Open ook een dossier buiten de eerste pagina.
+  if(route==='leads'){
+   const next=page.locator('#main .list-pages').first().getByRole('button',{name:'Volgende'});
+   for(let i=0;i<2&&!await opener.count();i++)await next.click();
+   assert.ok(await opener.count(),'De lead moet via de paginering bereikbaar blijven.');
+  }
+  await opener.evaluate(node=>node.scrollIntoView({block:'center'}));
   const before=await page.evaluate(()=>({y:scrollY,hash:location.hash,query:document.querySelector('#lead-search').value,source:document.querySelector('[data-field="source"]').value}));
   if(mobile){await opener.focus();await page.keyboard.press('Enter');}else await opener.click();await page.locator('.workbook-drawer').waitFor({state:'visible'});
   return{page,lead,second,errors,actions,before,action,snapshot,dispatch,headers,importItems,

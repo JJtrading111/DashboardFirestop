@@ -1,3 +1,4 @@
+import {listPage,pageControls,focusPage} from './list-pages.mjs';
 import {timelinePanel,bindTimeline,leadFacts,leadHeader,outcomeButtons,bindImages,popupDate,distance} from './lead-call-popup.mjs';
 import {chooseCommitmentCustomer} from './call-list-commitment.mjs';
 import {callCategories,defaultCallOrder} from './call-list-rules.mjs';
@@ -61,7 +62,21 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   stylesheet();let data=null,stopped=false,loading=false,dialog=null,warning=null,deleteDialog=null,timer=null,current=null,filterDirty=false,opening=false;
   const skipped=new Map(),tab=crypto.randomUUID();
   let offerPanel=null;
-  let query='';
+  let query='',pageNumber=0,expanding=null;
+  // Page while browsing. Search and skipped actions need the original complete ordering.
+  const listUrl=page=>page==null?'/api/call-list':'/api/call-list?page='+page;
+  async function loadRows(page){
+    if(!data?.partial)return true;
+    if(expanding)return expanding;
+    const previous=data;
+    status('Overige belacties laden…');
+    expanding=api(listUrl(page)).then(result=>{
+      if(stopped||data!==previous)return false;
+      data=result;onCounts(result.counts);status('');
+      return true;
+    }).catch(error=>{if(!stopped)status(error.message,true);return false;}).finally(()=>{expanding=null;});
+    return expanding;
+  }
   const request=(path,body)=>api('/api/call-list'+path,{method:'POST',body});
   const identity=item=>item.companyId+'|'+item.key;
   function status(message,error=false){const node=root.querySelector('[data-cl-status]');if(node){node.textContent=message;node.classList.toggle('cl-error',error);}}
@@ -81,20 +96,33 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
   function paintRows(){
     const list=root.querySelector('[data-cl-rows]');if(!list)return;
     if(!root.querySelector('[data-cl-search]'))list.insertAdjacentHTML('beforebegin',`<section class="panel cl-search"><label class="field"><span>Zoek in de beschikbare lijst</span><input type="search" data-cl-search value="${esc(query)}" placeholder="Project, bouwbedrijf, contactpersoon, plaats of offertenummer" autocomplete="off" aria-label="Zoek in de bellijst"></label><button type="button" class="button secondary" data-cl-clear-search>Wis zoekopdracht</button><span data-cl-search-count role="status" aria-live="polite"></span></section>`);
-    const items=ordered();
-    root.querySelector('[data-cl-search-count]').textContent=items.length+' van '+data.items.length+' belacties';
-    root.querySelector('[data-cl-clear-search]').hidden=!query;
-    if(query.trim()&&!items.length){list.innerHTML='<section class="panel cl-empty"><h2>Geen zoekresultaten</h2><p>Geen belacties gevonden voor deze zoekopdracht binnen je huidige selectie.</p></section>';return;}
-    if(upcoming){
-      list.innerHTML=items.map((item,index)=>`<article class="panel cl-row cl-trajectory" data-cl-row="${esc(identity(item))}" data-cl-trajectory="${esc(identity(item))}" role="button" tabindex="0" aria-label="Open traject van ${esc(item.title)}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${item.assigneeName?'<span class="cl-origin">Verkoper: <strong>'+esc(item.assigneeName)+'</strong></span>':''}${!item.assigneeName||item.originAssigneeName!==item.assigneeName?originHTML(item):''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due"><time datetime="${esc(item.dueAt)}">${esc(date(item.dueAt,item.dateOnly))}</time>${item.subject?' · '+esc(item.subject):''}</p></div></article>`).join('')||'<section class="panel cl-empty"><h2>Geen aankomende acties</h2><p>Er zijn geen toekomstige belacties voor je selectie. Acties die al aan de beurt zijn vind je in Mijn bellijst.</p></section>';
+    if(data.partial&&(query||skipped.size||pageNumber!==data.page)){
+      void loadRows(query||skipped.size?null:pageNumber).then(ok=>{
+        if(!ok||stopped)return;
+        if(data.partial&&!query&&!skipped.size)pageNumber=data.page;
+        paintRows();
+      });
       return;
     }
-    list.innerHTML=items.map((item,index)=>`<article class="panel cl-row ${item.overdue?'cl-overdue':''}" data-cl-row="${esc(identity(item))}"><span class="cl-number">${index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${originHTML(item)}${skipped.has(identity(item))?'<span class="muted">Overgeslagen</span>':''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due">${item.overdue?'Achterstallig · ':''}${esc(date(item.dueAt,item.dateOnly))}${item.subject?' · '+esc(item.subject):''}</p>${item.relatedCount>1?'<p class="muted">'+item.relatedCount+' belacties voor deze lead in je lijst. Stem de opvolging op elkaar af.</p>':''}</div><div class="cl-row-actions"><button type="button" class="button primary" data-cl-open="${esc(identity(item))}">${index===0?'Begin met deze actie':'Open belactie'}</button><button type="button" class="button ghost" data-cl-skip="${esc(identity(item))}">Overslaan</button></div></article>`).join('')||'<section class="panel cl-empty"><h2>Je bellijst is bijgewerkt</h2><p>Er staan geen belacties klaar voor je selectie. Nieuwe scraperleads verschijnen hier automatisch.</p></section>';
+    const items=ordered(),total=data.partial?data.counts.total:data.items.length;
+    root.querySelector('[data-cl-search-count]').textContent=(data.partial?total:items.length)+' van '+total+' belacties';
+    root.querySelector('[data-cl-clear-search]').hidden=!query;
+    if(query.trim()&&!items.length){list.innerHTML='<section class="panel cl-empty"><h2>Geen zoekresultaten</h2><p>Geen belacties gevonden voor deze zoekopdracht binnen je huidige selectie.</p></section>';return;}
+    const page=listPage(items,pageNumber,20,data.partial?total:items.length);
+    pageNumber=page.number;
+    const controls=pageControls(page,'calls','Belacties');
+    if(upcoming){
+      list.innerHTML=controls+page.rows.map((item,index)=>`<article class="panel cl-row cl-trajectory" data-cl-row="${esc(identity(item))}" data-cl-trajectory="${esc(identity(item))}" role="button" tabindex="0" aria-label="Open traject van ${esc(item.title)}"><span class="cl-number">${page.offset+index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${item.assigneeName?'<span class="cl-origin">Verkoper: <strong>'+esc(item.assigneeName)+'</strong></span>':''}${!item.assigneeName||item.originAssigneeName!==item.assigneeName?originHTML(item):''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due"><time datetime="${esc(item.dueAt)}">${esc(date(item.dueAt,item.dateOnly))}</time>${item.subject?' · '+esc(item.subject):''}</p></div></article>`).join('')+controls||'<section class="panel cl-empty"><h2>Geen aankomende acties</h2><p>Er zijn geen toekomstige belacties voor je selectie. Acties die al aan de beurt zijn vind je in Mijn bellijst.</p></section>';
+      return;
+    }
+    list.innerHTML=controls+page.rows.map((item,index)=>`<article class="panel cl-row ${item.overdue?'cl-overdue':''}" data-cl-row="${esc(identity(item))}"><span class="cl-number">${page.offset+index+1}</span><div class="cl-row-body"><div class="cl-tags"><span class="badge">${esc(callCategories[item.category])}</span><span>${esc(item.companyName)}</span>${item.shared?'<span class="badge">Gedeelde actie</span>':''}${originHTML(item)}${skipped.has(identity(item))?'<span class="muted">Overgeslagen</span>':''}</div><h2>${esc(item.title)}</h2><p>${esc([item.organization,item.contactName,item.offerNumber].filter(Boolean).join(' · '))}</p><p class="cl-due">${item.overdue?'Achterstallig · ':''}${esc(date(item.dueAt,item.dateOnly))}${item.subject?' · '+esc(item.subject):''}</p>${item.relatedCount>1?'<p class="muted">'+item.relatedCount+' belacties voor deze lead in je lijst. Stem de opvolging op elkaar af.</p>':''}</div><div class="cl-row-actions"><button type="button" class="button primary" data-cl-open="${esc(identity(item))}">${page.offset+index===0?'Begin met deze actie':'Open belactie'}</button><button type="button" class="button ghost" data-cl-skip="${esc(identity(item))}">Overslaan</button></div></article>`).join('')+controls||'<section class="panel cl-empty"><h2>Je bellijst is bijgewerkt</h2><p>Er staan geen belacties klaar voor je selectie. Nieuwe scraperleads verschijnen hier automatisch.</p></section>';
   }
   async function refresh(){
-    if(stopped||loading||dialog||opening||filterDirty||root.contains(document.activeElement)&&document.activeElement?.matches('input,select,textarea'))return;
+    if(stopped||loading||expanding||dialog||opening||filterDirty||root.contains(document.activeElement)&&document.activeElement?.matches('input,select,textarea'))return;
     loading=true;
-    try{const result=await api(upcoming?'/api/call-list/upcoming':'/api/call-list');if(stopped)return;data=result;if(!upcoming)onCounts(result.counts);paint();}
+    try{
+      const preview=!query&&!skipped.size;
+      const result=await api(upcoming?'/api/call-list/upcoming':listUrl(preview?pageNumber:null));if(stopped)return;data=result;if(data.partial)pageNumber=data.page;if(!upcoming)onCounts(result.counts);paint();}
     catch(error){if(!stopped)status(error.message,true);}finally{loading=false;}
   }
   function cleanup(){
@@ -244,11 +272,21 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     }catch(error){status(error.message,true);}
     finally{opening=false;}
   }
-  function skip(item){if(!item)return;skipped.set(identity(item),Date.now());paintRows();status('Actie onderaan gezet. De opvolgdatum blijft staan.');}
+  function skip(item){if(!item)return;skipped.set(identity(item),Date.now());if(!data.partial||!dialog)paintRows();status('Actie onderaan gezet. De opvolgdatum blijft staan.');}
   async function trajectory(target){const item=data?.items.find(i=>identity(i)===target.dataset.clTrajectory);if(!item)return;try{await onTrajectory(item,target);}catch(error){status(error.message,true);}}
   root.addEventListener('keydown',event=>{const target=event.target.closest('[data-cl-trajectory]');if(target&&['Enter',' '].includes(event.key)){event.preventDefault();void trajectory(target);}});
   root.addEventListener('click',event=>{
-    if(event.target.closest('[data-cl-clear-search]')){query='';root.querySelector('[data-cl-search]').value='';paintRows();root.querySelector('[data-cl-search]').focus();return;}
+    const button=event.target.closest('[data-page-key="calls"]');
+    if(button){
+      const number=Number(button.dataset.pageTo),term=query;
+      if(loading||expanding)return;
+      void loadRows(number).then(ok=>{
+        if(!ok||stopped||query!==term)return;
+        pageNumber=data.partial?data.page:number;paintRows();focusPage(root);
+      });
+      return;
+    }
+    if(event.target.closest('[data-cl-clear-search]')){pageNumber=0;query='';root.querySelector('[data-cl-search]').value='';paintRows();root.querySelector('[data-cl-search]').focus();return;}
     const target=event.target.closest('[data-cl-trajectory]');if(target){event.stopPropagation();void trajectory(target);return;}
     const openButton=event.target.closest('[data-cl-open]'),skipButton=event.target.closest('[data-cl-skip]');
     if(openButton)void open(data.items.find(i=>identity(i)===openButton.dataset.clOpen));
@@ -257,10 +295,10 @@ export function mountCallList(root,{api,onChanged=()=>{},onCounts=()=>{},onOffer
     toggleCompany(event,root);if(event.target.closest('[data-cl-company]'))filterDirty=true;
   });
   root.addEventListener('change',event=>{if(event.target.closest('[data-cl-preferences]'))filterDirty=true;});
-  root.addEventListener('input',event=>{if(event.target.matches('[data-cl-search]')){query=event.target.value;paintRows();}});
+  root.addEventListener('input',event=>{if(event.target.matches('[data-cl-search]')){pageNumber=0;query=event.target.value;paintRows();}});
   root.addEventListener('submit',async event=>{
     const form=event.target;if(!form.matches('[data-cl-preferences]'))return;event.preventDefault();event.stopPropagation();const button=form.querySelector('[type=submit]');if(button.disabled)return;button.disabled=true;
-    try{const result=await request('/preferences',{companies:readMatrix(form)});if(stopped)return;onCounts(result.counts);data=upcoming?await api('/api/call-list/upcoming'):result;if(stopped)return;filterDirty=false;paint();await onChanged();status('Selectie opgeslagen.');}catch(error){status(error.message,true);button.disabled=false;}
+    try{const result=await request('/preferences',{companies:readMatrix(form)});if(stopped)return;onCounts(result.counts);data=upcoming?await api('/api/call-list/upcoming'):result;if(stopped)return;filterDirty=false;pageNumber=0;paint();await onChanged();status('Selectie opgeslagen.');}catch(error){status(error.message,true);button.disabled=false;}
   });
   paint();void refresh();
   return {refresh,isEditing:()=>!!dialog||opening||filterDirty,destroy(){stopped=true;closeDialog();cleanup();}};

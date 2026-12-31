@@ -232,11 +232,30 @@ export function callEligibility(state, leadId, companyId, userId, now = Date.now
   }
   const lastCall = state.callLog.filter(call => call.leadId === leadId)
     .reduce((latest, call) => !latest || Date.parse(call.at) > Date.parse(latest.at) ? call : latest, null);
-  const latest=latestLeadContact(state,leadId);
+  return contactPermission(state,companyId,userId,now,workspace.callbacks,lastCall,latestLeadContact(state,leadId));
+}
+
+// A read-only view for one render. Never allocate a workspace just to count or sort leads.
+export function indexCallEligibility(state,companyId,userId,now=Date.now()) {
+  const user=mustUser(state,userId);
+  mustCompany(state,companyId);
+  if(hasCompanyScope(user)?!withinCompanyScope(user,companyId):user.companyId!==companyId&&user.role!=='hoofdbeheerder')
+    throw new Error('Deze gebruiker hoort niet bij dit bedrijf.');
+  const latest=new Map(),calls=new Map();
+  for(const list of [state.callLog,state.leadPickups])for(const entry of list||[]){
+    if(!entry)continue;
+    const id=entry.leadId,at=Date.parse(entry.at);
+    if(list===state.callLog&&(!calls.has(id)||at>Date.parse(calls.get(id).at)))calls.set(id,entry);
+    if(Number.isFinite(at)&&(!latest.has(id)||at>Date.parse(latest.get(id).at)))latest.set(id,entry);
+  }
+  const workspace=state.workspaces[companyId];
+  return leadId=>contactPermission(state,companyId,userId,now,workspace?.[leadId]?.callbacks||[],calls.get(leadId)??null,latest.get(leadId));
+}
+function contactPermission(state,companyId,userId,now,callbacks,lastCall,latest) {
   const until = latest ? iso(Date.parse(latest.at) + Math.max(0, Number(state.settings.cooldownHours) || 0) * HOUR) : null;
   const blocked = latest && latest.companyId !== companyId && Date.parse(until) > now;
   if (!blocked) return { allowed: true, reason: 'available', until: null, lastCall };
-  const ownCallback = workspace.callbacks.some(callback => callbackForUser(callback,userId,state.settings,now));
+  const ownCallback = callbacks.some(callback => callbackForUser(callback,userId,state.settings,now));
   return { allowed: !!ownCallback, reason: ownCallback ? 'callback' : 'cooldown', until, lastCall };
 }
 

@@ -304,3 +304,25 @@ test('een belactie zonder vervolgdatum ruimt de opgeslagen afspraak op en gebeur
  assert.equal(f.state.workspaces.a.follow.callbacks.some(c=>!c.done),false);assert.equal(f.api.list(f.a).items.some(i=>i.leadId==='follow'),false);
  assert.equal(result.leadView.leadDetails.workspace.calls.at(-1).recordedOutcome,'unanswered');assert.equal(result.leadView.history.length,1);
 });
+
+test('De eerste pagina en tellers respecteren de volledige selectie, volgorde en revisies',t=>{
+ const f=fixture(t);
+ f.state.leads=Array.from({length:47},(_,i)=>lead('r'+i));
+ f.state.workspaces={a:{},b:{}};
+ const full=f.api.list(f.a),first=f.api.list(f.a,f.state,20);
+ assert.equal(first.partial,true);
+ assert.equal(full.items.length,47);
+ assert.deepEqual(first.items,full.items.slice(0,20));
+ const next=f.api.list(f.a,f.state,20,1),last=f.api.list(f.a,f.state,20,500);
+ assert.deepEqual(next.items,full.items.slice(20,40));
+ assert.equal(last.page,2);
+ assert.deepEqual(last.items,full.items.slice(40));
+ assert.deepEqual(first.counts,full.counts);
+ assert.deepEqual(f.api.summary(f.a),full.counts);
+ f.offer('nieuw');
+ const due=f.api.list(f.a,f.state,20);
+ assert.equal(due.items.length,1);
+ assert.equal(due.counts.new,47);
+ assert.deepEqual(due,f.api.list(f.a));
+ assert.deepEqual(f.api.summary(f.a),due.counts);
+});

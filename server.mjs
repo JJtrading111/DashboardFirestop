@@ -404,9 +404,9 @@ export function createApp(options={}){
   if(!Array.isArray(list)||ordered.length!==list.length)fail(400,'Kies geldige, unieke secties voor de Controlekamer.');
   return ordered;
  }
- function controlekamerData(actor,params){
+ function controlekamerData(actor,params,s=readState()){
   if(!hasControlekamer(actor))fail(403,'Je hebt geen toegang tot de Controlekamer.');
-  const s=readState(),admin=canSetControlekamer(actor),preview=params.get('userId')||actor.id;
+  const admin=canSetControlekamer(actor),preview=params.get('userId')||actor.id;
   if(!admin&&(preview!==actor.id||params.has('sections')))fail(403,'Je mag alleen je eigen Controlekamer bekijken.');
   const user=s.users.find(account=>account.id===preview&&hasControlekamer(account));
   if(!user)fail(404,'Deze gebruiker heeft geen toegang tot de Controlekamer.');
@@ -1063,7 +1063,7 @@ export function createApp(options={}){
  const weeklyCaptureTimer=setInterval(captureProjectWeek,DAY);weeklyCaptureTimer.unref();
  const notificationTimer=setInterval(checkNotifications,60000);notificationTimer.unref();
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/login','index.html'],['/login/','index.html'],['/app.mjs','app.mjs'],['/steel-ui.mjs','steel-ui.mjs'],['/styles.css','styles.css'],['/model.mjs','model.mjs'],['/admin-overview.mjs','admin-overview.mjs'],['/controlekamer.mjs','controlekamer.mjs'],['/controlekamer-model.mjs','controlekamer-model.mjs'],['/inter-latin.woff2','inter-latin.woff2'],['/Inter-OFL.txt','Inter-OFL.txt'],['/call-report.mjs','call-report.mjs'],['/selected-contact.mjs','selected-contact.mjs'],['/bouwberichten-filters.mjs','bouwberichten-filters.mjs'],
-  ...['projecten.css','project-list.mjs','company-choice.mjs','project-display.mjs','company-onboarding-ui.mjs','company-onboarding.css','notification-center.mjs','notification-rules.mjs','project-overview.mjs','monitoring.css','project-control-ui.mjs','project-forecast.mjs','roles-page.mjs','roles-page.css','role-resolver.mjs','permissions.mjs','role-preview.mjs','preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','users-page.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
+  ...['projecten.css','project-list.mjs','company-choice.mjs','project-display.mjs','company-onboarding-ui.mjs','company-onboarding.css','notification-center.mjs','notification-rules.mjs','project-overview.mjs','monitoring.css','project-control-ui.mjs','project-forecast.mjs','roles-page.mjs','roles-page.css','role-resolver.mjs','permissions.mjs','role-preview.mjs','preparation-attention-ui.mjs','lead-call-popup.mjs','call-list-rules.mjs','call-list-commitment.mjs','call-list-ui.mjs','list-pages.mjs','call-list.css','bug-reports.mjs','bug-reports.css','html2canvas.mjs','project-page.mjs','purchase-orders.mjs','offer-mail.mjs','offer-dialog.mjs','offer-contact-history.mjs','offers-overview.mjs','offers-overview.css','controlekamer.css','space-grotesk-latin.woff2','Space-Grotesk-OFL.txt','customers-ui.mjs','customers.css','dv-products-ui.mjs','dv-offer-texts.mjs','dashboard-updates.mjs','maintenance-ui.mjs','maintenance-settings-ui.mjs','email-settings-ui.mjs','user-dossiers-ui.mjs','users-page.mjs','onderhoud.css','onderhoud-klant.mjs'].map(file=>['/'+file,file])]);
  const deployedCommit=process.env.RAILWAY_GIT_COMMIT_SHA;
  const dashboardVersion=/^[a-f0-9]{40}$/i.test(deployedCommit??'')?deployedCommit.toLowerCase():(()=>{
   const hash=createHash('sha256');
@@ -1087,7 +1087,8 @@ export function createApp(options={}){
   // Temporary credentials authorize only choosing a permanent password, never app data or integrations.
   if(url.pathname.startsWith('/api/')||url.pathname==='/uren'||url.pathname.startsWith('/uren/')){
    const reuse=url.pathname.startsWith('/uren/')||url.pathname==='/uren'||
-     req.method==='GET'&&['/api/session','/api/state','/api/steel/projects','/api/project-overview'].includes(url.pathname);
+     req.method==='GET'&&['/api/session','/api/state','/api/steel/projects','/api/project-overview','/api/steel/state','/api/controlekamer','/api/customers',
+       '/api/maintenance-settings','/api/email-settings','/api/call-list','/api/call-list/upcoming','/api/call-list/settings'].includes(url.pathname);
    const pendingSession=cookieSession(req,reuse?snapshot:readState),pending=pendingSession&&temporaryPassword(pendingSession.user.id);
    if(reuse)initialSession=pendingSession;
    if(pending&&!['/api/session','/api/auth/logout','/api/auth/change-password','/api/auth/login'].includes(url.pathname))fail(403,'Kies eerst een eigen wachtwoord.');
@@ -1220,7 +1221,7 @@ export function createApp(options={}){
    }
    const customerPath=/^\/api\/customers(?:\/([\da-f-]{36})(\/contacts(?:\/([\da-f-]{36}))?)?)?$/.exec(url.pathname);
    if(customerPath){
-    const session=authorized(req),actor=session.user;
+    const session=req.method==='GET'&&url.pathname==='/api/customers'?requireSession(initialSession):authorized(req),actor=session.user;
     requireSection(actor,'customers');
     const [,customerId,contacts,contactId]=customerPath;
     if(req.method==='GET'&&!contacts)return json(res,200,customerId?customerStore.details(customerId):customerStore.list());
@@ -1263,8 +1264,8 @@ export function createApp(options={}){
     const file=onboarding.document(authorized(req).user,installationDocument[1]);
     headers(res,true);res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,'Cache-Control':'no-store'});res.end(file.bytes);return;
    }
-   const maintenanceAccess=actor=>{
-    const {companies,users}=readState();
+   const maintenanceAccess=(actor,s=readState())=>{
+    const {companies,users}=s;
     const visible=companies.filter(c=>{
      if(c.modules?.maintenance===false)return false;
      if(actor.rbac) {
@@ -1277,8 +1278,8 @@ export function createApp(options={}){
     return Object.assign(companyId=>ids.has(companyId),{actor,users,companies:visible});
    };
    if(url.pathname==='/api/email-settings'){
+    if(req.method==='GET')return json(res,200,steel.emailAdministration(requireSession(initialSession).user,null,snapshot()));
     const session=authorized(req);
-    if(req.method==='GET')return json(res,200,steel.emailAdministration(session.user));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);
     rate('email-settings:'+session.user.id,40,60000);
@@ -1291,14 +1292,14 @@ export function createApp(options={}){
     return {...dossier,mailFrom:selected?.sender?.email??'',mailBlocked:selected?.error??''};
    }
    if(url.pathname==='/api/maintenance-settings'){
-    const session=authorized(req),actor=session.user;
+    const session=req.method==='GET'?requireSession(initialSession):authorized(req),actor=session.user;
     requireSection(actor,'onderhoud');
     const editable=(user,cid)=>user.rbac?
       !!cid&&can(user,'menu.settings',cid)&&can(user,'admin.settings',cid)&&can(user,'menu.maintenance',cid)&&!['none','own'].includes(scopeFor(user,'admin',cid)):
       isNavigationAdmin(user)&&hasRouteAccess(user,'settings');
     const describe=(user,settings)=>({...settings,editable:editable(user,null),
      companies:settings.companies.map(c=>({...c,editable:editable(user,c.id)}))});
-    if(req.method==='GET')return json(res,200,describe(actor,maintenance.timelineSettings(maintenanceAccess(actor).companies)));
+    if(req.method==='GET')return json(res,200,describe(actor,maintenance.timelineSettings(maintenanceAccess(actor,snapshot()).companies)));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);
     rate('maintenance-settings:'+actor.id,60,60000);
@@ -1387,11 +1388,20 @@ export function createApp(options={}){
     return json(res,200,{viewer:session.user.id,csrfToken:session.csrf,...steel.projectList(session.user,snapshot(),counts),counts});
    }
    if(url.pathname.startsWith('/api/steel/')){
-    const session=authorized(req);
     if(url.pathname==='/api/steel/state'&&req.method==='GET'){
-     if(url.searchParams.get('view')==='offers'&&hasRouteAccess(session.user,'offers')){await steel.sentOffers.synchronize();return json(res,200,steel.state(authorized(req).user,'offers'));}
-     return json(res,200,steel.state(session.user,url.searchParams.get('view')||''));
+     let session=requireSession(initialSession);
+     const view=url.searchParams.get('view')||'',requested=url.searchParams.get('panel');
+     const panel=['offers','archive','waiting-orders','settings','offer-settings'].includes(requested)?requested:'';
+     if(view==='offers'&&hasRouteAccess(session.user,'offers')){
+      await steel.sentOffers.synchronize();
+      // Synchronization can change data or access. Authenticate again using a fresh snapshot.
+      initialState=undefined;
+      session=requireSession(cookieSession(req,snapshot));
+     }
+     const data=steel.state(session.user,view,snapshot(),panel);
+     return json(res,200,panel?{...data,viewer:session.user.id,csrfToken:session.csrf}:data);
     }
+    const session=authorized(req);
     if(url.pathname==='/api/steel/action'&&req.method==='POST'){csrf(req,session);rate('steel:'+session.user.id,120,60000);return json(res,200,await steel.act(session,await body(req,4000000)));}
     if(url.pathname==='/api/steel/purchase-order'&&req.method==='POST'){
       csrf(req,session);rate('steel:'+session.user.id,120,60000);
@@ -1460,7 +1470,7 @@ export function createApp(options={}){
     rate('roles:'+session.user.id,120,60000);
     const input=await body(req,1024*1024);
     return json(res,200,transaction(()=>{
-     const actor=authorized(req).user,s=readState();
+     const s=readState(),actor=requireSession(cookieSession(req,()=>s)).user;
      if(input.action==='preview'){
       if(actor.role!=='hoofdbeheerder'||!managesRoles(actor))fail(403,'Alleen hoofdbeheer kan een voorbeeld openen.');
       const user=s.users.find(u=>u.id===input.userId&&u.status==='actief');
@@ -1533,10 +1543,13 @@ export function createApp(options={}){
     const bytes=Buffer.from(logo.bytes);headers(res,true);res.setHeader('Cache-Control','private, no-store');res.writeHead(200,{'Content-Type':logo.mime,'Content-Length':bytes.length});res.end(req.method==='HEAD'?undefined:bytes);return;
    }
    if(url.pathname==='/api/call-list'||url.pathname.startsWith('/api/call-list/')){
-    const session=authorized(req);
-    if(req.method==='GET'&&url.pathname==='/api/call-list')return json(res,200,callList.list(session.user));
-    if(req.method==='GET'&&url.pathname==='/api/call-list/upcoming')return json(res,200,callList.upcoming(session.user));
-    if(req.method==='GET'&&url.pathname==='/api/call-list/settings')return json(res,200,callList.admin(session.user));
+    const session=req.method==='GET'?requireSession(initialSession):authorized(req);
+    if(req.method==='GET'&&url.pathname==='/api/call-list'){
+     const page=url.searchParams.get('page');
+     return json(res,200,callList.list(session.user,snapshot(),page===null?Infinity:20,Number(page)));
+    }
+    if(req.method==='GET'&&url.pathname==='/api/call-list/upcoming')return json(res,200,callList.upcoming(session.user,snapshot()));
+    if(req.method==='GET'&&url.pathname==='/api/call-list/settings')return json(res,200,callList.admin(session.user,snapshot()));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     checkOrigin(req);csrf(req,session);rate('call-list:'+session.user.id,300,60000);
     const input=await body(req,32768),user=authorized(req).user;
@@ -1546,8 +1559,8 @@ export function createApp(options={}){
     return json(res,200,callList[method](user,input));
    }
    if(url.pathname==='/api/controlekamer'){
-    const session=authorized(req);
-    if(req.method==='GET')return json(res,200,controlekamerData(session.user,url.searchParams));
+    const session=req.method==='GET'?requireSession(initialSession):authorized(req);
+    if(req.method==='GET')return json(res,200,controlekamerData(session.user,url.searchParams,snapshot()));
     if(req.method!=='POST')fail(405,'Deze methode is niet toegestaan.');
     csrf(req,session);
     const input=await body(req,32768);

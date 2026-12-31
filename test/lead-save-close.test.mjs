@@ -70,11 +70,18 @@ test('save and close persists the complete lead draft and restores its overview 
   await page.locator('#lead-search').fill('Testproject');await page.waitForTimeout(240);
   await page.locator('[data-field="source"]').selectOption('bouw');
   if(route!=='kanban')for(const [field,value]of Object.entries({constructionFrom:'2026-01-01',constructionTo:'2026-12-31',deliveryFrom:'2027-01-01',deliveryTo:'2027-12-31'}))await page.locator('[data-field="'+field+'"]').fill(value);
-  assert.equal(await page.locator('#main .lead-title').count(),40);
+  const ids=await leadIds(page);
+  assert.equal(ids.length,40);
+  assert.equal(new Set(ids).size,40);
+  if(route==='leads'){
+   assert.equal(await page.locator('#main .lead-title').count(),15);
+   const next=page.locator('#main .list-pages').first().getByText('Volgende');
+   for(let i=0;i<Math.floor(ids.indexOf(lead.id)/15);i++)await next.click();
+  }
   const target=page.locator('#main [data-action="open-lead"][data-id="'+lead.id+'"]').first();
   await target.evaluate(node=>node.scrollIntoView({block:'center'}));
   if(mobile)await target.focus();
-  const before=await overview(page,anchor.id);
+  const before=await overview(page,anchor.id);before.leadOrder=ids;
   if(mobile)await page.keyboard.press('Enter');else await target.click();
   await page.locator('.detail-drawer').waitFor({state:'visible'});
   return{page,lead,anchor,sellerId,snapshot,actions,errors,before,
@@ -82,6 +89,20 @@ test('save and close persists the complete lead draft and restores its overview 
     const started=new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Error('The save request did not reach the backend within five seconds')),5000);start=()=>{clearTimeout(timer);resolve();};});
     const released=new Promise(resolve=>release=resolve);t.after(()=>{clearTimeout(timer);release();});
     nextWrite={mode,started:start,released};return{started,release};}};
+ }
+ async function leadIds(page){
+  const pager=page.locator('#main .list-pages').first();
+  if(!await pager.count())return (await overview(page,'')).leadOrder;
+  const first=pager.getByText('Eerste'),next=pager.getByText('Volgende');
+  if(await first.isEnabled())await first.click();
+  const ids=[];
+  for(let n=0;n<3;n++){
+   ids.push(...(await overview(page,'')).leadOrder);
+   if(!await next.isEnabled())break;
+   await next.click();
+  }
+  await first.click();
+  return ids;
  }
  async function overview(page,anchorId){return page.evaluate(anchorId=>{
   const fields=Object.fromEntries([...document.querySelectorAll('#main [data-field]')].map(input=>[input.dataset.field,input.type==='checkbox'?input.checked:input.value]));
@@ -98,6 +119,7 @@ test('save and close persists the complete lead draft and restores its overview 
   assert.ok(Math.abs(after.x-f.before.x)<=1);assert.ok(Math.abs(after.y-f.before.y)<=1,'Overview scroll position must be restored');
   // New flags can change the edited row's height and a new status/priority can
   // move that lead; the order of every other result must remain unchanged.
+  after.leadOrder=await leadIds(f.page);
   assert.deepEqual(after.leadOrder.filter(id=>id!==f.lead.id),f.before.leadOrder.filter(id=>id!==f.lead.id));
   assert.deepEqual(after.listScroll,f.before.listScroll);assert.deepEqual(f.errors,[]);
  }
