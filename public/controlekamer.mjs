@@ -306,6 +306,17 @@ function sectionList(data,options,selected){
  }).join('')+'</div>';
 }
 
+const alertTime=new Intl.DateTimeFormat('nl-NL',{timeZone:'Europe/Amsterdam',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function scraperAlerts(alerts){
+ if(!alerts?.length)return '';
+ return '<section class="ck-scraper-alerts" aria-label="Scraperstoringen" role="status">'+alerts.map(item=>{
+  const when=Date.parse(item.at);
+  const stamp=Number.isFinite(when)?'<time datetime="'+escape(item.at)+'">'+(item.kind==='offline'?'Laatste contact ':'')+escape(alertTime.format(when))+'</time>':'';
+  return '<div class="ck-scraper-alert">'+icon('warn')+'<div><strong>Scraper uitgevallen · '+escape(item.name)+'</strong>'+stamp+
+   '<p>'+escape(item.message)+'</p></div>'+action({kind:'logbook',sourceId:item.sourceId},'Open logboek')+'</div>';
+ }).join('')+'</section>';
+}
+
 export function renderControlekamer(data,options={}){
  if(!data.viewer)return '<div class="controlekamer" data-controlekamer>'+header(data,options)+empty(options.error||'Controlekamer laden…')+'</div>';
  const selected=data.visible.includes(options.section)?options.section:data.visible[0], index=data.visible.indexOf(selected);
@@ -316,7 +327,7 @@ export function renderControlekamer(data,options={}){
   (options.playing?' · wisselt elke 8 seconden':'')+'</p><div class="ck-stage-buttons"><button type="button" class="ck-chip ck-stage-arrow" data-action="ck-previous" aria-label="Vorige sectie"'+disabled+'>'+icon('back')+'</button>'+
   (!options.reduced?'<button type="button" class="ck-chip" data-action="ck-play"'+disabled+'>'+(options.playing?'Pauzeren':'Afspelen')+'</button>':'')+
   '<button type="button" class="ck-chip ck-stage-arrow" data-action="ck-next" aria-label="Volgende sectie"'+disabled+'>'+icon('arrow')+'</button></div></div>':'';
- return '<div class="controlekamer" data-controlekamer>'+header(data,options)+companyFilters(data)+(options.projectOverview||'')+editingBar(data,options)+
+ return '<div class="controlekamer" data-controlekamer>'+header(data,options)+scraperAlerts(data.scraperAlerts)+companyFilters(data)+(options.projectOverview||'')+editingBar(data,options)+
   '<div class="ck-presentation">'+sectionList(data,options,selected)+'<div class="ck-stage-area">'+controls+
   (selected?'<div class="ck-stage" data-ck-stage="'+selected+'">'+sections[selected]()+'</div>':empty(data.viewer.name+' ziet nu geen enkele sectie.'))+'</div></div></div>';
 }

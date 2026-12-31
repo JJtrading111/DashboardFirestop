@@ -185,6 +185,29 @@ export function createScraperBroker({db,readState,importBatch,transaction,fail,e
    lastStartedAt:date(cfg?.last_started_at),lastFinishedAt:date(cfg?.last_finished_at),lastCounts:cfg?.counts_json?JSON.parse(cfg.counts_json):null,
    lastProcessed:job?.processed??cfg?.last_processed??0,lastTotal:job?.total??cfg?.last_total??null,lastError:cfg?.last_error||null};
  }
+ // Read-only, including when the worker is down and cannot claim/expire jobs.
+ // Only expose the source label, a controlled cause and time to the dashboard.
+ function alerts(sources){
+  const at=now(),seen=Number(db.prepare("SELECT value FROM scraper_meta WHERE key='worker_seen'").get()?.value||0);
+  const running=db.prepare("SELECT 1 FROM scraper_jobs WHERE status='running' AND lease_until>? LIMIT 1").get(at);
+  const silent=at-seen>(running?15:5)*60000;
+  const result=[];
+  for(const entry of sources){
+   if(entry.deleted||entry.provider!=='bouwberichten'||entry.importEnabled===false)continue;
+   const cfg=row(entry.id);
+   if(!cfg?.encrypted_login)continue;
+   const job=active(entry.id);
+   const add=(kind,message,when)=>result.push({sourceId:entry.id,name:entry.name,kind,message,at:date(when)});
+   if(job?.status==='running'&&job.lease_until<=at){
+    add('interrupted','De ophaalronde is onderbroken. Controleer de laatste poging.',job.lease_until);
+   }else if(!job&&['error','login_required'].includes(cfg.status)){
+    add(cfg.status,cfg.last_error||'Automatisch ophalen is mislukt.',cfg.last_finished_at);
+   }else if((cfg.schedule_enabled||job)&&(!available||silent&&at-(job?.queued_at||0)>5*60000)){
+    add('offline',available?'De scraper geeft geen teken van leven. Controleer de verbinding.':'De scraper is niet beschikbaar. Controleer de service-instellingen.',seen);
+   }
+  }
+  return result;
+ }
  function authorizeWorker(req){required();const raw=/^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(String(req.headers.authorization||''))?.[1]||'';if(!same(hash(raw),hash(workerToken)))fail(401,'De scraperaanmelding is ongeldig.');}
  function expire(){
   const expired=db.prepare("SELECT * FROM scraper_jobs WHERE status='running' AND lease_until<=?").all(now());
@@ -252,10 +275,14 @@ export function createScraperBroker({db,readState,importBatch,transaction,fail,e
   if(kind==='finish'){
    if(job.status==='finished')return{ok:true,counts:JSON.parse(job.counts_json)};
    if(!integer(p.processed,maximum)||!integer(p.total,10000000)||job.total===null||p.total!==job.total||p.processed!==job.processed||p.processed!==Math.min(p.total,maximum)||job.mode==='full'&&p.total>maximum)fail(400,'De opdracht is nog niet volledig verwerkt.');
-   if(!p.processed)fail(409,'De selectie bevat geen projecten. Controleer de filterlink en voer opnieuw een proef uit.');
+   const unstable=job.mode==='full'&&p.unstableSelection===true&&integer(p.observedTotal,maximum);
+   if(!p.processed&&!(unstable&&p.observedTotal===0))fail(409,'De selectie bevat geen projecten. Controleer de filterlink en voer opnieuw een proef uit.');
+   const counts=JSON.parse(job.counts_json);
+   if(unstable)Object.assign(counts,{unstableSelection:true,observedTotal:p.observedTotal});
+   const finishedCounts=JSON.stringify(counts);
    const cfg=row(job.source_id),status=cfg.schedule_enabled?'active':'test_passed';
-   transaction(()=>{db.prepare("UPDATE scraper_jobs SET status='finished',finished_at=?,total=? WHERE id=?").run(now(),p.total,id);db.prepare('UPDATE scraper_sources SET status=?,test_passed=1,last_finished_at=?,counts_json=?,last_processed=?,last_total=?,last_error=NULL WHERE source_id=?').run(status,now(),job.counts_json,job.processed,p.total,job.source_id);});
-   return{ok:true,counts:JSON.parse(job.counts_json)};
+   transaction(()=>{db.prepare("UPDATE scraper_jobs SET status='finished',finished_at=?,total=?,counts_json=? WHERE id=?").run(now(),p.total,finishedCounts,id);db.prepare('UPDATE scraper_sources SET status=?,test_passed=1,last_finished_at=?,counts_json=?,last_processed=?,last_total=?,last_error=NULL WHERE source_id=?').run(status,now(),finishedCounts,job.processed,p.total,job.source_id);});
+   return{ok:true,counts};
   }
   if(kind==='fail'){
    const finished=now(),code=['login_required','source_error','scrape_error'].includes(p.code)?p.code:'scrape_error',diagnostic=safeDiagnostic(p.diagnostic),message=failureInfo(code,diagnostic).message;
@@ -275,6 +302,7 @@ export function createScraperBroker({db,readState,importBatch,transaction,fail,e
    try{storedCounts=JSON.parse(job.counts_json);}catch{}
    const counts=Object.fromEntries(['created','updated','unchanged'].map(key=>[key,Number.isSafeInteger(storedCounts?.[key])&&storedCounts[key]>=0&&storedCounts[key]<=10000000?storedCounts[key]:0]));
    if(Number.isSafeInteger(storedCounts?.excluded)&&storedCounts.excluded>0&&storedCounts.excluded<=10000000)counts.excluded=storedCounts.excluded;
+   if(storedCounts?.unstableSelection===true&&integer(storedCounts.observedTotal,5000))Object.assign(counts,{unstableSelection:true,observedTotal:storedCounts.observedTotal});
    const code=['login_required','source_error','scrape_error','lease_expired','legacy_unknown','cancelled'].includes(job.error_code)?job.error_code:job.status==='failed'?'legacy_unknown':job.status==='cancelled'?'cancelled':null;
    const blocked=retryBlocked(job,entry,cfg);
    return{id:job.id,sourceId:job.source_id,sourceName:entry?.name||'Verwijderde bron',mode:job.mode,status:job.status,
@@ -299,5 +327,5 @@ export function createScraperBroker({db,readState,importBatch,transaction,fail,e
    if(legacyFailure&&!job.error_code)db.prepare('UPDATE scraper_jobs SET error_code=? WHERE id=?').run(cfg.status==='login_required'?'login_required':'legacy_unknown',job.id);
   }
  }
- return{manage,invalidate,sourceSummary,authorizeWorker,claim,report,logbook};
+ return{manage,invalidate,sourceSummary,alerts,authorizeWorker,claim,report,logbook};
 }

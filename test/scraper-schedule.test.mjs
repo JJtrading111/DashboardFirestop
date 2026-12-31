@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createScraperBroker} from '../scraper/broker.mjs';
+import {runJob} from '../scraper/worker.mjs';
 
 const FILTER='https://portal.bouwberichten.nl/projecten#projects%5Bfilters%5D%5BconstructionPhase%5D%5B%5D=Gegund';
 const LOGIN={username:'schedule@example.test',password:'Not-a-real-source-password'};
@@ -35,6 +36,55 @@ function fixture(t,start='2026-11-24T09:00:30.000Z',{legacy}={}){
  const fullJobs=(id='a')=>db.prepare("SELECT * FROM scraper_jobs WHERE source_id=? AND mode='full' ORDER BY queued_at,rowid").all(id);
  return{db,state,manage,configure,schedule,summary,config,finish,tick,restart,fullJobs,get broker(){return broker;},get now(){return clock;}};
 }
+
+test('moving project lists finish through the actual broker and preserve the next nightly run',async t=>{
+ for(const disappear of [false,true]){
+  const env=fixture(t);env.configure();env.schedule('00:01');
+  env.tick(env.summary().nextRunAt);const {job}=env.broker.claim();let scans=0;
+  const report=(kind,body)=>env.broker.report(job.id,kind,{leaseToken:job.leaseToken,...body});
+  const broker={
+   progress:(_,value)=>report('progress',value),batch:(_,batch,items)=>report('batch',{batch,items}),
+   finish:(_,value)=>report('finish',value),fail:(_,code,diagnostic)=>report('fail',{code,diagnostic})
+  };
+  const api={
+   listProjects({pageNumber}){
+    if(!pageNumber)scans++;
+    if(disappear&&(scans>1||pageNumber))return {total:0,projects:[]};
+    return pageNumber?{total:22,projects:[{id:20},{id:21}]}:{total:21,projects:Array.from({length:20},(_,i)=>({id:i+1}))};
+   },
+   getProject(id){return {id,name:'Project '+id};}
+  };
+  const result=await runJob(job,{broker,authenticate:async()=>({close:async()=>{}}),createApi:()=>api});
+  assert.equal(result.processed,disappear?0:21);assert.equal(result.unstableSelection,true);
+  assert.equal(env.summary().scheduleEnabled,true);assert.equal(env.summary().status,'active');
+  assert.equal(env.summary().lastCounts.created,result.processed);
+  assert.equal(env.broker.logbook().entries[0].counts.observedTotal,disappear?0:22);
+  assert.deepEqual(env.broker.alerts(env.state.sources),[]);
+  env.tick(env.summary().nextRunAt);assert.equal(env.broker.claim().job.mode,'full');
+ }
+});
+
+test('alerts distinguish outages, active jobs and paused sources without mutating the schedule',t=>{
+ const env=fixture(t),alerts=()=>env.broker.alerts(env.state.sources);
+ env.configure();env.configure('b');env.schedule('23:30');
+ env.tick(env.now+4*60000);assert.deepEqual(alerts(),[]);
+ env.tick(env.now+2*60000);assert.deepEqual(alerts().map(a=>[a.sourceId,a.kind]),[['a','offline']]);
+ assert.equal(env.summary().scheduleEnabled,true);
+ env.broker.claim();assert.deepEqual(alerts(),[]);
+ env.manage('source.scraper.run',{});
+ const {job}=env.broker.claim();
+ env.tick(env.now+6*60000);assert.deepEqual(alerts(),[]);
+ env.tick(env.now+10*60000);assert.equal(alerts()[0].kind,'offline');
+ env.broker.report(job.id,'progress',{leaseToken:job.leaseToken,processed:0,total:1});
+ assert.deepEqual(alerts(),[]);
+ env.tick(env.now+76*60000);assert.equal(alerts()[0].kind,'interrupted');
+ assert.equal(env.summary().scheduleEnabled,true);
+ env.broker.claim();assert.equal(alerts()[0].kind,'error');
+ env.state.sources[0].deleted=true;assert.deepEqual(alerts(),[]);
+ env.state.sources[0].deleted=false;env.state.sources[0].importEnabled=false;assert.deepEqual(alerts(),[]);
+ env.state.sources[0].importEnabled=true;
+ env.manage('source.scraper.disconnect',{});assert.deepEqual(alerts(),[]);
+});
 
 test('each source stores an independent HH:mm and returns its fixed Amsterdam time zone',t=>{
  const env=fixture(t);env.configure('a');env.configure('b');

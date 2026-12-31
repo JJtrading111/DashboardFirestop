@@ -404,6 +404,10 @@ export function createApp(options={}){
    viewer:{id:user.id,name:user.name,role:user.role},...(admin?{users:s.users.filter(hasControlekamer).map(({id,name,role})=>({id,name,role,sections:controlekamerAccess(id)}))}:{})};
   const routeAllowed=route=>hasRouteAccess(user,route)&&hasRouteAccess(actor,route)&&
    (!user.rbac||data.selectedCompanies.every(c=>can(user,'menu.'+route,c.id)));
+  if(routeAllowed('logbook')&&permitted('health')){
+   const alerts=scraperBroker.alerts(s.sources);
+   if(alerts.length)result.scraperAlerts=alerts;
+  }
   const sections=new Set(visible);
   const selected=new Map(data.selectedCompanies.map(company=>[company.id,company]));
   const offerRows=(sections.has('offers')||sections.has('actions'))?steel.offerMonitor(user,{...source,companies:data.selectedCompanies},{includeOffers:sections.has('offers')}):null;
@@ -411,6 +415,13 @@ export function createApp(options={}){
    const routes={logbook:'logbook',report:'reports',kanban:'kanban',callbacks:'callbacks',lead:'leads',callback:'callbacks'};
    result.actions=data.actions.filter(item=>!routes[item.kind]||routeAllowed(routes[item.kind]));
    result.health=permitted('health')?data.health.filter(item=>item.key!=='sources'||routeAllowed('logbook')):[];
+   const health=result.health.find(item=>item.key==='sources'&&item.visible);
+   if(health&&result.scraperAlerts){
+    const errors=new Map(health.errors.map(error=>[error.id,error]));
+    for(const {sourceId:id,name,message} of result.scraperAlerts)errors.set(id,{id,name,message});
+    Object.assign(health,{status:'warn',count:errors.size,value:errors.size+(errors.size===1?' melding':' meldingen'),
+     errors:[...errors.values()],text:[...errors.values()].map(item=>item.name).join(', ')});
+   }
    for(const row of offerRows?.companies??[]){
     const count=row.preparations?.overdue.length??0;
     if(count)result.actions.unshift({id:'preparations-'+row.id,kind:'preparations',companyId:row.id,

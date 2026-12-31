@@ -70,11 +70,10 @@ test('full job pages zero-based, commits distinct batches and finishes only comp
  assert.deepEqual(broker.calls.find(c=>c[0]==='finish').at(-1),{processed:24,total:24});
 });
 
-test('empty, oversized, changing or duplicate result sets fail without marking a job complete',async()=>{
+test('empty, oversized or malformed result sets fail without marking a job complete',async()=>{
  for(const [params,failure]of [
   [{count:0},{stage:'listing',reason:'empty_selection',processed:0,expectedTotal:0}],
   [{count:5001},{stage:'listing',reason:'selection_limit',processed:0,expectedTotal:5000,observedTotal:5001}],
-  [{count:24,changeTotal:true},{stage:'listing',reason:'total_changed',processed:20,expectedTotal:24,observedTotal:25}],
   [{count:24,duplicate:true},{stage:'listing',reason:'duplicate_project',processed:0,expectedTotal:24}]
  ]){
   const api=fixtureApi(params),broker=fakeBroker(),{session,options}=jobDependencies(api,broker);
@@ -95,13 +94,52 @@ test('account challenges, denied API access and malformed source data report saf
  }
 });
 
-test('empty later pages keep the already committed count and duplicate IDs rejected by the API retain their exact reason',async()=>{
+test('growth and shrinkage while paging rescan just IDs and import each final project exactly once',async()=>{
+ for(const change of ['grow','shrink','reorder']){
+  const api=fixtureApi(),broker=fakeBroker(),{options}=jobDependencies(api,broker);
+  let ids=Array.from({length:1395},(_,i)=>i+1),scans=0;
+  api.listProjects=async({pageNumber,amountPerPage})=>{
+   assert.equal(api.calls.some(([kind])=>kind==='detail'),false);
+   if(pageNumber===0)scans++;
+   if(scans===1&&pageNumber===13){
+    if(change==='grow')ids.unshift(1396);
+    if(change==='shrink')ids.shift();
+    if(change==='reorder')ids.unshift(ids.pop());
+   }
+   return{total:ids.length,projects:ids.slice(pageNumber*amountPerPage,(pageNumber+1)*amountPerPage).map(id=>({id}))};
+  };
+  const result=await runJob({...job,mode:'full',limit:5000},options);
+  assert.equal(scans,2);assert.deepEqual(result,{processed:ids.length,total:ids.length});
+  assert.deepEqual(api.calls.filter(([kind])=>kind==='detail').map(([,id])=>id),ids);
+  assert.deepEqual(broker.calls.filter(([kind])=>kind==='batch').flatMap(call=>call[3].map(item=>Number(item.externalId))),ids);
+  assert.ok(broker.calls.filter(([kind])=>kind==='progress').every(call=>call[2].total===ids.length));
+  assert.equal(broker.calls.at(-1)[0],'finish');
+ }
+});
+
+test('constant changes yield a bounded, flagged snapshot and do not send a failure',async()=>{
+ const api=fixtureApi({changeTotal:true}),broker=fakeBroker(),{options}=jobDependencies(api,broker);
+ const result=await runJob({...job,mode:'full',limit:5000},options);
+ assert.deepEqual(result,{processed:24,total:24,unstableSelection:true,observedTotal:25});
+ assert.equal(api.calls.filter(([kind])=>kind==='list').length,6);
+ assert.equal(broker.calls.some(([kind])=>kind==='fail'),false);
+ assert.deepEqual(broker.calls.at(-1).at(-1),result);
+});
+
+test('the 5000 project cap also applies when the list grows on a later page',async()=>{
+ const api=fixtureApi({count:5000,changeTotal:true}),broker=fakeBroker(),{options}=jobDependencies(api,broker);
+ const result=await runJob({...job,mode:'full',limit:5000},options);
+ assert.equal(result.failure.reason,'selection_limit');assert.equal(result.failure.observedTotal,5001);
+ assert.deepEqual(broker.calls.map(([kind])=>kind),['fail']);
+});
+
+test('missing pages cannot commit a partial list and duplicate IDs rejected by the API retain their exact reason',async()=>{
  const broker=fakeBroker(),api=fixtureApi();
  const originalList=api.listProjects;api.listProjects=async options=>options.pageNumber?{projects:[],total:24}:originalList(options);
  const dependencies=jobDependencies(api,broker);
  const missing=await runJob({...job,mode:'full',limit:5000},dependencies.options);
- assert.deepEqual(missing.failure,{stage:'listing',reason:'empty_page',processed:20,expectedTotal:24});
- assert.equal(broker.calls.filter(call=>call[0]==='batch').length,1);assert.equal(broker.calls.some(call=>call[0]==='finish'),false);
+ assert.deepEqual(missing.failure,{stage:'listing',reason:'empty_page',processed:0,expectedTotal:24});
+ assert.equal(broker.calls.filter(call=>call[0]==='batch').length,0);assert.equal(broker.calls.some(call=>call[0]==='finish'),false);
  const duplicateBroker=fakeBroker(),duplicates=jobDependencies(fixtureApi(),duplicateBroker);
  duplicates.options.createApi=()=>createBouwberichtenApi({authorizedRequest:async()=>json({projects:[{id:1,constructionPhase:'Gegund'},{id:1,constructionPhase:'Gegund'}],total:2})});
  const duplicate=await runJob(job,duplicates.options);

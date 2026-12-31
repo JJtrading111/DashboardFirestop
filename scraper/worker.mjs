@@ -83,34 +83,74 @@ function failureReason(error){
  return({login_required:'login_required',AUTH_REQUIRED:'login_required',ACCESS_DENIED:'login_required',FILTER_MISMATCH:'filter_mismatch',INVALID_INPUT:'invalid_input',INVALID_RESPONSE:'invalid_response',source_error:'invalid_response',TRANSPORT_ERROR:'network_error'})[error?.code]??'unexpected_error';
 }
 const MAX_BATCH_ITEMS_BYTES=950*1024;
+const PAGE_SIZE=20;
+
+// Capture the IDs before the much slower detail and image requests. Offset pages
+// can move when Bouwberichten republishes a project. Repeat only the cheap scan,
+// never a committed batch. A clean rescan supersedes the earlier candidate list.
+async function collectSelection(api,job,signal){
+ const proof=job.mode==='test';
+ let changed=false;
+ for(let pass=0;pass<3;pass++){
+  const ids=new Map();
+  let firstTotal,observed,overlap=false,moved=false;
+  for(let pageNumber=0;;pageNumber++){
+   signal.throwIfAborted();
+   const listing=await api.listProjects({filterParameters:job.filterParameters,pageNumber,amountPerPage:PAGE_SIZE,signal});
+   if(!listing||!Array.isArray(listing.projects)||!count(listing.total)||listing.projects.length>PAGE_SIZE)throw new WorkerError('source_error',null,'invalid_response');
+   observed=listing.total;
+   firstTotal??=observed;
+   if(!proof&&observed>job.limit)throw new WorkerError('source_error',null,'selection_limit',{expectedTotal:job.limit,observedTotal:observed});
+   if(observed!==firstTotal){moved=true;changed=true;}
+   const page=new Set();
+   for(const {id} of listing.projects){
+    const key=String(id);
+    if(page.has(key))throw new WorkerError('source_error',null,'duplicate_project',{expectedTotal:observed});
+    page.add(key);
+    if(ids.has(key))overlap=true;
+    else ids.set(key,id);
+   }
+   if(proof||!listing.projects.length||(pageNumber+1)*PAGE_SIZE>=observed)break;
+  }
+  if(proof){
+   if(ids.size<Math.min(observed,job.limit))throw new WorkerError('source_error',null,'empty_page',{expectedTotal:observed});
+   return {ids:[...ids.values()].slice(0,job.limit),total:observed};
+  }
+  if(!moved&&!overlap&&ids.size===observed&&(observed||!changed))return {ids:[...ids.values()],total:observed};
+  if(pass===2){
+   // A continuously changing result set must not disable the nightly schedule.
+   // Only count IDs actually seen. Another scheduled round picks up later edits.
+   if(changed&&(ids.size||!observed))return {ids:[...ids.values()],total:ids.size,unstable:true,observed};
+   throw new WorkerError('source_error',null,overlap?'duplicate_project':'empty_page',{expectedTotal:observed});
+  }
+ }
+}
 
 export async function runJob(job,{broker,signal,authenticate=loginBouwberichten,createApi=createBouwberichtenApi,mapLead=mapProjectToLead,sleepImpl=delay,jobTimeoutMs=(job?.mode==='full'?4:1)*60*60*1000}={}){
- let session,stage='configuration',processed=0,pageNumber=0,total=null;const timeout=AbortSignal.timeout(jobTimeoutMs),combined=AbortSignal.any([signal,timeout].filter(Boolean));
+ let session,stage='configuration',processed=0,total=null;const timeout=AbortSignal.timeout(jobTimeoutMs),combined=AbortSignal.any([signal,timeout].filter(Boolean));
  try{
   validateJob(job);combined.throwIfAborted();
   stage='login';
   session=await authenticate({username:job.username,password:job.password,filterUrl:job.filterUrl,signal:combined});
   const api=createApi({authorizedRequest:createPacedRequest(session.authorizedRequest,{signal:combined,sleepImpl}),signal:combined});
-  let batch=0;const seen=new Set(),organisationCache=new Map(),amountPerPage=20;
+  let batch=0;const organisationCache=new Map();
   const workbookCounts={contractorsWithPhone:0,images:0,imageFailures:{}};
-  while(total===null||processed<Math.min(total,job.limit)){
-   combined.throwIfAborted();stage='listing';const listing=await api.listProjects({filterParameters:job.filterParameters,pageNumber,amountPerPage,signal:combined});
-   if(!listing||!Array.isArray(listing.projects)||!count(listing.total))throw new WorkerError('source_error',null,'invalid_response');
-   if(total===null)total=listing.total;
-   if(job.mode==='full'&&total>job.limit)throw new WorkerError('source_error',null,'selection_limit',{expectedTotal:job.limit,observedTotal:total});
-   // Stable totals and unique identities prevent silently skipping projects on changing pages.
-   if(listing.total!==total)throw new WorkerError('source_error',null,'total_changed',{observedTotal:listing.total});
-   if(!listing.projects.length&&processed<Math.min(total,job.limit))throw new WorkerError('source_error',null,'empty_page');
-   stage='progress';await broker.progress(job,{processed,total});let items=[],itemBytes=0;
+  stage='listing';
+  const selection=await collectSelection(api,job,combined);
+  total=selection.total;
+  if(!selection.ids.length&&!selection.unstable)throw new WorkerError('source_error',null,'empty_selection');
+  stage='progress';await broker.progress(job,{processed,total});
+  for(let offset=0;offset<selection.ids.length;offset+=PAGE_SIZE){
+   let items=[],itemBytes=0;
    async function flush(){
     if(!items.length)return;
     stage='import';await broker.batch(job,batch++,items);processed+=items.length;items=[];itemBytes=0;
    }
-   for(const summary of listing.projects){
-    if(processed+items.length>=Math.min(total,job.limit))break;
-    stage='listing';const identity=String(summary.id);if(seen.has(identity))throw new WorkerError('source_error',null,'duplicate_project');seen.add(identity);
+   for(const id of selection.ids.slice(offset,offset+PAGE_SIZE)){
+    combined.throwIfAborted();
+    const identity=String(id);
     stage='detail';
-    const project=await api.getProject(summary.id,{signal:combined});
+    const project=await api.getProject(id,{signal:combined});
     const ids=[...new Set((Array.isArray(project.involvements)?project.involvements:[]).map(item=>item?.organisationId).filter(id=>typeof id==='number'&&Number.isSafeInteger(id)&&id>0||typeof id==='string'&&/^\d{1,16}$/.test(id)&&Number(id)>0).map(String))];
     const missing=ids.filter(id=>!organisationCache.has(id));
     if(missing.length){stage='organisations';const organisations=await api.getOrganisations(missing,{signal:combined});for(const id of missing)organisationCache.set(id,null);for(const organisation of organisations)organisationCache.set(String(organisation.id),organisation);}
@@ -128,11 +168,11 @@ export async function runJob(job,{broker,signal,authenticate=loginBouwberichten,
     items.push(lead);itemBytes+=bytes;
    }
    await flush();
-   stage='progress';await broker.progress(job,{processed,total});pageNumber++;
+   stage='progress';await broker.progress(job,{processed,total});
   }
-  if(!processed){stage='listing';throw new WorkerError('source_error',null,'empty_selection');}
   stage='finish';
-  await broker.finish(job,{processed,total});return{processed,total,...session.projectPresentation&&{workbookCounts}};
+  const summary={processed,total,...selection.unstable&&{unstableSelection:true,observedTotal:selection.observed}};
+  await broker.finish(job,summary);return{...summary,...session.projectPresentation&&{workbookCounts}};
  }catch(error){
   const interrupted=signal?.aborted?'worker_cancelled':timeout.aborted?'job_timeout':null,code=interrupted?'scrape_error':classify(error),diagnostic=code==='login_required'?sanitizeAuthDiagnostic(error?.diagnostic):undefined;
   const details=error instanceof WorkerError?error.failure:{};
@@ -150,7 +190,7 @@ export async function runWorker({config=loadWorkerConfig(),signal,fetchImpl=fetc
    const counts=result.workbookCounts;
    const imageFailures=counts&&Object.fromEntries(IMAGE_FAILURE_REASONS.filter(key=>Number.isSafeInteger(counts.imageFailures?.[key])&&counts.imageFailures[key]>0&&counts.imageFailures[key]<=result.processed).map(key=>[key,counts.imageFailures[key]]));
    const workbookCounts=counts&&{...Object.fromEntries(['contractorsWithPhone','images'].filter(key=>Number.isSafeInteger(counts[key])&&counts[key]>=0&&counts[key]<=result.processed).map(key=>[key,counts[key]])),...imageFailures&&Object.keys(imageFailures).length&&{imageFailures}};
-   logger.info(JSON.stringify({event:result.failed?'job_failed':'job_finished',...result.failed?{code:['login_required','source_error','scrape_error'].includes(result.code)?result.code:'scrape_error',...diagnostic&&{diagnostic},...failure&&{failure}}:{processed:result.processed,total:result.total,...workbookCounts&&{workbookCounts}}}));continue;}}
+   logger.info(JSON.stringify({event:result.failed?'job_failed':'job_finished',...result.failed?{code:['login_required','source_error','scrape_error'].includes(result.code)?result.code:'scrape_error',...diagnostic&&{diagnostic},...failure&&{failure}}:{processed:result.processed,total:result.total,...result.unstableSelection===true&&count(result.observedTotal)&&{unstableSelection:true,observedTotal:result.observedTotal},...workbookCounts&&{workbookCounts}}}));continue;}}
   catch(error){if(signal?.aborted)break;logger.error(JSON.stringify({event:'broker_unavailable',status:httpStatus(error?.status)?error.status:null}));}
   try{await wait(15000,signal,sleepImpl);}catch{break;}
  }

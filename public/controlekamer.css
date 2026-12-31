@@ -48,6 +48,22 @@ body.ck-dashboard, body.ck-dashboard .workspace { background: #F2F4F7; }
 @keyframes ck-countdown { from { stroke-dasharray: var(--ck-progress-start) 30; } to { stroke-dasharray: 0 30; } }
 .ck-updated { display: inline-flex; gap: 5px; align-items: center; color: var(--ck-green); font-size: 13px; font-weight: 700; }
 .ck-refresh-error { flex-basis: 100%; color: #B42318; }
+.ck-scraper-alerts { display: grid; gap: 8px; }
+.ck-scraper-alert {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+  gap: 8px 12px; padding: 14px 16px; border: 1px solid #F3B9B2;
+  border-left: 4px solid #B42318; border-radius: 10px; background: #FFF4F2; color: #852019;
+  overflow-wrap: anywhere;
+}
+.ck-scraper-alert > svg { align-self: start; margin-top: 2px; }
+.ck-scraper-alert time { display: inline-block; margin-inline-start: 12px; color: #84463F; font-size: 13px; }
+.controlekamer .ck-scraper-alert .ck-cta { background: white; color: #852019; border-color: #E8ADA6; }
+.controlekamer .ck-scraper-alert .ck-cta:hover { background: #FFE2DD; }
+@media (max-width: 640px) {
+  .ck-scraper-alert { grid-template-columns: auto minmax(0,1fr); padding: 12px; }
+  .ck-scraper-alert time { display: block; margin: 2px 0; }
+  .ck-scraper-alert .ck-cta { grid-column: 2; justify-self: start; }
+}
 .ck-company-filters,.ck-type-filters,.ck-offer-tabs,.ck-action-buttons,.ck-health { display: flex; flex-wrap: wrap; gap: 8px; }
 .controlekamer :is(.ck-chip,.ck-cta,.ck-offer-applicants summary) {
   display: inline-flex;

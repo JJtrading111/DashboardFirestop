@@ -20,8 +20,8 @@ const localDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterda
 
 test('the Controlekamer uses live authorized records, consistent company scopes and one refresh coordinator in Chrome',{skip:!chromium||!executablePath?'Install scraper dependencies and Chromium for Controlekamer browser checks':false},async t=>{
  const browser=await chromium.launch({headless:true,executablePath});t.after(()=>browser.close());
- async function fixture(t,{role='hoofdbeheerder',mobile=false,empty=false,extraNotes=0,reducedMotion='reduce'}={}){
-  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Hoofdbeheer Controlekamer',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:'',scraperWorkerToken:'',
+ async function fixture(t,{role='hoofdbeheerder',mobile=false,empty=false,extraNotes=0,reducedMotion='reduce',scraper=false}={}){
+  const app=createApp({dataDir:':memory:',publicOrigin:origin,publicOriginAliases:'',secureCookies:false,adminEmail:email,adminName:'Hoofdbeheer Controlekamer',adminPassword:password,bootstrapToken:'',demoCleanupId:'',seedDemoData:false,scraperEncryptionKey:scraper?Buffer.alloc(32,7).toString('base64url'):'',scraperWorkerToken:scraper?'w'.repeat(43):'',
    steelCalculator:({purpose})=>{assert.equal(purpose,'sent-list');return [];}});t.after(()=>app.close());
   async function dispatch(path,{method='GET',headers={},body,bytes}={}){
    const req=Object.assign(Readable.from(bytes?[bytes]:body?[Buffer.from(JSON.stringify(body))]:[]),{url:path,method,socket:{remoteAddress:'127.0.0.1'},headers:{host:new URL(origin).host,origin,'content-type':'application/json',...headers}});
@@ -98,6 +98,29 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   await f.page.locator('.ck-company-filters [data-company-id="'+id+'"][aria-pressed="true"]').waitFor();
  }
  async function back(f){const button=f.page.getByRole('button',{name:'Terug naar Controlekamer',exact:true});await button.click();await f.page.locator('.ck-company-filters').waitFor({state:'visible'});}
+
+ await t.test('scraper alert survives slide changes, fits mobile and opens the affected source in the logbook',async t=>{
+  const f=await fixture(t,{empty:true,scraper:true});
+  const machine=async(path,body={})=>{
+   const r=await f.dispatch('/api/scraper/'+path,{method:'POST',headers:{authorization:'Bearer '+'w'.repeat(43)},body});
+   assert.equal(r.status,200);return r.json();
+  };
+  await f.action('source.update',{id:'bouw',filterUrl:'https://portal.bouwberichten.nl/projecten#projects%5Bfilters%5D%5BconstructionPhase%5D%5B%5D=Uitvoering'});
+  await f.action('source.scraper.configure',{id:'bouw',username:'test@example.test',password:'fake-password'});
+  const {job}=await machine('claim');
+  await machine('jobs/'+job.id+'/fail',{leaseToken:job.leaseToken,code:'source_error',diagnostic:{stage:'listing',reason:'request_timeout'}});
+  await f.tick(31000);
+  const alert=f.page.locator('.ck-scraper-alert');
+  await alert.waitFor({timeout:5000});
+  assert.match(await alert.innerText(),/Scraper uitgevallen.*duurde langer/s);
+  await selectSection(f,'kpis');assert.ok(await alert.isVisible());
+  await f.page.setViewportSize({width:375,height:812});
+  const bounds=await alert.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=376);
+  await alert.getByRole('button',{name:'Open logboek'}).click();await f.page.waitForURL('**/#logbook');
+  assert.equal(await f.page.locator('[data-logbook-filter="source"]').inputValue(),'bouw');
+  assert.equal(await f.page.locator('[data-logbook-filter="status"]').inputValue(),'all');
+  assert.deepEqual(f.errors,[]);
+ });
 
  await t.test('offertes per bedrijf en aanvrager en een te late offerte vanuit Nieuw',async t=>{
   const f=await fixture(t);
@@ -416,6 +439,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
   const drawer=f.page.locator('.workbook-drawer');await drawer.waitFor();
   assert.match(await drawer.locator('.workbook-badges').innerText(),/Flameguard/);
   const status=drawer.locator('[data-work="status"]');await status.selectOption('offerte');
+  await f.page.getByRole('button',{name:'Terugbelmelding sluiten'}).first().click({timeout:5000});
   await drawer.locator('[data-action="save-close-lead"]').click();
   await drawer.waitFor({state:'hidden'});
   assert.equal(await alpha(f.guard.id).locator('xpath=..').getAttribute('data-column'),'offerte');
@@ -554,6 +578,7 @@ test('the Controlekamer uses live authorized records, consistent company scopes 
 
  await t.test('offer notes use the seven-day history, respect the company filter and open the shared offer dialog',async t=>{
   const f=await fixture(t);
+  await f.page.getByRole('button',{name:'Terugbelmelding sluiten'}).first().click({timeout:5000});
   const act=async(company,action,payload)=>{
    const res=await f.dispatch('/api/steel/action',{method:'POST',headers:f.current.headers,body:{company,action,...payload}});
    assert.equal(res.status,200,res.bytes.toString());return res.json();

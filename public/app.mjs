@@ -1267,7 +1267,7 @@ function updateScraperModal(modal,s,m){
  disable('[data-scraper-time]',!available||!filter||!scraper.configured||busy);disable('[data-action="save-source-scraper-time"]',!available||!filter||!scraper.configured||busy||!m.scheduleTimeDirty);
  text('[data-action="save-source-scraper-time"]',m.scheduleSaving?'Opslaan…':'Tijd opslaan');text('[data-scraper-schedule-error]',m.scheduleTimeError||'');hidden('[data-scraper-schedule-error]',!m.scheduleTimeError);
  const scheduleHelp=scraper.scheduleEnabled?(scraper.nextRunAt?'Volgende keer: '+fmt(scraper.nextRunAt)+' · Nederlandse tijd':'Dagelijks om '+savedTime+' · Nederlandse tijd'):(scraper.lastTestPassed?'Na aanzetten haalt deze bron dagelijks op het gekozen tijdstip projecten op.':'Een geslaagde proef is nodig om de planning aan te zetten.');text('[data-scraper-plan-help]',scheduleHelp);
- text('[data-scraper-started]',fmt(scraper.lastStartedAt));text('[data-scraper-finished]',fmt(scraper.lastFinishedAt));const processed=scraper.lastProcessed!=null;hidden('[data-scraper-processed-label]',!processed);hidden('[data-scraper-processed]',!processed);text('[data-scraper-processed]',processed?Number(scraper.lastProcessed)+(scraper.lastTotal!=null?' van '+Number(scraper.lastTotal):'')+' projecten':'');
+ text('[data-scraper-started]',fmt(scraper.lastStartedAt));text('[data-scraper-finished]',fmt(scraper.lastFinishedAt));const processed=scraper.lastProcessed!=null;hidden('[data-scraper-processed-label]',!processed);hidden('[data-scraper-processed]',!processed);text('[data-scraper-processed]',processed&&!working&&scraper.lastCounts?.unstableSelection?selectionNote(scraper.lastProcessed,scraper.lastCounts):processed?Number(scraper.lastProcessed)+(scraper.lastTotal!=null?' van '+Number(scraper.lastTotal):'')+' projecten':'');
  hidden('[data-scraper-counts]',!scraper.lastCounts);hidden('[data-scraper-empty]',!!scraper.lastCounts);hidden('[data-scraper-excluded]',!scraper.lastCounts?.excluded);for(const key of ['created','updated','unchanged','excluded'])text('[data-scraper-count="'+key+'"]',Number(scraper.lastCounts?.[key]||0));
  text('[data-scraper-source-error]',scraper.lastError||'');hidden('[data-scraper-source-error]',!scraper.lastError);hidden('[data-action="disconnect-source-scraper"]',!scraper.configured);disable('[data-action="disconnect-source-scraper"]',busy);
  const ariaBusy=String(busy);if(modal.getAttribute('aria-busy')!==ariaBusy)modal.setAttribute('aria-busy',ariaBusy);
@@ -1321,6 +1321,9 @@ function sourceLogbookContext(){
  if(sourceLogbook.viewerId!==currentUser().id){clearSourceLogbook();sourceLogbook.viewerId=currentUser().id;}
  return true;
 }
+function selectionNote(processed,counts){
+ return 'Wisselende selectie · '+Number(processed)+' unieke projecten verwerkt. De bron meldde als laatste '+Number(counts.observedTotal)+' projecten. De volgende ronde controleert de selectie opnieuw.';
+}
 function sourceLogbookEntries(){
  const log=sourceLogbook;
  if(!log.entries.length)return '<div class="panel panel-body" role="status">'+(log.loading?'Logboek laden…':log.error?'Het logboek kon niet worden geladen. Klik op Vernieuwen om het opnieuw te proberen.':log.status==='failed'?'Geen mislukte ophaalpogingen in deze selectie.':'Geen ophaalpogingen in deze selectie.')+'</div>';
@@ -1328,7 +1331,7 @@ function sourceLogbookEntries(){
   const [label,tone]=logbookStatuses[entry.status]||['Onbekend','gray'],source=state.sources.find(s=>s.id===entry.sourceId&&!s.deleted),failed=entry.status==='failed';
   const count=Number(entry.processed)||0,total=entry.total==null?'':String(Number(entry.total)||0),error=entry.error;
   const retry=failed&&canManageSources()?btn(log.busyJobId===entry.id?'Inplannen…':'Opnieuw proberen','retry-source-import','primary','data-id="'+esc(entry.sourceId)+'" data-job-id="'+esc(entry.id)+'"'+(!entry.canRetry||log.busyJobId?' disabled':'')+(!entry.canRetry?' title="'+esc(entry.retryBlockedReason||'Opnieuw proberen is niet beschikbaar.')+'"':'')):'';
-  return '<article class="logbook-entry" data-logbook-job="'+esc(entry.id)+'"><div class="logbook-entry-head"><div><h2>'+esc(entry.sourceName)+'</h2><span class="muted">'+(entry.mode==='full'?'Volledige selectie':'Proef met 5 projecten')+(entry.retryOf?' · Nieuwe poging':'')+'</span></div><span class="badge '+tone+'">'+label+'</span></div><div class="logbook-meta"><span>Ingepland: '+fmt(entry.queuedAt)+'</span>'+(entry.startedAt?'<span>Gestart: '+fmt(entry.startedAt)+'</span>':'')+(entry.finishedAt?'<span>Afgerond: '+fmt(entry.finishedAt)+'</span>':'')+'</div><div class="logbook-meta"><strong>'+count+(total?' van '+total:'')+' projecten verwerkt</strong><span>'+importCountSummary(entry.counts||{})+'</span></div>'+(error?'<div class="logbook-error"><p><strong>'+esc(error.message)+'</strong></p>'+logbookDiagnosticHTML(error)+(error.advice?'<p>'+esc(error.advice)+'</p>':'')+'</div>':'')+(failed&&entry.retryBlockedReason?'<p class="scraper-help">'+esc(entry.retryBlockedReason)+'</p>':'')+'<div class="logbook-actions">'+retry+(canManageSources()&&source&&sourceProvider(source)==='bouwberichten'?btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(entry.sourceId)+'"'):'')+'</div></article>';
+  return '<article class="logbook-entry" data-logbook-job="'+esc(entry.id)+'"><div class="logbook-entry-head"><div><h2>'+esc(entry.sourceName)+'</h2><span class="muted">'+(entry.mode==='full'?'Volledige selectie':'Proef met 5 projecten')+(entry.retryOf?' · Nieuwe poging':'')+'</span></div><span class="badge '+tone+'">'+label+'</span></div><div class="logbook-meta"><span>Ingepland: '+fmt(entry.queuedAt)+'</span>'+(entry.startedAt?'<span>Gestart: '+fmt(entry.startedAt)+'</span>':'')+(entry.finishedAt?'<span>Afgerond: '+fmt(entry.finishedAt)+'</span>':'')+'</div><div class="logbook-meta"><strong>'+(entry.counts?.unstableSelection?selectionNote(count,entry.counts):count+(total?' van '+total:'')+' projecten verwerkt')+'</strong><span>'+importCountSummary(entry.counts||{})+'</span></div>'+(error?'<div class="logbook-error"><p><strong>'+esc(error.message)+'</strong></p>'+logbookDiagnosticHTML(error)+(error.advice?'<p>'+esc(error.advice)+'</p>':'')+'</div>':'')+(failed&&entry.retryBlockedReason?'<p class="scraper-help">'+esc(entry.retryBlockedReason)+'</p>':'')+'<div class="logbook-actions">'+retry+(canManageSources()&&source&&sourceProvider(source)==='bouwberichten'?btn('Automatisch ophalen','source-scraper','secondary','data-id="'+esc(entry.sourceId)+'"'):'')+'</div></article>';
  }).join('');
 }
 function sourceLogbookPage(){
@@ -1883,7 +1886,13 @@ async function controlekamerAction(target){
  }
  if(kind==='callbacks'&&companyId==='all'&&canOpenRoute('callbacks')){navTo('callbacks');return;}
  if(kind==='preparations'&&canOpenRoute('nieuw')){navTo('nieuw');return;}
- if(kind==='logbook'){ui.adminReturn={route:ui.route,x:scrollX,y:scrollY};clearSourceLogbook();sourceLogbook.source=target.dataset.sourceId||'all';navTo('logbook');return;}
+ if(kind==='logbook'&&canOpenRoute('logbook')){
+  ui.adminReturn={route:ui.route,x:scrollX,y:scrollY};clearSourceLogbook();
+  sourceLogbook.viewerId=currentUser().id;
+  sourceLogbook.source=target.dataset.sourceId||'all';
+  if(target.closest('.ck-scraper-alert'))sourceLogbook.status='all';
+  navTo('logbook');return;
+ }
  if(kind==='report'){
   await refreshState(ui.companyId,{force:true,renderPage:false,preserveEditing:true});
   if(isControlekamer()&&!loggingOut&&session===actorSession&&generation===authGeneration){ui.adminCallsPeriod='today';openAdminCallReport(companyId,userId);}

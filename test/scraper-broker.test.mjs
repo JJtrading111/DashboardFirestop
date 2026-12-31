@@ -131,6 +131,26 @@ test('filter changes, import pause and disconnect cancel leases without deleting
  const db=new DatabaseSync(path.join(env.dataDir,'dashboard.sqlite'));assert.equal(db.prepare('SELECT encrypted_login FROM scraper_sources WHERE source_id=?').get('bouw').encrypted_login,'');db.close();
 });
 
+test('the control room shows safe source failures only to logbook viewers and clears them after a successful proof',async t=>{
+ const env=await fixture();t.after(()=>env.close());const owner=await configure(env);
+ const room=async(client,query='')=>ok(await client.request('/api/controlekamer'+query));
+ const job=ok(await worker(env,'claim')).job;
+ ok(await worker(env,`jobs/${job.id}/fail`,{leaseToken:job.leaseToken,code:'login_required',message:LOGIN.password}));
+ const data=await room(owner,'?companyId=c-noord');
+ assert.equal(data.scraperAlerts.length,1);assert.equal(data.scraperAlerts[0].sourceId,'bouw');
+ assert.equal(data.scraperAlerts[0].kind,'login_required');assert.ok(data.scraperAlerts[0].at);
+ for(const forbidden of [LOGIN.username,LOGIN.password,job.leaseToken,FILTER_A])assert.ok(!JSON.stringify(data).includes(forbidden));
+ const invite=ok(await owner.action('invitation.create',{name:'Verkoper',email:'alerts-seller@example.test',companyId:'c-noord',role:'verkoper'})).result;
+ const seller=env.client();ok(await seller.activate(invite.token,'Verkoper'));
+ assert.equal((await room(seller)).scraperAlerts,undefined);
+ assert.equal((await room(owner,'?userId='+seller.user.id)).scraperAlerts,undefined);
+ ok(await owner.action('source.scraper.test',{id:'bouw'}));const retry=ok(await worker(env,'claim')).job;
+ for(const [kind,body] of [['progress',{processed:0,total:1}],['batch',{batch:0,items:[jobItem(8)]}],['finish',{processed:1,total:1}]]){
+  ok(await worker(env,`jobs/${retry.id}/${kind}`,{leaseToken:retry.leaseToken,...body}));
+ }
+ assert.equal((await room(owner)).scraperAlerts,undefined);
+});
+
 test('missing worker secrets fail closed and never accept a browser or guessed worker key',async t=>{
  const env=await fixture({scraperEncryptionKey:'',scraperWorkerToken:''});t.after(()=>env.close());const owner=env.client();ok(await owner.login());
  ok(await owner.action('source.update',{id:'bouw',filterUrl:FILTER_A}));assert.equal((await owner.action('source.scraper.configure',{id:'bouw',...LOGIN})).status,503);
